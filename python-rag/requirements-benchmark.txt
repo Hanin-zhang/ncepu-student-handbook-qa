@@ -1,0 +1,10 @@
+# 仅用于 tests/benchmark 的方案对比，**不要装进主 venv**。
+#
+# 原因：langchain-text-splitters → langchain-core → langsmith，
+# 而 langsmith 会注册 pytest11 入口插件（pytest_plugin.py），该版本在导入时抛
+#   NameError: name 'FeedbackConfigSchema' is not defined
+# 直接导致 `python -m pytest` 启动失败——即装一个"分块库"能把整个测试套件搞挂。
+# 因此这些依赖只在独立的 .venv-bench 里安装。
+structchunk==0.1.0
+langchain-text-splitters==1.2.0
+markdown-it-py==4.3.0
