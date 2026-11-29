@@ -96,6 +96,16 @@ def test_parser_formula_block() -> None:
     assert "formula" in kinds, f"未识别出公式块：{kinds}"
 
 
+def test_parser_subsection_recorded(doc) -> None:
+    """⑩ H4 小节要记录到 Block.subsection（供切分时拼进 section_path）。"""
+    sec = next(s for s in doc.sections if s.title == "申请条件")
+    subs = [b.subsection for b in sec.blocks]
+    assert "附则" in subs, f"H4 小节未记录：{set(subs)}"
+
+    school = next(s for s in doc.sections if s.title == "学校简介")
+    assert all(b.subsection == "" for b in school.blocks), "无 H4 的节不应带小节名"
+
+
 def test_parser_clause_extract(doc) -> None:
     """⑥ 条款抽取：取首个「第X条」，支持中文数字；抽不到必须留空，不许编造。"""
     by_title = {s.title: s for s in doc.sections}

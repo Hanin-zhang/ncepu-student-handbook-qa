@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.rag.chunker import DocumentMeta, StructureAwareChunker
@@ -150,6 +152,45 @@ def test_chunker_formula_not_cut() -> None:
     holders = [c for c in chunks if formula in c.text]
     assert len(holders) == 1, "公式必须完整出现在恰好一个块里"
     assert not any(c.text.count("$$") % 2 for c in chunks), "有块出现不成对的 $$（公式被切断）"
+
+
+def test_chunker_clause_per_chunk() -> None:
+    """⑩ 条款号必须按块取，不能整节共用首个条款（实测 178/476 块标错）。
+
+    同一节里三条款挤在一起，切分成多块后，每块应标自己范围内第一条；
+    若某块从条款中间开始（块内没有"第X条"），应沿用上一块，而不是回退成节首条。
+    """
+    text = (
+        "# 手册\n\n## 学籍\n\n"
+        "第十条 学生入学后应当按期注册。逾期两周未注册的，视为放弃入学资格。\n\n"
+        "第十一条 学生应当按培养方案选课。未选课而擅自听课的，不计成绩。\n\n"
+        "第十二条 学生请假应当履行审批手续。未履行手续的按旷课处理。\n"
+    )
+    chunks = build(text, target_tokens=20, max_tokens=30)
+    assert len(chunks) >= 3, "夹具应触发多块"
+
+    for c in chunks:
+        body = c.text[len(f"{c.section_path}\n\n"):]
+        first = next((ln for ln in body.splitlines() if "第" in ln and "条" in ln), "")
+        own = re.search(r"第[一二三四五六七八九十]+条", first)
+        if own:
+            assert c.clause == own.group(0), f"块 {c.chunk_index} 条款号错：{c.clause} vs {own.group(0)}"
+        else:
+            assert c.clause.startswith("第"), f"块 {c.chunk_index} 没有条款号，应沿用上一块"
+
+
+def test_chunker_subsection_in_path() -> None:
+    """⑪ H4 小节（第X节）要进 section_path，否则同一章下多个小节无法区分。"""
+    text = (
+        "# 手册\n\n## 学籍管理规定\n\n### 第三章 学籍管理\n\n"
+        "#### 第一节 入学与注册\n\n第八条 新生应当按期报到。\n\n"
+        "#### 第二节 考核与成绩记载\n\n第九条 学生应当参加课程考核。\n"
+    )
+    chunks = build(text)
+    paths = {c.section_path for c in chunks}
+    assert any("第一节 入学与注册" in p for p in paths), f"小节未进路径：{paths}"
+    assert any("第二节 考核与成绩记载" in p for p in paths), f"小节未进路径：{paths}"
+    assert len(paths) >= 2, "两个小节应产出两条不同路径"
 
 
 def test_chunker_prefix_section() -> None:

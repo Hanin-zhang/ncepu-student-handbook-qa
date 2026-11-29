@@ -20,6 +20,7 @@ from app.rag.parser import Block, ParsedDocument, Section
 from app.rag.tokenizer import TokenCounter
 
 _SENTENCE_END = re.compile(r"[。！？；!?;]")
+_CLAUSE_RE = re.compile(r"第[一二三四五六七八九十百零〇\d]+条")
 
 
 @dataclass
@@ -80,20 +81,51 @@ class StructureAwareChunker:
     def _split_section(
         self, sec: Section, meta: DocumentMeta, doc_title: str, start_index: int
     ) -> list[Chunk]:
-        if not sec.text.strip():
-            return []
+        """按 H4 小节分组切分。
 
-        prefix = f"{sec.section_path}\n\n" if self.prefix_section else ""
-        prefix_tokens = self.counter.count(prefix)
-        budget_max = self.max_tokens - prefix_tokens
+        为什么分组：H4 不单独成节（R3），但一个 H1~H3 节下可能有"第一节/第二节"多个小节。
+        若整个节共用一条 `section_path`，就会出现"同一路径对应 20 个块、无法定位到具体条目"。
+        分组后每块带上所在小节，路径才有区分度。
+        """
+        self._carry_clause = ""  # 条款续接只在同一节内生效
+        out: list[Chunk] = []
+        for subsection, blocks in self._group_by_subsection(sec.blocks):
+            path = f"{sec.section_path} > {subsection}" if subsection else sec.section_path
+            out.extend(
+                self._split_group(
+                    sec, blocks, path, meta, doc_title, start_index + len(out)
+                )
+            )
+        return out
+
+    @staticmethod
+    def _group_by_subsection(blocks: list[Block]) -> list[tuple[str, list[Block]]]:
+        """按 `subsection` 把块分组，保持原顺序（同一小节连续出现）。"""
+        groups: list[tuple[str, list[Block]]] = []
+        for block in blocks:
+            if not groups or groups[-1][0] != block.subsection:
+                groups.append((block.subsection, []))
+            groups[-1][1].append(block)
+        return groups
+
+    def _split_group(
+        self,
+        sec: Section,
+        blocks: list[Block],
+        path: str,
+        meta: DocumentMeta,
+        doc_title: str,
+        start_index: int,
+    ) -> list[Chunk]:
+        prefix = f"{path}\n\n" if self.prefix_section else ""
+        budget_max = self.max_tokens - self.counter.count(prefix)
         budget_target = min(self.target_tokens, budget_max)
-        if budget_max <= 0:  # 理论上不会发生（路径很短），保险起见
+        if budget_max <= 0:  # 路径过长时保底，避免除零式的死循环
             budget_max = max(self.max_tokens // 2, 1)
             budget_target = budget_max
 
-        units = self._expand_blocks(sec.blocks, budget_max)
-        pieces = self._pack(units, budget_target, budget_max)
-        pieces = self._merge_short_tail(pieces, budget_max)
+        units = self._expand_blocks(blocks, budget_max)
+        pieces = self._merge_short_tail(self._pack(units, budget_target, budget_max), budget_max)
 
         out: list[Chunk] = []
         for offset, piece in enumerate(pieces):
@@ -102,17 +134,30 @@ class StructureAwareChunker:
                 Chunk(
                     doc_id=meta.doc_id,
                     title=sec.title if sec.level else doc_title,
-                    section_path=sec.section_path,
+                    section_path=path,
                     version=meta.version,
                     source=meta.source,
                     permission=meta.permission,
-                    clause=sec.clause,
+                    clause=self._clause_of(piece, sec.clause),
                     chunk_index=start_index + offset,
                     text=text,
                     token_count=self.counter.count(text),
                 )
             )
         return out
+
+    def _clause_of(self, piece: str, section_clause: str) -> str:
+        """块级条款号：取本块首个「第X条」；块内没有则沿用上一块（续块归属同一条）。
+
+        这是对 03 §4.2.1 R5 的收紧：R5 原本按"节"取首个条款号，结果一章覆盖十条时，
+        该章下 10 个块全部标成"第八条"——实测 476 块里有 178 块标错。引用要精确到条，
+        就必须按块取；而"块从条中间开始"的情形（被切开）由续接兜住。
+        """
+        match = _CLAUSE_RE.search(piece)
+        if match:
+            self._carry_clause = match.group(0)
+            return match.group(0)
+        return self._carry_clause or section_clause
 
     # --------------------------------------------------------- 块 → 切分单元
     def _expand_blocks(self, blocks: list[Block], budget_max: int) -> list[str]:
@@ -230,28 +275,46 @@ class StructureAwareChunker:
         return pieces
 
     def _safe_tail(self, text: str, tokens: int | None = None) -> str:
-        """取重叠尾巴，但不允许它从公式中间开始或结束。
+        """取重叠尾巴，但必须落在"可读的边界"上。
 
-        单纯的"截到固定长度"会切进 `$$...$$` 里，让下一块以 `xt{课程学分}}$$`
-        这种碎片开头（实测出现过）。这里按公式边界修正：
+        两类碎片要避免，都是实测踩出来的：
 
-        * 尾巴起点落在公式内部（起点之前的 `$$` 为奇数）→ 跳到下一个 `$$` 之后；
-        * 尾巴终点落在公式内部 → 截到该公式开头之前；
-        * 夹在两个公式之间无法修正时，返回空串（宁可这一处不重叠）。
+        1. **公式内部**：下一块会以 `xt{课程学分}}$$` 开头；
+        2. **表格内部**：下一块会以几行没有表头的 `| ... |` 开头，读者不知道列是什么。
+
+        处理方式：公式按 `$$` 边界对齐；表格则只接受"自带表头（列名行 + 分隔行）"的整段，
+        否则把开头的表格行整段丢掉。
         """
         n = self.overlap_tokens if tokens is None else tokens
         raw = self.counter.tail(text, n)
-        if raw.count("$$") % 2 == 0:
-            return raw
+        if not raw:
+            return ""
 
-        start = len(text) - len(raw)
-        if text[:start].count("$$") % 2 == 1:
-            # 起点在公式里：找它的结束标记
-            idx = raw.find("$$")
-            return raw[idx + 2:].lstrip() if idx >= 0 else ""
-        # 终点在公式里：截到开标记之前
-        idx = raw.rfind("$$")
-        return raw[:idx].rstrip() if idx > 0 else ""
+        # ---- 1. 公式对齐 ----
+        if raw.count("$$") % 2 == 1:
+            start = len(text) - len(raw)
+            if text[:start].count("$$") % 2 == 1:
+                idx = raw.find("$$")
+                raw = raw[idx + 2:].lstrip() if idx >= 0 else ""
+            else:
+                idx = raw.rfind("$$")
+                raw = raw[:idx].rstrip() if idx > 0 else ""
+            if not raw:
+                return ""
+
+        # ---- 2. 表格对齐 ----
+        lines = raw.splitlines()
+        lead = 0
+        while lead < len(lines) and lines[lead].lstrip().startswith("|"):
+            lead += 1
+        if lead:
+            is_header = (
+                lead >= 2
+                and set(lines[1].replace("|", "").replace(" ", "").replace(":", "")) <= {"-"}
+            )
+            if not is_header:  # 残表：没有列名行，整段丢弃
+                raw = "\n".join(lines[lead:]).lstrip()
+        return raw
 
     def _merge_short_tail(self, pieces: list[str], max_tokens: int) -> list[str]:
         """尾块过短则并入前块（避免检索出"半句话"的碎片）。"""

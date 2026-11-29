@@ -49,10 +49,16 @@ class EmptyDocumentError(ValueError):
 
 @dataclass(frozen=True)
 class Block:
-    """章节内的一块内容。`kind` 决定切分策略（表格整体不切、代码块按行切）。"""
+    """章节内的一块内容。
 
-    kind: str  # heading / paragraph / table / code / list / quote
+    `kind` 决定切分策略；`subsection` 记录该块处于哪个 H4 小节之下（没有则空）。
+    H4 不单独成节（R3），但"第一节/第二节"这类小节对定位很关键，所以单独记下来，
+    切分时拼进 `section_path`。
+    """
+
+    kind: str  # heading / paragraph / table / code / formula / list / quote
     text: str
+    subsection: str = ""
 
 
 @dataclass
@@ -106,6 +112,7 @@ class MarkdownParser(BaseParser):
         sections: list[Section] = []
         stack: list[tuple[int, str]] = []
         current: Section | None = None
+        current_sub = ""  # 当前所处的 H4 小节标题
 
         def open_section(level: int, title: str) -> Section:
             while stack and stack[-1][0] >= level:
@@ -123,6 +130,7 @@ class MarkdownParser(BaseParser):
                 if current is not None:
                     sections.append(current)
                 current = open_section(level, title)
+                current_sub = ""
                 continue
 
             if current is None:
@@ -130,9 +138,11 @@ class MarkdownParser(BaseParser):
                 current = Section(level=0, title="（前言）", section_path="（前言）", clause="")
 
             if kind == "heading":  # H4+：保留 #### 标记，作为普通块并入（R3）
-                current.blocks.append(Block(kind="heading", text=body))
+                if level == 4:
+                    current_sub = title
+                current.blocks.append(Block(kind="heading", text=body, subsection=current_sub))
             else:
-                current.blocks.append(Block(kind=kind, text=body))
+                current.blocks.append(Block(kind=kind, text=body, subsection=current_sub))
 
         if current is not None:
             sections.append(current)

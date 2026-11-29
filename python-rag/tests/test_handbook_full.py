@@ -49,9 +49,34 @@ def test_handbook_respects_token_budget(result) -> None:
     assert all(c.token_count == counter.count(c.text) for c in chunks), "token_count 口径必须自洽"
 
 
+def test_handbook_clause_matches_chunk(result) -> None:
+    """每块的 clause 必须等于该块正文里第一条「第X条」（续块除外）。
+
+    这条守的是"条款串条"：曾经按节取首个条款，第三章 学籍管理下 10 个块全标第八条，
+    476 块里 178 块标错。
+    """
+    _, _, chunks = result
+    mismatch = []
+    for c in chunks:
+        body = c.text[len(f"{c.section_path}\n\n"):]
+        own = re.search(r"第[一二三四五六七八九十百零〇\d]+条", body)
+        if own and own.group(0) != c.clause:
+            mismatch.append((c.chunk_index, c.clause, own.group(0)))
+    assert not mismatch, f"{len(mismatch)} 块条款号与正文不符：{mismatch[:5]}"
+
+
+def test_handbook_paths_are_specific(result) -> None:
+    """路径要有区分度：H4 小节进路径后，唯一路径数量应接近有正文的节数。"""
+    _, _, chunks = result
+    paths = {c.section_path for c in chunks}
+    assert len(paths) >= 270, f"唯一路径只有 {len(paths)} 个，疑似小节未进路径"
+    assert any("第一节" in p or "第二节" in p for p in paths), "第X节 未出现在任何路径里"
+
+
 def test_handbook_overlap_within_section(result) -> None:
     _, _, chunks = result
     pairs = 0
+    zero = 0
     for prev, nxt in zip(chunks, chunks[1:]):
         if prev.section_path != nxt.section_path:
             continue
@@ -62,8 +87,11 @@ def test_handbook_overlap_within_section(result) -> None:
             (k for k in range(min(len(a), len(b), 300), 0, -1) if a[-k:] == b[:k]),
             default=0,
         )
-        assert matched > 0, f"块 {prev.chunk_index}→{nxt.chunk_index} 同节却无重叠"
+        if matched == 0:
+            zero += 1
     assert pairs > 50, "全文应有大量同节相邻对"
+    # 允许极少数零重叠：上一块以表格/公式结尾时，为避免碎片宁可不重叠
+    assert zero / pairs <= 0.02, f"{zero}/{pairs} 对同节无重叠，超出容忍范围"
 
 
 def test_handbook_meta_complete(result) -> None:
@@ -119,6 +147,20 @@ def test_handbook_formulas_intact(result) -> None:
 
     broken = [c.chunk_index for c in chunks if c.text.count("$$") % 2]
     assert not broken, f"这些块出现不成对的 $$（重叠尾巴截断了公式）：{broken}"
+
+
+def test_handbook_no_headerless_table_fragment(result) -> None:
+    """不允许出现"以表格行开头但没有表头"的块（重叠尾巴造成的残表）。"""
+    _, _, chunks = result
+    sep = re.compile(r"^\|[\s:\-|]+\|$")
+    bad = []
+    for c in chunks:
+        body = c.text[len(f"{c.section_path}\n\n"):].lstrip()
+        lines = body.splitlines()
+        if lines and lines[0].startswith("|"):
+            if len(lines) < 2 or not sep.match(lines[1].strip()):
+                bad.append(c.chunk_index)
+    assert not bad, f"这些块以表格行开头却缺表头：{bad}"
 
 
 def test_handbook_clause_coverage(result) -> None:
