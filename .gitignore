@@ -11,6 +11,8 @@ __pycache__/
 # proto 生成物由 make proto 产生，禁止入库（避免手改生成代码）
 python-rag/app/grpc_gen/*.py
 python-rag/storage/
+# 全量分块导出（由 scripts/dump_chunks.py 生成，可随时重跑，不入库）
+python-rag/fixtures/parsed_handbook_full.json
 
 # ---------------- 环境与密钥 ----------------
 .env
