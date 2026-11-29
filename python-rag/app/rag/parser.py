@@ -169,7 +169,12 @@ class MarkdownParser(BaseParser):
 
             kind = _KIND_BY_TOKEN.get(tok.type)
             if kind:
-                items.append((kind, "".join(lines[start:end]).strip(), 0, ""))
+                body = "".join(lines[start:end]).strip()
+                # 单独成行的 $$...$$ 是块级公式：commonmark 不认数学语法，会把它当段落。
+                # 这里打个标记，让切分器按"原子块"处理（不切开、不做重叠尾巴）。
+                if kind == "paragraph" and body.startswith("$$") and body.endswith("$$") and len(body) > 4:
+                    kind = "formula"
+                items.append((kind, body, 0, ""))
                 cursor = end
 
         return items

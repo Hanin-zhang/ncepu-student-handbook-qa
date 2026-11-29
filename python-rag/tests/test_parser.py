@@ -85,6 +85,17 @@ def test_parser_unsupported_ext() -> None:
     assert registry.resolve("a.txt").supports("a.txt")
 
 
+def test_parser_formula_block() -> None:
+    """⑨ 单独成行的 `$$...$$` 要被识别成 formula 块，而不是普通段落。
+
+    commonmark 不认数学语法，不特殊处理的话公式会混在段落里，切分时可能被切开。
+    """
+    text = "# 手册\n\n## 绩点\n\n$$\\text{GPA}=\\frac{a}{b}$$\n\n正文。\n"
+    parsed = MarkdownParser().parse(text.encode(), "f.md")
+    kinds = [b.kind for s in parsed.sections for b in s.blocks]
+    assert "formula" in kinds, f"未识别出公式块：{kinds}"
+
+
 def test_parser_clause_extract(doc) -> None:
     """⑥ 条款抽取：取首个「第X条」，支持中文数字；抽不到必须留空，不许编造。"""
     by_title = {s.title: s for s in doc.sections}

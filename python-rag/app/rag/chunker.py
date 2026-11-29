@@ -128,7 +128,11 @@ class StructureAwareChunker:
                 units.append(text)
                 continue
 
-            if block.kind == "table":
+            if block.kind == "formula":
+                # 公式是原子块：整块放进去；只有极端超长时才按行硬切（不按句子切，
+                # 否则 \frac{}{} 之类会被切成看不懂的碎片）
+                units.extend(self._split_by_lines(text, budget_max))
+            elif block.kind == "table":
                 units.extend(self._split_table(text, budget_max))
             elif block.kind == "code":
                 units.extend(self._split_by_lines(text, budget_max))
@@ -208,14 +212,14 @@ class StructureAwareChunker:
                 continue
 
             pieces.append(buf.strip())
-            tail = self.counter.tail(buf, self.overlap_tokens)
+            tail = self._safe_tail(buf)
             cand = f"{tail}\n\n{unit}" if tail else unit
             # 尾巴与单元叠加超上限时逐步缩短尾巴（而不是直接丢掉，
             # 丢掉会让"同节相邻块必须重叠"这条约束在这里断掉）
             shrink = self.overlap_tokens
             while tail and self.counter.count(cand) > max_tokens and shrink > 1:
                 shrink //= 2
-                tail = self.counter.tail(buf, shrink)
+                tail = self._safe_tail(buf, shrink)
                 cand = f"{tail}\n\n{unit}" if tail else unit
             if self.counter.count(cand) > max_tokens:
                 cand = unit
@@ -224,6 +228,30 @@ class StructureAwareChunker:
         if buf.strip():
             pieces.append(buf.strip())
         return pieces
+
+    def _safe_tail(self, text: str, tokens: int | None = None) -> str:
+        """取重叠尾巴，但不允许它从公式中间开始或结束。
+
+        单纯的"截到固定长度"会切进 `$$...$$` 里，让下一块以 `xt{课程学分}}$$`
+        这种碎片开头（实测出现过）。这里按公式边界修正：
+
+        * 尾巴起点落在公式内部（起点之前的 `$$` 为奇数）→ 跳到下一个 `$$` 之后；
+        * 尾巴终点落在公式内部 → 截到该公式开头之前；
+        * 夹在两个公式之间无法修正时，返回空串（宁可这一处不重叠）。
+        """
+        n = self.overlap_tokens if tokens is None else tokens
+        raw = self.counter.tail(text, n)
+        if raw.count("$$") % 2 == 0:
+            return raw
+
+        start = len(text) - len(raw)
+        if text[:start].count("$$") % 2 == 1:
+            # 起点在公式里：找它的结束标记
+            idx = raw.find("$$")
+            return raw[idx + 2:].lstrip() if idx >= 0 else ""
+        # 终点在公式里：截到开标记之前
+        idx = raw.rfind("$$")
+        return raw[:idx].rstrip() if idx > 0 else ""
 
     def _merge_short_tail(self, pieces: list[str], max_tokens: int) -> list[str]:
         """尾块过短则并入前块（避免检索出"半句话"的碎片）。"""

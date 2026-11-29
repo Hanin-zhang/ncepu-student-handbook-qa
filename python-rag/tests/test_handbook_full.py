@@ -104,6 +104,23 @@ def test_handbook_tables_not_broken(result) -> None:
     assert not missing, f"{len(missing)} 行表格被切断，例如：{missing[:2]}"
 
 
+def test_handbook_formulas_intact(result) -> None:
+    """块级公式（$$...$$）必须整块保留，且不允许出现不成对的 $$。"""
+    text, _, chunks = result
+    formulas = [
+        ln.strip() for ln in text.splitlines()
+        if ln.strip().startswith("$$") and ln.strip().endswith("$$")
+    ]
+    assert formulas, "手册应包含块级公式（平均学分绩、GPA、综测成绩）"
+
+    blob = "\n".join(c.text for c in chunks)
+    missing = [f for f in formulas if f not in blob]
+    assert not missing, f"{len(missing)} 个公式没有完整保留：{missing[:2]}"
+
+    broken = [c.chunk_index for c in chunks if c.text.count("$$") % 2]
+    assert not broken, f"这些块出现不成对的 $$（重叠尾巴截断了公式）：{broken}"
+
+
 def test_handbook_clause_coverage(result) -> None:
     """条款号不丢：原文出现的每个「第X条」都应至少出现在一个块里。"""
     text, _, chunks = result

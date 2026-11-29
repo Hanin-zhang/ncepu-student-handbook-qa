@@ -141,6 +141,17 @@ def test_chunker_table_row_split_repeats_header() -> None:
     assert all(c.token_count <= 80 for c in chunks)
 
 
+def test_chunker_formula_not_cut() -> None:
+    """⑨ 块级公式必须整块落在同一块里，且不能出现在重叠尾巴的碎片中。"""
+    formula = "$$\\text{平均学分绩}=\\frac{\\sum(\\text{课程成绩}\\times\\text{课程学分})}{\\sum\\text{课程学分}}$$"
+    text = f"# 手册\n\n## 绩点\n\n{LONG_PARAGRAPH}\n\n{formula}\n\n{LONG_PARAGRAPH}\n"
+    chunks = build(text, target_tokens=40, max_tokens=60)
+
+    holders = [c for c in chunks if formula in c.text]
+    assert len(holders) == 1, "公式必须完整出现在恰好一个块里"
+    assert not any(c.text.count("$$") % 2 for c in chunks), "有块出现不成对的 $$（公式被切断）"
+
+
 def test_chunker_prefix_section() -> None:
     """⑧ 标题前缀：开启时块正文以 section_path 开头，且不因此突破上限。"""
     chunks = build(f"# 手册\n\n## 请假\n\n{LONG_PARAGRAPH}\n", prefix_section=True)
