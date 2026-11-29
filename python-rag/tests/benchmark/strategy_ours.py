@@ -90,10 +90,13 @@ def _pack_units(units: list[str], *, target: int, max_size: int, overlap: int) -
         buf = buf[-overlap:] if overlap else ""
 
     for unit in units:
-        # 单条单元本身就超上限：先硬切（保留 overlap），剩下的继续
+        # 单条单元本身就超上限：先硬切（保留 overlap），剩下的继续。
+        # 注意：此时不能再把 buf 拼到 head 前面——head 已占满上限，拼接必超。
         while len(unit) > max_size:
             head = unit[:max_size]
-            chunks.append((buf + head).strip() if buf else head)
+            if buf.strip() and len(buf) + len(head) <= max_size:
+                head = buf + head
+            chunks.append(head.strip())
             buf = ""
             unit = unit[max_size - overlap:] if overlap else unit[max_size:]
 
@@ -103,6 +106,12 @@ def _pack_units(units: list[str], *, target: int, max_size: int, overlap: int) -
         else:
             flush()
             candidate = f"{buf}\n\n{unit}" if buf else unit
+            # flush 后 buf 是 overlap 尾巴，与新单元相加仍可能超上限（实测出现 1011 > 900）。
+            # 按需缩短尾巴：宁可少一点重叠，也不能破硬上限。
+            if len(candidate) > max_size:
+                room = max_size - len(unit) - 2
+                tail = buf[-room:] if room > 0 else ""
+                candidate = f"{tail}\n\n{unit}" if tail else unit
             buf = candidate
 
     if buf.strip():
