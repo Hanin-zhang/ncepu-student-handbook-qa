@@ -21,6 +21,8 @@ from app.rag.tokenizer import TokenCounter
 
 _SENTENCE_END = re.compile(r"[。！？；!?;]")
 _CLAUSE_RE = re.compile(r"第[一二三四五六七八九十百零〇\d]+条")
+# 只有"行首的定义"才算本块条款；正文中间的"按照第十条的规定"是引用，不是归属
+_CLAUSE_DEF = re.compile(r"(?m)^[ \t]*\*{0,2}[ \t]*(第[一二三四五六七八九十百零〇\d]+条)")
 
 
 @dataclass
@@ -93,30 +95,51 @@ class StructureAwareChunker:
             path = f"{sec.section_path} > {subsection}" if subsection else sec.section_path
             out.extend(
                 self._split_group(
-                    sec, blocks, path, meta, doc_title, start_index + len(out)
+                    sec, blocks, path, subsection, meta, doc_title, start_index + len(out)
                 )
             )
         return out
 
     @staticmethod
     def _group_by_subsection(blocks: list[Block]) -> list[tuple[str, list[Block]]]:
-        """按 `subsection` 把块分组，保持原顺序（同一小节连续出现）。"""
+        """按 `subsection` 把块分组，保持原顺序（同一小节连续出现）。
+
+        小节的 H4 标题已经写进 `section_path`，正文里再留一份 `#### 第一节 …` 就是重复计权，
+        所以放进该组的第一块若是这个标题本身，直接丢掉（评审指出：41 个块受影响）。
+        """
         groups: list[tuple[str, list[Block]]] = []
         for block in blocks:
             if not groups or groups[-1][0] != block.subsection:
                 groups.append((block.subsection, []))
             groups[-1][1].append(block)
-        return groups
+
+        trimmed: list[tuple[str, list[Block]]] = []
+        for subsection, group in groups:
+            if subsection and group:
+                head = group[0]
+                text = head.text.strip().lstrip("#").strip()
+                if head.kind == "heading" and text == subsection.strip():
+                    group = group[1:]
+            trimmed.append((subsection, group))
+        return [(s, g) for s, g in trimmed if g]
 
     def _split_group(
         self,
         sec: Section,
         blocks: list[Block],
         path: str,
+        subsection: str,
         meta: DocumentMeta,
         doc_title: str,
         start_index: int,
     ) -> list[Chunk]:
+        # 手册里存在「标题即条款」的情形（如 `#### 第十六条 学代会代表团会议`）。
+        # 标题去重后正文里不再有这行，条款号必须从 subsection 取，否则会退化成上一节的条款号。
+        if subsection:
+            head = _CLAUSE_RE.match(subsection.strip().lstrip("#").strip())
+            if head:
+                self._carry_clause = head.group(0)
+
         prefix = f"{path}\n\n" if self.prefix_section else ""
         budget_max = self.max_tokens - self.counter.count(prefix)
         budget_target = min(self.target_tokens, budget_max)
@@ -138,7 +161,7 @@ class StructureAwareChunker:
                     version=meta.version,
                     source=meta.source,
                     permission=meta.permission,
-                    clause=self._clause_of(piece, sec.clause),
+                    clause=self._clause_of(piece),
                     chunk_index=start_index + offset,
                     text=text,
                     token_count=self.counter.count(text),
@@ -146,18 +169,30 @@ class StructureAwareChunker:
             )
         return out
 
-    def _clause_of(self, piece: str, section_clause: str) -> str:
-        """块级条款号：取本块首个「第X条」；块内没有则沿用上一块（续块归属同一条）。
+    def _clause_of(self, piece: str) -> str:
+        """块级条款号：只认**行首定义且有正文**的条款。
 
-        这是对 03 §4.2.1 R5 的收紧：R5 原本按"节"取首个条款号，结果一章覆盖十条时，
-        该章下 10 个块全部标成"第八条"——实测 476 块里有 178 块标错。引用要精确到条，
-        就必须按块取；而"块从条中间开始"的情形（被切开）由续接兜住。
+        两个坑都是评审/核对时发现的：
+
+        1. 正文里的 `可以按照第十条的规定…` 是**引用**，不是归属 → 只匹配行首；
+        2. `**第七条 附则**` 这类**标题式条款**只有标题没有正文，它其实是下文的小标题，
+           不能当作本块条款（否则整块被标成"第七条 附则"，而内容属于第八条）。
+
+        块内没有可用的定义就沿用上一块，保证被切开的续块归属不变。
         """
-        match = _CLAUSE_RE.search(piece)
-        if match:
-            self._carry_clause = match.group(0)
-            return match.group(0)
-        return self._carry_clause or section_clause
+        for match in _CLAUSE_DEF.finditer(piece):
+            title = match.group(1)
+            line_end = piece.find("\n", match.start())
+            line = piece[match.start(): line_end if line_end != -1 else len(piece)]
+            rest = line.split(title, 1)[-1].strip().strip("*").strip()
+            is_heading_only = len(rest) <= 12 and not rest.endswith(("。", "！", "？", "；", "：", ":", "，"))
+            if is_heading_only:
+                continue  # 标题式条款，跳过
+            self._carry_clause = title
+            return title
+        # 没有沿用值就留空：宁可空着，也不要回退成"节首条款号"——
+        # 那会把"本章导语"这类块的条款号提前标成第三章，属于编造归属。
+        return self._carry_clause
 
     # --------------------------------------------------------- 块 → 切分单元
     def _expand_blocks(self, blocks: list[Block], budget_max: int) -> list[str]:
@@ -303,18 +338,26 @@ class StructureAwareChunker:
                 return ""
 
         # ---- 2. 表格对齐 ----
+        # 两种情况都要处理，且必须**连在一起判断**：
+        #   a) 从行中间开始（"优秀 |" / "话与您联系 |"）：丢掉这半行；
+        #   b) 丢掉半行后剩下的是无表头的表格行（没有"列名行 + 分隔行"）：整段丢掉。
+        # 早期只做了 a 或只做了 b，导致 ci=83 这种块仍以 "| 2 | 良好 |" 开头。
         lines = raw.splitlines()
-        lead = 0
-        while lead < len(lines) and lines[lead].lstrip().startswith("|"):
-            lead += 1
-        if lead:
-            is_header = (
-                lead >= 2
+        if lines and "|" in lines[0] and not lines[0].lstrip().startswith("|"):
+            lines = lines[1:]
+
+        if lines and lines[0].lstrip().startswith("|"):
+            has_header = (
+                len(lines) >= 2
                 and set(lines[1].replace("|", "").replace(" ", "").replace(":", "")) <= {"-"}
             )
-            if not is_header:  # 残表：没有列名行，整段丢弃
-                raw = "\n".join(lines[lead:]).lstrip()
-        return raw
+            if not has_header:
+                i = 0
+                while i < len(lines) and lines[i].lstrip().startswith("|"):
+                    i += 1
+                lines = lines[i:]
+
+        return "\n".join(lines).lstrip()
 
     def _merge_short_tail(self, pieces: list[str], max_tokens: int) -> list[str]:
         """尾块过短则并入前块（避免检索出"半句话"的碎片）。"""

@@ -50,19 +50,56 @@ def test_handbook_respects_token_budget(result) -> None:
 
 
 def test_handbook_clause_matches_chunk(result) -> None:
-    """每块的 clause 必须等于该块正文里第一条「第X条」（续块除外）。
+    """每块的 clause 必须是本块内第一个「有正文的条款定义」，且不能把引用当归属。
 
-    这条守的是"条款串条"：曾经按节取首个条款，第三章 学籍管理下 10 个块全标第八条，
-    476 块里 178 块标错。
+    这条守三件事：
+    1. 不能按节取首条（否则整章共用第一个条款号）；
+    2. 正文里的 `按照第十条的规定…` 是引用，不能算本块归属；
+    3. `**第七条 附则**` 这类只有标题没正文的行是小标题，也不算归属。
+    块内一个定义都没有（被切开的续块）时，允许沿用上一块。
     """
     _, _, chunks = result
-    mismatch = []
+
+    def first_definition(text: str) -> str:
+        for m in re.finditer(r"(?m)^[ \t]*\*{0,2}[ \t]*(第[一二三四五六七八九十百零〇\d]+条)", text):
+            line_end = text.find("\n", m.start())
+            line = text[m.start(): line_end if line_end != -1 else len(text)]
+            rest = line.split(m.group(1), 1)[-1].strip().strip("*").strip()
+            if len(rest) > 12 or rest.endswith(("。", "！", "？", "；", "：", ":", "，")):
+                return m.group(1)
+        return ""
+
+    def section_key(path: str) -> str:
+        # H4 小节（第X节）属于同一个 H1~H3 节，条款续接不应在这里断开
+        parts = path.split(" > ")
+        if parts and re.fullmatch(r"第[一二三四五六七八九十百零〇\d]+节.*", parts[-1]):
+            parts = parts[:-1]
+        return " > ".join(parts)
+
+    problems = []
+    carry = ""
+    current_section = ""
     for c in chunks:
+        key = section_key(c.section_path)
+        if key != current_section:  # 续接只在同一节内生效
+            carry = ""
+            current_section = key
         body = c.text[len(f"{c.section_path}\n\n"):]
-        own = re.search(r"第[一二三四五六七八九十百零〇\d]+条", body)
-        if own and own.group(0) != c.clause:
-            mismatch.append((c.chunk_index, c.clause, own.group(0)))
-    assert not mismatch, f"{len(mismatch)} 块条款号与正文不符：{mismatch[:5]}"
+        own = first_definition(body)
+        if own:
+            if own != c.clause:
+                problems.append((c.chunk_index, c.clause, own))
+            carry = own
+        else:
+            # 块内无定义时，允许三种来源：沿用上一块、留空、或来自"标题即条款"的小节名
+            allowed = {carry, ""}
+            last = c.section_path.split(" > ")[-1].strip().lstrip("#").strip()
+            head = re.match(r"(第[一二三四五六七八九十百零〇\d]+条)", last)
+            if head:
+                allowed.add(head.group(1))
+            if c.clause not in allowed:
+                problems.append((c.chunk_index, c.clause, f"应属于 {allowed}"))
+    assert not problems, f"{len(problems)} 块条款号与正文不符：{problems[:5]}"
 
 
 def test_handbook_paths_are_specific(result) -> None:

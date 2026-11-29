@@ -179,6 +179,32 @@ def test_chunker_clause_per_chunk() -> None:
             assert c.clause.startswith("第"), f"块 {c.chunk_index} 没有条款号，应沿用上一块"
 
 
+def test_chunker_clause_ignores_citation() -> None:
+    """正文里的条款**引用**不能劫持块归属（如"按照第十条的规定…"）。
+
+    这是评审发现的真实错位：块开头是"可以按照第十条的规定保留入学资格"（引用），
+    真正的定义在后面（**第十二条**），早期规则会把整块标成第十条。
+    """
+    text = (
+        "# 手册\n\n## 学籍\n\n"
+        "复查中发现学生身心状况不适宜在校学习的，可以按照第十条的规定保留入学资格。\n\n"
+        "**第十二条** 每学期开学时，学生应当按学校规定办理注册手续。\n"
+    )
+    chunks = build(text, target_tokens=200, max_tokens=300)
+    assert chunks[0].clause == "第十二条", f"被引用条款劫持了：{chunks[0].clause}"
+
+
+def test_chunker_clause_skips_heading_only_clause() -> None:
+    """`**第七条 附则**` 这种只有标题的条款是小标题，不能作为块归属。"""
+    text = (
+        "# 手册\n\n## 办法\n\n"
+        "**第七条 附则**\n\n"
+        "**第八条** 本办法由学生处负责解释，自发布之日起施行。\n"
+    )
+    chunks = build(text, target_tokens=200, max_tokens=300)
+    assert chunks[0].clause == "第八条", f"标题式条款被当成了归属：{chunks[0].clause}"
+
+
 def test_chunker_subsection_in_path() -> None:
     """⑪ H4 小节（第X节）要进 section_path，否则同一章下多个小节无法区分。"""
     text = (
