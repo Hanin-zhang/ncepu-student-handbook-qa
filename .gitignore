@@ -4,6 +4,7 @@ java-service/target/
 
 # ---------------- Python ----------------
 .venv/
+.venv-bench/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -19,3 +20,7 @@ deploy/certs/
 
 # ---------------- 系统 ----------------
 .DS_Store
+
+.vscode
+
+.workbuddy
