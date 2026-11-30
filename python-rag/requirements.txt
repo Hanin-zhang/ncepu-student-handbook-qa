@@ -10,3 +10,7 @@ markdown-it-py==4.3.0
 # 测试
 pytest==8.2.2
 pyyaml==6.0.4
+
+qdrant-client==1.9.1
+
+fastembed==0.9.1
