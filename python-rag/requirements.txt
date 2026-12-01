@@ -14,3 +14,6 @@ pyyaml==6.0.4
 qdrant-client==1.9.1
 
 fastembed==0.9.1
+dashscope>=2.0.0
+
+dashscope==2.1.2
