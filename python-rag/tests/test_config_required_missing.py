@@ -73,6 +73,9 @@ def _clean_env(tls_files: tuple[str, str]) -> dict[str, str]:
     """基于当前环境，先剔除所有必填项再填占位值，避免开发机上的同名变量干扰结果。"""
     required = _required_env(tls_files)
     env = {k: v for k, v in os.environ.items() if k not in required}
+    # 关掉 .env 读取：本机存在 .env 时，它会把我刚删掉的变量又补回来，
+    # 让"缺失必须失败"的断言失去意义（真实环境没有 .env 时行为不变）
+    env["RAG_DISABLE_DOTENV"] = "1"
     env.update(required)
     return env
 

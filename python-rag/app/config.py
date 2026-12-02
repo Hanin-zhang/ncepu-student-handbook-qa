@@ -16,6 +16,12 @@ from pathlib import Path
 from pydantic import Field, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]  # python-rag/app/config.py → 仓库根
+
+# 本机开发读仓库根的 .env；测试与 CI 用 RAG_DISABLE_DOTENV=1 关掉，
+# 否则"缺某个变量必须启动失败"这类用例会被 .env 里的值悄悄补上。
+_ENV_FILES: tuple = () if os.environ.get("RAG_DISABLE_DOTENV") else (_REPO_ROOT / ".env", ".env")
+
 # 字段名 → 环境变量名。用于把 pydantic 的 missing 错误翻译成用户看得懂的变量名。
 FIELD_TO_ENV: dict[str, str] = {
     "grpc_tls_cert_path": "GRPC_TLS_CERT_PATH",
@@ -53,7 +59,14 @@ class ConfigError(RuntimeError):
 class Settings(BaseSettings):
     """与 03 §9.2 一一对应的运行时配置。"""
 
-    model_config = SettingsConfigDict(extra="ignore")
+    # 读取仓库根的 .env（本机开发用）；CI/容器里通常直接注入环境变量。
+    # 优先级：真实环境变量 > .env，所以 CI 不会被本地文件干扰。
+    # 没有 .env 时 pydantic-settings 会静默忽略，不影响启动。
+    model_config = SettingsConfigDict(
+        env_file=_ENV_FILES,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     # ---- gRPC 服务端 ----
     grpc_port: int = 50051
@@ -79,6 +92,12 @@ class Settings(BaseSettings):
     embedding_base_url: str = Field(...)  # 必填 · 待确认 Q-02
     embedding_api_key: str = Field(...)   # 必填 · Secret
     embedding_model: str = Field(...)     # 必填 · 决定向量维度，禁止硬编码维数
+    # P04 定稿：阿里云 Qwen `qwen3.7-text-embedding`，1024 维。
+    # 维度必须可配置：03 §7.1 要求 collection 的 size 由 provider.dim 运行时提供，
+    # 换模型只改配置 + 重建 collection，不在代码里找数字。
+    embedding_dimension: int = 1024
+    # DashScope 的 workspace 不是密钥，但随账号走；留空时由 DashScope SDK 读同名环境变量。
+    embedding_workspace_id: str = ""
     embedding_batch_size: int = 32
 
     # ---- LLM（DeepSeek，用户已确认厂商；Key 与配额待确认 Q-01）----
@@ -120,6 +139,10 @@ class Settings(BaseSettings):
                 problems.append(f"{env_name} 指向的文件不存在: {path}")
             elif not os.access(path, os.R_OK):
                 problems.append(f"{env_name} 指向的文件不可读: {path}")
+        if self.embedding_dimension <= 0:
+            problems.append("EMBEDDING_DIMENSION 必须大于 0")
+        if self.embedding_batch_size <= 0:
+            problems.append("EMBEDDING_BATCH_SIZE 必须大于 0")
         if problems:
             raise ValueError("；".join(problems))
         return self
@@ -133,6 +156,7 @@ class Settings(BaseSettings):
             f"qdrant_collection={self.qdrant_collection}",
             f"embedding_provider={self.embedding_provider}",
             f"embedding_model={self.embedding_model}",
+            f"embedding_dimension={self.embedding_dimension}",
             f"llm_provider={self.llm_provider}",
             f"llm_model={self.llm_model}",
             f"retrieval_top_k={self.retrieval_top_k}",
