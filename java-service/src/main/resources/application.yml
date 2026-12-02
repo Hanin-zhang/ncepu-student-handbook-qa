@@ -24,9 +24,45 @@ spring:
       # JDK 21 虚拟线程（UD-08 之前的技术裁决，03 §3.9；CI 亦以此环境变量强制开启）
       enabled: ${SPRING_THREADS_VIRTUAL_ENABLED:true}
 
+  # ---------------------------------------------------------------------------
+  # P05：文档上传闭环需要 MySQL。
+  #
+  # · JAVA_DB_* 仍不进入 AppProperties 的 @NotBlank 必填集：P01/P02 的用例只验
+  #   配置与 gRPC，不该因为本机没起 MySQL 就红。是否上升为「启动必填」由 P08
+  #   （认证/审计接库）统一决定。
+  # · initialization-fail-timeout=-1：Hikari 启动阶段不强制建连；第一次真正执行
+  #   SQL 时才连库。这样无库环境下上下文仍可启动，用到上传接口时才报 2002/5001。
+  # ---------------------------------------------------------------------------
+  datasource:
+    url: ${JAVA_DB_URL:jdbc:mysql://127.0.0.1:3306/student_rag?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${JAVA_DB_USER:rag_app}
+    password: ${JAVA_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${JAVA_DB_POOL_SIZE:8}
+      minimum-idle: 0
+      initialization-fail-timeout: -1
+      connection-timeout: 3000
+
+  # Multipart 默认上限 1 MB，会先于 Controller 把 10 MB 的手册拦掉。
+  # max-request-size 要在文件大小之外留出 multipart 头与边界开销，故单独给一个更大的值。
+  servlet:
+    multipart:
+      max-file-size: ${UPLOAD_MAX_BYTES:10485760}
+      max-request-size: ${UPLOAD_MAX_REQUEST_BYTES:20971520}
+      file-size-threshold: 0
+
 logging:
   level:
     root: ${LOG_LEVEL:INFO}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
 
 app:
   hmac:

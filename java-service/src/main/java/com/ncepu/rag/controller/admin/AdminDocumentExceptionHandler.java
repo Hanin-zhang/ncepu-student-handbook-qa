@@ -1,0 +1,66 @@
+package com.ncepu.rag.controller.admin;
+
+import com.ncepu.rag.common.ApiResponse;
+import com.ncepu.rag.common.ErrorCodes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+
+/**
+ * 上传接口的异常出口（P05 临时版本）。
+ *
+ * <p>为什么需要它：Spring 在**进入 Controller 之前**就会解析 multipart。
+ * 超过 {@code spring.servlet.multipart.max-file-size} 时抛
+ * {@link MaxUploadSizeExceededException}，业务代码根本拿不到 {@code MultipartFile}；
+ * 不接住就会变成一段默认的 500 HTML/JSON，前端读不到统一响应体。
+ *
+ * <p>作用域限定在 {@link AdminDocumentController}，避免和 P08 的全局
+ * {@code GlobalExceptionHandler} 抢同一批异常。
+ */
+@RestControllerAdvice(assignableTypes = AdminDocumentController.class)
+public class AdminDocumentExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException exc) {
+        return ResponseEntity
+                .status(ErrorCodes.httpStatus(ErrorCodes.PARAM_INVALID))
+                .body(ApiResponse.fail(
+                        ErrorCodes.PARAM_INVALID,
+                        "上传文件超过大小上限（见 UPLOAD_MAX_BYTES / UPLOAD_MAX_REQUEST_BYTES）",
+                        null));
+    }
+
+    @ExceptionHandler({MissingServletRequestPartException.class,
+            MissingServletRequestParameterException.class})
+    public ResponseEntity<ApiResponse<Void>> handleMissingPart(Exception exc) {
+        return ResponseEntity
+                .status(ErrorCodes.httpStatus(ErrorCodes.PARAM_INVALID))
+                .body(ApiResponse.fail(
+                        ErrorCodes.PARAM_INVALID,
+                        "缺少必填参数：" + exc.getMessage(),
+                        null));
+    }
+
+    /**
+     * 兜底：数据库不可用、状态迁移异常等未预期错误也要保持统一响应体。
+     *
+     * <p>作用域仍限定在上传 Controller，不影响 P08 之后的全局异常处理。
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc) {
+        log.error("文档上传接口未捕获异常", exc);
+        return ResponseEntity
+                .status(ErrorCodes.httpStatus(ErrorCodes.INTERNAL_ERROR))
+                .body(ApiResponse.fail(
+                        ErrorCodes.INTERNAL_ERROR,
+                        "服务器内部错误（详见服务日志）",
+                        null));
+    }
+}

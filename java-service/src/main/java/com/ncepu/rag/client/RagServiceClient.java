@@ -1,38 +1,59 @@
 package com.ncepu.rag.client;
 
+import com.google.protobuf.ByteString;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.grpc.ChatChunk;
 import com.ncepu.rag.grpc.ChatRequest;
+import com.ncepu.rag.grpc.DocumentChunk;
+import com.ncepu.rag.grpc.DocumentMeta;
 import com.ncepu.rag.grpc.HealthRequest;
 import com.ncepu.rag.grpc.HealthResponse;
+import com.ncepu.rag.grpc.IngestResult;
 import com.ncepu.rag.grpc.RagServiceGrpc;
 import io.grpc.ManagedChannel;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Iterator;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * rag-service 客户端门面（P02：HealthCheck + Chat 两条链路）。
+ * rag-service 客户端门面（P02：HealthCheck + Chat；P05：IngestDocument）。
  *
  * <p>为什么包一层而不是让业务直接拿 Stub：deadline 必须统一设置。
  * gRPC 不设 deadline 时，对端进程卡死会让调用线程无限期挂住——P09 的 SSE 转发
  * 一旦挂住就是「无限 loading」。把 deadline 收在门面里，业务代码不可能忘。
+ *
+ * <p>P05 的 {@link #ingestDocument} 用**异步 Stub + 闩锁**实现同步语义：
+ * Client Streaming 没有 blocking 版本，而上传接口本身要求「推完所有块、拿到结果
+ * 才返回 HTTP」，所以在这个门面里把异步流收敛成一个同步方法，业务层不必碰
+ * StreamObserver。
  */
 @Component
 public class RagServiceClient {
+
+    private static final Logger log = LoggerFactory.getLogger(RagServiceClient.class);
 
     private final RagServiceGrpc.RagServiceBlockingStub blockingStub;
     private final RagServiceGrpc.RagServiceStub asyncStub;
     private final long unaryTimeoutMs;
     private final long chatTimeoutMs;
+    private final long ingestTimeoutMs;
 
     public RagServiceClient(ManagedChannel channel, AppProperties props) {
         this.blockingStub = RagServiceGrpc.newBlockingStub(channel);
         this.asyncStub = RagServiceGrpc.newStub(channel);
         this.unaryTimeoutMs = props.rag().timeouts().unaryMs();
         this.chatTimeoutMs = props.rag().timeouts().chatMs();
+        this.ingestTimeoutMs = props.rag().timeouts().ingestMs();
     }
 
     /** 健康检查（同步，短超时）。traceId 可为空，服务端会自行补一个。 */
@@ -61,5 +82,185 @@ public class RagServiceClient {
         asyncStub
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
                 .chat(request, observer);
+    }
+
+    // ------------------------------------------------------------------ 入库
+
+    /**
+     * 一次 IngestDocument 调用的入参。
+     *
+     * @param documentId 业务主键（Java 生成的 UUID），同时是 Python 落盘目录名
+     * @param fileName   原始文件名，Python 据此选解析器并校验扩展名
+     * @param meta       文档元数据，只在首帧携带
+     * @param sha256     整文件摘要（十六进制小写），只在最后一块携带
+     * @param traceId    全链路追踪号，可空
+     * @param chunkBytes 单块大小，来自 {@code UPLOAD_CHUNK_BYTES}
+     */
+    public record IngestSpec(
+            String documentId,
+            String fileName,
+            DocumentMeta meta,
+            String sha256,
+            String traceId,
+            long chunkBytes) {
+    }
+
+    /**
+     * 可重复打开的上传文件流。
+     *
+     * <p>不能用 {@code Supplier<InputStream>}：{@code MultipartFile.getInputStream()}
+     * 声明了 {@code IOException}，而 {@link java.util.function.Supplier#get()} 不允许受检异常，
+     * 方法引用会在编译期报「Unhandled exception type IOException」。
+     */
+    @FunctionalInterface
+    public interface InputStreamSupplier {
+        InputStream get() throws IOException;
+    }
+
+    /**
+     * 分块流式上传并等待 Python 的最终结果（同步语义）。
+     *
+     * <p>调用方负责提供**可重复打开**的文件流：Java 侧要先跑一遍算 SHA-256，
+     * 再跑一遍分块发送（03 §3.9.7），两次都要从文件开头读。
+     *
+     * @param onAllChunksSent 最后一块发出后的回调（DocumentService 用它把状态切到
+     *                        PROCESSING）。回调异常只记日志，不影响上传本身。
+     * @throws StatusRuntimeException 服务端以 gRPC 错误结束（如摘要不符）
+     */
+    public IngestResult ingestDocument(
+            IngestSpec spec,
+            InputStreamSupplier streamSupplier,
+            Runnable onAllChunksSent) {
+
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<IngestResult> result = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        StreamObserver<DocumentChunk> requests = asyncStub
+                .withDeadlineAfter(ingestTimeoutMs, TimeUnit.MILLISECONDS)
+                .ingestDocument(new StreamObserver<>() {
+                    @Override
+                    public void onNext(IngestResult value) {
+                        result.set(value);
+                    }
+
+                    @Override
+                    public void onError(Throwable throwable) {
+                        failure.set(throwable);
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void onCompleted() {
+                        done.countDown();
+                    }
+                });
+
+        try {
+            sendChunks(spec, streamSupplier, requests);
+            if (onAllChunksSent != null) {
+                try {
+                    onAllChunksSent.run();
+                } catch (RuntimeException exc) {
+                    // 状态位更新失败不应把一次已经传完的上传判死；最终状态会再写一次。
+                    log.warn("更新 PROCESSING 状态失败，继续等待入库结果：{}", exc.toString());
+                }
+            }
+            requests.onCompleted();
+        } catch (IOException exc) {
+            requests.onError(Status.INTERNAL
+                    .withDescription("读取上传文件失败：" + exc.getMessage())
+                    .asRuntimeException());
+            throw new IllegalStateException("读取上传文件失败", exc);
+        }
+
+        try {
+            boolean finished = done.await(ingestTimeoutMs + 5_000, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                requests.onError(Status.DEADLINE_EXCEEDED
+                        .withDescription("等待 IngestDocument 结果超时")
+                        .asRuntimeException());
+                throw new StatusRuntimeException(Status.DEADLINE_EXCEEDED
+                        .withDescription("等待 IngestDocument 结果超时"));
+            }
+        } catch (InterruptedException exc) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("等待 IngestDocument 结果被中断", exc);
+        }
+
+        Throwable error = failure.get();
+        if (error instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (error != null) {
+            throw new IllegalStateException("IngestDocument 失败", error);
+        }
+
+        IngestResult value = result.get();
+        if (value == null) {
+            throw new IllegalStateException("IngestDocument 未返回 IngestResult");
+        }
+        return value;
+    }
+
+    /**
+     * 边读边发，块大小由 {@code UPLOAD_CHUNK_BYTES} 控制。
+     *
+     * <p>用「预读下一块」判断最后一块，而不是先读整个文件：整文件读入 {@code byte[]}
+     * 是 P05 明确要避免的路径（04 P05 验收②）。内存占用 = 两个块缓冲，
+     * 与文件大小无关。
+     */
+    private void sendChunks(
+            IngestSpec spec,
+            InputStreamSupplier streamSupplier,
+            StreamObserver<DocumentChunk> requests) throws IOException {
+
+        int bufferSize = (int) Math.max(1, Math.min(spec.chunkBytes(), 8L * 1024 * 1024));
+
+        try (InputStream in = streamSupplier.get()) {
+            if (in == null) {
+                throw new IOException("上传文件流为空");
+            }
+
+            byte[] current = new byte[bufferSize];
+            byte[] next = new byte[bufferSize];
+
+            int currentLen = in.readNBytes(current, 0, current.length);
+            int seq = 1;
+            boolean firstFrame = true;
+
+            while (true) {
+                int nextLen = currentLen <= 0 ? -1 : in.readNBytes(next, 0, next.length);
+                boolean last = nextLen <= 0;
+
+                DocumentChunk.Builder builder = DocumentChunk.newBuilder()
+                        .setDocumentId(spec.documentId())
+                        .setFileName(spec.fileName())
+                        .setContent(ByteString.copyFrom(current, 0, Math.max(currentLen, 0)))
+                        .setSeq(seq++)
+                        .setIsLast(last);
+                if (spec.traceId() != null && !spec.traceId().isBlank()) {
+                    builder.setTraceId(spec.traceId());
+                }
+                if (firstFrame) {
+                    builder.setMeta(spec.meta());
+                    firstFrame = false;
+                }
+                if (last) {
+                    builder.setSha256(spec.sha256());
+                }
+
+                requests.onNext(builder.build());
+
+                if (last) {
+                    return;
+                }
+
+                byte[] swap = current;
+                current = next;
+                next = swap;
+                currentLen = nextLen;
+            }
+        }
     }
 }

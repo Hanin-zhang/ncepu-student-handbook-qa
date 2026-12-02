@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Sequence
 from uuid import NAMESPACE_URL, uuid5
 
@@ -23,11 +24,15 @@ class QdrantStore:
         api_key: str | None = None,
         timeout: float = 10.0,
         client: QdrantClient | None = None,
+        skill_name: str = "",
     ) -> None:
         if client is None and not url:
             raise ValueError("Qdrant URL 不能为空")
 
         self.collection_name = collection_name
+        # 一期只有 campus-policy-qa 一个 skill，但 payload 里保留字段，
+        # 二期多 skill 共享 collection 时靠它隔离（03 §7.1）。
+        self.skill_name = skill_name
 
         self.client = client or QdrantClient(
             url=url,
@@ -78,6 +83,9 @@ class QdrantStore:
 
         schemas = {
             "doc_id": models.PayloadSchemaType.KEYWORD,
+            "section_path": models.PayloadSchemaType.KEYWORD,
+            "clause": models.PayloadSchemaType.KEYWORD,
+            "skill": models.PayloadSchemaType.KEYWORD,
             "version": models.PayloadSchemaType.KEYWORD,
             "permission": models.PayloadSchemaType.KEYWORD,
             "source": models.PayloadSchemaType.KEYWORD,
@@ -99,14 +107,19 @@ class QdrantStore:
         return created
 
     @staticmethod
-    def _point_id(chunk: Chunk) -> str:
-        """生成确定性 UUID，保证重复入库具有幂等性。"""
+    def point_id_for(doc_id: str, version: str, chunk_index: int) -> str:
+        """生成确定性 UUID，保证重复入库具有幂等性。
 
-        identity = (
-            f"{chunk.doc_id}:{chunk.version}:{chunk.chunk_index}"
-        )
-
+        **公开**的原因：``IngestResult.chunks[].qdrant_point_id`` 必须与真正写进
+        Qdrant 的点 ID 完全一致。入库编排与 ``ChunkBrief`` 组装都调这一个函数，
+        不允许各自算一遍——那样改公式时必有一边漏改。
+        """
+        identity = f"{doc_id}:{version}:{chunk_index}"
         return str(uuid5(NAMESPACE_URL, identity))
+
+    @classmethod
+    def _point_id(cls, chunk: Chunk) -> str:
+        return cls.point_id_for(chunk.doc_id, chunk.version, chunk.chunk_index)
 
     @staticmethod
     def _to_json_safe(value: object) -> object:
@@ -124,9 +137,8 @@ class QdrantStore:
         except (TypeError, ValueError) as exc:
             raise ValueError("Chunk 元数据无法转换为 JSON") from exc
 
-    @classmethod
-    def _chunk_payload(cls, chunk: Chunk) -> dict:
-        """将 P03 的 Chunk 转换为 Qdrant Payload。"""
+    def _chunk_payload(self, chunk: Chunk) -> dict:
+        """将 P03 的 Chunk 转换为 Qdrant Payload（字段对齐 03 §7.3）。"""
 
         return {
             "doc_id": chunk.doc_id,
@@ -139,8 +151,14 @@ class QdrantStore:
             "chunk_index": chunk.chunk_index,
             "text": chunk.text,
             "token_count": chunk.token_count,
-            "meta": cls._to_json_safe(chunk.meta or {}),
+            "skill": self.skill_name,
+            "updated_at": int(time.time()),
+            "meta": self._to_json_safe(chunk.meta or {}),
         }
+
+    def point_ids_for(self, chunks: Sequence[Chunk]) -> list[str]:
+        """按入库顺序给出点 ID，供 ``ChunkBrief.qdrant_point_id`` 使用。"""
+        return [self.point_id_for(c.doc_id, c.version, c.chunk_index) for c in chunks]
 
     def upsert_chunks(
         self,
