@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     embedding_dimension: int = 1024
     # DashScope 的 workspace 不是密钥，但随账号走；留空时由 DashScope SDK 读同名环境变量。
     embedding_workspace_id: str = ""
-    embedding_batch_size: int = 32
+    embedding_batch_size: int = 20      # DashScope 单次批量上限；写大也会被工厂截断到 20
 
     # ---- LLM（DeepSeek，用户已确认厂商；Key 与配额待确认 Q-01）----
     llm_provider: str = "cloud"
