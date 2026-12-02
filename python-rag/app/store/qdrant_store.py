@@ -1,0 +1,293 @@
+
+"""Qdrant 向量数据库存储模块。"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Sequence
+from uuid import NAMESPACE_URL, uuid5
+
+from qdrant_client import QdrantClient, models
+
+from app.rag.chunker import Chunk
+
+
+class QdrantStore:
+    """负责 Qdrant 集合管理、Chunk 写入、删除和统计。"""
+
+    def __init__(
+        self,
+        url: str | None = None,
+        collection_name: str = "campus_policy_chunks",
+        api_key: str | None = None,
+        timeout: float = 10.0,
+        client: QdrantClient | None = None,
+    ) -> None:
+        if client is None and not url:
+            raise ValueError("Qdrant URL 不能为空")
+
+        self.collection_name = collection_name
+
+        self.client = client or QdrantClient(
+            url=url,
+            api_key=api_key or None,
+            timeout=timeout,
+        )
+
+    def ensure_collection(
+        self,
+        vector_size: int,
+        distance: models.Distance = models.Distance.COSINE,
+    ) -> bool:
+        """确保集合存在，并检查向量维度。返回是否新建。"""
+
+        if vector_size <= 0:
+            raise ValueError("向量维度必须大于 0")
+
+        if self.client.collection_exists(self.collection_name):
+            info = self.client.get_collection(self.collection_name)
+            vectors = info.config.params.vectors
+
+            if isinstance(vectors, dict):
+                raise ValueError("暂不支持命名向量集合")
+
+            if vectors.size != vector_size:
+                raise ValueError(
+                    f"向量维度不匹配：数据库为 {vectors.size}，"
+                    f"当前模型为 {vector_size}"
+                )
+
+            return False
+
+        self.client.create_collection(
+            collection_name=self.collection_name,
+            vectors_config=models.VectorParams(
+                size=vector_size,
+                distance=distance,
+            ),
+        )
+
+        return True
+
+    def ensure_payload_indexes(self) -> list[str]:
+        """为常用过滤字段创建索引。"""
+
+        info = self.client.get_collection(self.collection_name)
+        existing = info.payload_schema or {}
+
+        schemas = {
+            "doc_id": models.PayloadSchemaType.KEYWORD,
+            "version": models.PayloadSchemaType.KEYWORD,
+            "permission": models.PayloadSchemaType.KEYWORD,
+            "source": models.PayloadSchemaType.KEYWORD,
+            "chunk_index": models.PayloadSchemaType.INTEGER,
+        }
+
+        created = []
+
+        for field_name, schema in schemas.items():
+            if field_name not in existing:
+                self.client.create_payload_index(
+                    collection_name=self.collection_name,
+                    field_name=field_name,
+                    field_schema=schema,
+                    wait=True,
+                )
+                created.append(field_name)
+
+        return created
+
+    @staticmethod
+    def _point_id(chunk: Chunk) -> str:
+        """生成确定性 UUID，保证重复入库具有幂等性。"""
+
+        identity = (
+            f"{chunk.doc_id}:{chunk.version}:{chunk.chunk_index}"
+        )
+
+        return str(uuid5(NAMESPACE_URL, identity))
+
+    @staticmethod
+    def _to_json_safe(value: object) -> object:
+        """确保元数据可以作为 Qdrant Payload 保存。"""
+
+        try:
+            return json.loads(
+                json.dumps(
+                    value,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    default=str,
+                )
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Chunk 元数据无法转换为 JSON") from exc
+
+    @classmethod
+    def _chunk_payload(cls, chunk: Chunk) -> dict:
+        """将 P03 的 Chunk 转换为 Qdrant Payload。"""
+
+        return {
+            "doc_id": chunk.doc_id,
+            "title": chunk.title,
+            "section_path": chunk.section_path,
+            "version": chunk.version,
+            "source": chunk.source,
+            "permission": chunk.permission,
+            "clause": chunk.clause,
+            "chunk_index": chunk.chunk_index,
+            "text": chunk.text,
+            "token_count": chunk.token_count,
+            "meta": cls._to_json_safe(chunk.meta or {}),
+        }
+
+    def upsert_chunks(
+        self,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[Sequence[float]],
+        batch_size: int = 64,
+    ) -> int:
+        """批量写入 Chunk 和对应向量，返回写入数量。"""
+
+        if batch_size <= 0:
+            raise ValueError("batch_size 必须大于 0")
+
+        if len(chunks) != len(vectors):
+            raise ValueError("Chunk 数量与向量数量不一致")
+
+        if not chunks:
+            return 0
+
+        prepared_vectors = []
+
+        for vector in vectors:
+            values = [float(value) for value in vector]
+
+            if not values:
+                raise ValueError("向量不能为空")
+
+            if not all(math.isfinite(value) for value in values):
+                raise ValueError("向量包含非有限数值")
+
+            prepared_vectors.append(values)
+
+        vector_size = len(prepared_vectors[0])
+
+        if any(len(v) != vector_size for v in prepared_vectors):
+            raise ValueError("批次中的向量维度不一致")
+
+        self.ensure_collection(vector_size)
+        self.ensure_payload_indexes()
+
+        points = []
+
+        for chunk, vector in zip(
+            chunks, prepared_vectors, strict=True
+        ):
+            if not chunk.doc_id:
+                raise ValueError("doc_id 不能为空")
+
+            points.append(
+                models.PointStruct(
+                    id=self._point_id(chunk),
+                    vector=vector,
+                    payload=self._chunk_payload(chunk),
+                )
+            )
+
+        for start in range(0, len(points), batch_size):
+            batch = points[start:start + batch_size]
+
+            self.client.upsert(
+                collection_name=self.collection_name,
+                points=batch,
+                wait=True,
+            )
+
+        return len(points)
+
+    def delete_by_doc(self, doc_id: str):
+        """删除指定文档的全部向量。"""
+
+        if not doc_id:
+            raise ValueError("doc_id 不能为空")
+
+        selector = models.FilterSelector(
+            filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="doc_id",
+                        match=models.MatchValue(value=doc_id),
+                    )
+                ]
+            )
+        )
+
+        return self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=selector,
+            wait=True,
+        )
+
+    def count_by_doc(self, doc_id: str) -> int:
+        """统计指定文档的 Chunk 数量。"""
+
+        if not doc_id:
+            raise ValueError("doc_id 不能为空")
+
+        result = self.client.count(
+            collection_name=self.collection_name,
+            count_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="doc_id",
+                        match=models.MatchValue(value=doc_id),
+                    )
+                ]
+            ),
+            exact=True,
+        )
+
+        return result.count
+
+    
+    def search(
+        self,
+        query_vector,
+        limit: int = 5,
+        score_threshold: float | None = None,
+        query_filter: models.Filter | None = None,
+    ):
+        """根据查询向量检索最相关的文本块。"""
+
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+
+        vector = [float(x) for x in query_vector]
+
+        if not vector or not all(math.isfinite(x) for x in vector):
+            raise ValueError("查询向量无效")
+
+        info = self.client.get_collection(self.collection_name)
+        vectors = info.config.params.vectors
+
+        if isinstance(vectors, dict):
+            raise ValueError("暂不支持命名向量集合")
+
+        if vectors.size != len(vector):
+            raise ValueError("查询向量维度不匹配")
+
+        return self.client.search(
+            collection_name=self.collection_name,
+            query_vector=vector,
+            query_filter=query_filter,
+            limit=limit,
+            score_threshold=score_threshold,
+            with_payload=True,
+        )
+
+    def close(self) -> None:
+        """关闭 Qdrant 客户端连接。"""
+
+        self.client.close()
