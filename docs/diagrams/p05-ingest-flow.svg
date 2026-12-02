@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1224" viewBox="0 0 1560 1224" font-family="-apple-system, PingFang SC, Microsoft YaHei, sans-serif">
+<defs>
+<marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#3b4a63"/></marker>
+<marker id="arrowRet" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#7a889e"/></marker>
+</defs>
+<rect width="1560" height="1198" fill="#ffffff"/>
+<text x="780.0" y="42" text-anchor="middle" font-size="26" font-weight="700" fill="#1f2937">P05 · 文档上传入库全链路</text>
+<text x="780.0" y="70" text-anchor="middle" font-size="15" fill="#6b7280">POST /api/admin/documents → gRPC Client Streaming → 解析分块 → 向量化 → Qdrant / MySQL</text>
+<rect x="16" y="122" width="118" height="120" rx="8" fill="#eef4ff" stroke="#e5e7eb"/>
+<text x="75.0" y="187.0" text-anchor="middle" font-size="15" font-weight="600" fill="#475569">接收</text>
+<rect x="16" y="242" width="118" height="440" rx="8" fill="#f0fbf5" stroke="#e5e7eb"/>
+<text x="75.0" y="467.0" text-anchor="middle" font-size="15" font-weight="600" fill="#475569">校验</text>
+<rect x="16" y="682" width="118" height="320" rx="8" fill="#fff7ed" stroke="#e5e7eb"/>
+<text x="75.0" y="847.0" text-anchor="middle" font-size="15" font-weight="600" fill="#475569">入库</text>
+<rect x="16" y="1002" width="118" height="80" rx="8" fill="#f5f0ff" stroke="#e5e7eb"/>
+<text x="75.0" y="1047.0" text-anchor="middle" font-size="15" font-weight="600" fill="#475569">落库</text>
+<rect x="126" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="210" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">客户端 / Controller</text>
+<line x1="210" y1="126" x2="210" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="326" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="410" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">DocumentService</text>
+<line x1="410" y1="126" x2="410" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="526" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="610" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">MySQL</text>
+<line x1="610" y1="126" x2="610" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="726" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="810" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">RagServiceClient</text>
+<line x1="810" y1="126" x2="810" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="926" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="1010" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">Python IngestDocument</text>
+<line x1="1010" y1="126" x2="1010" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="1126" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="1210" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">DashScope</text>
+<line x1="1210" y1="126" x2="1210" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<rect x="1326" y="86" width="168" height="40" rx="8" fill="#1e3a5f"/>
+<text x="1410" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">Qdrant</text>
+<line x1="1410" y1="126" x2="1410" y2="1158" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 5"/>
+<circle cx="142" cy="138" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="142" text-anchor="middle" font-size="11" fill="#475569">1</text>
+<line x1="210" y1="132" x2="402" y2="132" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="172.4" y="112" width="275.2" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="310.0" y="127" text-anchor="middle" font-size="13" fill="#1f2937">POST /api/admin/documents（multipart）</text>
+<circle cx="142" cy="178" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="182" text-anchor="middle" font-size="11" fill="#475569">2</text>
+<line x1="410" y1="172" x2="602" y2="172" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="401.2" y="152" width="217.6" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="510.0" y="167" text-anchor="middle" font-size="13" fill="#1f2937">INSERT doc_document（PENDING）</text>
+<circle cx="142" cy="218" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="222" text-anchor="middle" font-size="11" fill="#475569">3</text>
+<path d="M410,210 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="466" y="226" font-size="13.5" fill="#1f2937">扩展名白名单校验（不通过→UNSUPPORTED，不发 gRPC）</text>
+<circle cx="142" cy="258" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="262" text-anchor="middle" font-size="11" fill="#475569">4</text>
+<line x1="410" y1="252" x2="602" y2="252" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="412.0" y="232" width="196.0" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="510.0" y="247" text-anchor="middle" font-size="13" fill="#1f2937">UPDATE status = UPLOADING</text>
+<circle cx="142" cy="298" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="302" text-anchor="middle" font-size="11" fill="#475569">5</text>
+<path d="M410,290 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="466" y="306" font-size="13.5" fill="#1f2937">sha256Of(file)：64KB 流式，不进 byte[]</text>
+<circle cx="142" cy="338" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="342" text-anchor="middle" font-size="11" fill="#475569">6</text>
+<line x1="410" y1="332" x2="602" y2="332" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="419.2" y="312" width="181.6" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="510.0" y="327" text-anchor="middle" font-size="13" fill="#1f2937">UPDATE sha256（先落库，便于排障）</text>
+<circle cx="142" cy="378" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="382" text-anchor="middle" font-size="11" fill="#475569">7</text>
+<line x1="410" y1="372" x2="802" y2="372" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="450.79999999999995" y="352" width="318.40000000000003" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="610.0" y="367" text-anchor="middle" font-size="13" fill="#1f2937">ingestDocument(spec, file::getInputStream)</text>
+<circle cx="142" cy="418" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="422" text-anchor="middle" font-size="11" fill="#475569">8</text>
+<line x1="810" y1="412" x2="1002" y2="412" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="819.2" y="392" width="181.6" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="910.0" y="407" text-anchor="middle" font-size="13" fill="#1f2937">首帧：DocumentMeta + seq=1</text>
+<circle cx="142" cy="458" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="462" text-anchor="middle" font-size="11" fill="#475569">9</text>
+<line x1="810" y1="452" x2="1002" y2="452" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="804.8" y="432" width="210.4" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="910.0" y="447" text-anchor="middle" font-size="13" fill="#1f2937">中间帧：content + seq（每块 512KB）</text>
+<circle cx="142" cy="498" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="502" text-anchor="middle" font-size="11" fill="#475569">10</text>
+<line x1="810" y1="492" x2="1002" y2="492" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="815.6" y="472" width="188.8" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="910.0" y="487" text-anchor="middle" font-size="13" fill="#1f2937">末帧：is_last=true + sha256</text>
+<circle cx="142" cy="538" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="542" text-anchor="middle" font-size="11" fill="#475569">11</text>
+<line x1="810" y1="532" x2="418" y2="532" stroke="#7a889e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowRet)"/>
+<rect x="537.2" y="512" width="145.6" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="610.0" y="527" text-anchor="middle" font-size="13" fill="#1f2937">onAllChunksSent 回调</text>
+<circle cx="142" cy="578" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="582" text-anchor="middle" font-size="11" fill="#475569">12</text>
+<line x1="410" y1="572" x2="602" y2="572" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="408.4" y="552" width="203.20000000000002" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="510.0" y="567" text-anchor="middle" font-size="13" fill="#1f2937">UPDATE status = PROCESSING</text>
+<circle cx="142" cy="618" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="622" text-anchor="middle" font-size="11" fill="#475569">13</text>
+<path d="M1010,610 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="1066" y="626" font-size="13.5" fill="#1f2937">边收边写 original.md.part；seq / size 校验</text>
+<circle cx="142" cy="658" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="662" text-anchor="middle" font-size="11" fill="#475569">14</text>
+<path d="M1010,650 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="1066" y="666" font-size="13.5" fill="#1f2937">重算 sha256 比对 → 不符则删 .part 并 abort</text>
+<circle cx="142" cy="698" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="702" text-anchor="middle" font-size="11" fill="#475569">15</text>
+<path d="M1010,690 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="1066" y="706" font-size="13.5" fill="#1f2937">fsync + os.replace → original.md</text>
+<circle cx="142" cy="738" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="742" text-anchor="middle" font-size="11" fill="#475569">16</text>
+<path d="M1010,730 h46 v20 h-46" fill="none" stroke="#3b4a63" stroke-width="1.4" marker-end="url(#arrow)"/>
+<text x="1066" y="746" font-size="13.5" fill="#1f2937">parse → chunk（480 块 / 56ms）</text>
+<circle cx="142" cy="778" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="782" text-anchor="middle" font-size="11" fill="#475569">17</text>
+<line x1="1010" y1="772" x2="1202" y2="772" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="997.6" y="752" width="224.8" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="1110.0" y="767" text-anchor="middle" font-size="13" fill="#1f2937">embed_documents（每批 20，共 24 次）</text>
+<circle cx="142" cy="818" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="822" text-anchor="middle" font-size="11" fill="#475569">18</text>
+<line x1="1210" y1="812" x2="1018" y2="812" stroke="#7a889e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowRet)"/>
+<rect x="1073.2" y="792" width="73.6" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="1110.0" y="807" text-anchor="middle" font-size="13" fill="#1f2937">1024 维向量</text>
+<circle cx="142" cy="858" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="862" text-anchor="middle" font-size="11" fill="#475569">19</text>
+<line x1="1010" y1="852" x2="1402" y2="852" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="1126.4" y="832" width="167.20000000000002" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="1210.0" y="847" text-anchor="middle" font-size="13" fill="#1f2937">delete_by_doc(doc_id)</text>
+<circle cx="142" cy="898" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="902" text-anchor="middle" font-size="11" fill="#475569">20</text>
+<line x1="1010" y1="892" x2="1402" y2="892" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="1115.6" y="872" width="188.8" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="1210.0" y="887" text-anchor="middle" font-size="13" fill="#1f2937">upsert_chunks（含 payload）</text>
+<circle cx="142" cy="938" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="942" text-anchor="middle" font-size="11" fill="#475569">21</text>
+<line x1="1010" y1="932" x2="818" y2="932" stroke="#7a889e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowRet)"/>
+<rect x="743.6" y="912" width="332.8" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="910.0" y="927" text-anchor="middle" font-size="13" fill="#1f2937">IngestResult(success, chunk_count, chunks[])</text>
+<circle cx="142" cy="978" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="982" text-anchor="middle" font-size="11" fill="#475569">22</text>
+<line x1="810" y1="972" x2="418" y2="972" stroke="#7a889e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowRet)"/>
+<rect x="558.8" y="952" width="102.4" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="610.0" y="967" text-anchor="middle" font-size="13" fill="#1f2937">IngestResult</text>
+<circle cx="142" cy="1018" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="1022" text-anchor="middle" font-size="11" fill="#475569">23</text>
+<line x1="410" y1="1012" x2="602" y2="1012" stroke="#3b4a63" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="332.79999999999995" y="992" width="354.40000000000003" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="510.0" y="1007" text-anchor="middle" font-size="13" fill="#1f2937">短事务：SUCCESS + chunk_count + 批量插入 doc_chunk_meta</text>
+<circle cx="142" cy="1058" r="12" fill="#ffffff" stroke="#94a3b8"/>
+<text x="142" y="1062" text-anchor="middle" font-size="11" fill="#475569">24</text>
+<line x1="410" y1="1052" x2="218" y2="1052" stroke="#7a889e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowRet)"/>
+<rect x="118.4" y="1032" width="383.2" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/>
+<text x="310.0" y="1047" text-anchor="middle" font-size="13" fill="#1f2937">ApiResponse{code:0, data:{docId,status,chunkCount}}</text>
+<rect x="16" y="1124" width="1528" height="70" rx="8" fill="#fef2f2" stroke="#fecaca"/>
+<text x="32" y="1150" font-size="13.5" fill="#991b1b">失败分叉之一 · 协议级（seq 断档 / sha256 不符 / 缺 meta）→ abort(FAILED_PRECONDITION) → Java 映射 2002</text>
+<text x="32" y="1174" font-size="13.5" fill="#991b1b">失败分叉之二 · 业务级（空文档 / 解析失败 / Embedding 不可用）→ IngestResult(success=false) → FAILED。两条路径都必须在 Java 侧写回状态</text>
+</svg>
