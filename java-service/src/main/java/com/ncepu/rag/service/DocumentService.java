@@ -3,6 +3,7 @@ package com.ncepu.rag.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.ncepu.rag.client.RagServiceClient;
 import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.dto.UploadResult;
 import com.ncepu.rag.entity.DocChunkMeta;
@@ -94,9 +95,12 @@ public class DocumentService {
             long uploaderId,
             String traceId) {
 
-        String effectiveTraceId = (traceId == null || traceId.isBlank())
-                ? UUID.randomUUID().toString().replace("-", "")
-                : traceId;
+        // trace 在入口就归一化：非 ASCII 会被 gRPC 的 ASCII marshaller 静默替换成 '?'，
+        // Java 日志与原值一致、Python 收到的却是另一个号。这里换掉，全链路只用一个合法值。
+        String effectiveTraceId = TraceId.normalizeOrNew(traceId);
+        if (traceId != null && !traceId.isBlank() && !TraceId.isValid(traceId)) {
+            log.warn("X-Trace-Id 不符合 {}，已改用 {}", TraceId.PATTERN, effectiveTraceId);
+        }
 
         String fileName = safeFileName(file.getOriginalFilename());
         long size = file.getSize();

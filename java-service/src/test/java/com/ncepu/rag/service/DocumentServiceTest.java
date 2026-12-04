@@ -2,6 +2,7 @@ package com.ncepu.rag.service;
 
 import com.ncepu.rag.client.RagServiceClient;
 import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.dto.UploadResult;
 import com.ncepu.rag.entity.DocChunkMeta;
@@ -168,6 +169,31 @@ class DocumentServiceTest {
         assertThat(result.code()).isEqualTo(ErrorCodes.DOC_INGEST_FAILED);
         assertThat(result.status()).isEqualTo("FAILED");
         verify(chunkMetaMapper, never()).upsertBatch(any());
+    }
+
+    @Test
+    @DisplayName("非法 X-Trace-Id 在入口换成合法值，metadata 与消息体不会分叉")
+    void normalizesIllegalTraceId() {
+        byte[] content = "# 标题\n\n## 小节\n\n内容\n".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "handbook.md", "text/markdown", content);
+        when(ragClient.ingestDocument(any(), any(), any())).thenAnswer(invocation -> {
+            Runnable onSent = invocation.getArgument(2);
+            if (onSent != null) {
+                onSent.run();
+            }
+            return successResult(content.length);
+        });
+
+        UploadResult result = service.upload(file, null, null, null, 0L, "中文");
+
+        ArgumentCaptor<RagServiceClient.IngestSpec> spec =
+                ArgumentCaptor.forClass(RagServiceClient.IngestSpec.class);
+        verify(ragClient).ingestDocument(spec.capture(), any(), any());
+
+        assertThat(spec.getValue().traceId()).isNotEqualTo("中文");
+        assertThat(TraceId.isValid(spec.getValue().traceId())).isTrue();
+        assertThat(result.traceId()).isEqualTo(spec.getValue().traceId());
     }
 
     @Test

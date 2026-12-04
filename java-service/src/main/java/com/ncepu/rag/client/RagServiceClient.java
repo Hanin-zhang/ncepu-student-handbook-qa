@@ -1,6 +1,7 @@
 package com.ncepu.rag.client;
 
 import com.google.protobuf.ByteString;
+import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.grpc.ChatChunk;
 import com.ncepu.rag.grpc.ChatRequest;
@@ -11,8 +12,11 @@ import com.ncepu.rag.grpc.HealthResponse;
 import com.ncepu.rag.grpc.IngestResult;
 import com.ncepu.rag.grpc.RagServiceGrpc;
 import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.AbstractStub;
+import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +46,16 @@ public class RagServiceClient {
 
     private static final Logger log = LoggerFactory.getLogger(RagServiceClient.class);
 
+    /**
+     * gRPC metadata 里的追踪号头，与 03 §5.1 / P13 HMAC 的 {@code x-request-id} 同名。
+     *
+     * <p>消息体里的 {@code trace_id} 是业务字段，metadata 才是传输层的关联键：
+     * Python 拦截器只读 metadata，不读消息体（流式 RPC 首帧到达前拿不到消息）。
+     * 两处都由同一个变量派生，见 {@link #withTrace}。
+     */
+    static final Metadata.Key<String> TRACE_HEADER =
+            Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER);
+
     private final RagServiceGrpc.RagServiceBlockingStub blockingStub;
     private final RagServiceGrpc.RagServiceStub asyncStub;
     private final long unaryTimeoutMs;
@@ -56,13 +70,52 @@ public class RagServiceClient {
         this.ingestTimeoutMs = props.rag().timeouts().ingestMs();
     }
 
-    /** 健康检查（同步，短超时）。traceId 可为空，服务端会自行补一个。 */
-    public HealthResponse health(String traceId) {
-        HealthRequest.Builder req = HealthRequest.newBuilder();
-        if (traceId != null && !traceId.isBlank()) {
-            req.setTraceId(traceId);
+    /**
+     * 构造只含追踪号的 metadata；空值或非法值返回 {@code null}（不挂头，由服务端生成）。
+     *
+     * <p>单独抽出来是为了让单测能直接断言头名——头名写错时 gRPC 不会报错，
+     * 只会静默地让服务端另生成一个号，这正是 P05 里 trace 断链的成因。
+     *
+     * <p>字符集必须在这里再挡一次：{@code ASCII_STRING_MARSHALLER} 对非 ASCII
+     * 是**静默替换成 '?'**，不会抛异常。正常入口（{@code DocumentService} /
+     * {@link #withValidChatTrace}）已经归一化过，这里是防御未来新增的调用方。
+     */
+    static Metadata traceHeaders(String traceId) {
+        if (traceId == null || traceId.isBlank()) {
+            return null;
         }
-        return blockingStub
+        if (!TraceId.isValid(traceId)) {
+            log.warn("trace_id 不符合 {}，未写入 gRPC metadata（服务端将自行生成）",
+                    TraceId.PATTERN);
+            return null;
+        }
+        Metadata headers = new Metadata();
+        headers.put(TRACE_HEADER, traceId);
+        return headers;
+    }
+
+    /**
+     * 把 trace 挂到**单次调用**上；返回新 stub，不改原 stub。
+     *
+     * <p>不用 Channel 级拦截器读 MDC：trace 在本项目里是显式参数，从参数挂头
+     * 没有隐式依赖，也便于单测。P13 的 HMAC 拦截器位于 Channel 层，会看到这里
+     * 已经附好的头（per-call 拦截器在链路外层），签名不需要再推导一次。
+     */
+    private static <T extends AbstractStub<T>> T withTrace(T stub, String traceId) {
+        Metadata headers = traceHeaders(traceId);
+        return headers == null
+                ? stub
+                : stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
+    }
+
+    /** 健康检查（同步，短超时）。traceId 非法或为空时不发，Python 会自行补一个并回显。 */
+    public HealthResponse health(String traceId) {
+        String trace = TraceId.isValid(traceId) ? traceId : null;
+        HealthRequest.Builder req = HealthRequest.newBuilder();
+        if (trace != null) {
+            req.setTraceId(trace);
+        }
+        return withTrace(blockingStub, trace)
                 .withDeadlineAfter(unaryTimeoutMs, TimeUnit.MILLISECONDS)
                 .healthCheck(req.build());
     }
@@ -72,16 +125,32 @@ public class RagServiceClient {
      * P09 的 SSE 转发会用下面的异步版本，避免占用调用线程。
      */
     public Iterator<ChatChunk> chat(ChatRequest request) {
-        return blockingStub
+        ChatRequest normalized = withValidChatTrace(request);
+        return withTrace(blockingStub, normalized.getTraceId())
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
-                .chat(request);
+                .chat(normalized);
     }
 
     /** 异步流式调用：返回即开始接收，帧通过 observer 回调。 */
     public void chatAsync(ChatRequest request, StreamObserver<ChatChunk> observer) {
-        asyncStub
+        ChatRequest normalized = withValidChatTrace(request);
+        withTrace(asyncStub, normalized.getTraceId())
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
-                .chat(request, observer);
+                .chat(normalized, observer);
+    }
+
+    /**
+     * Chat 的 trace 在消息体里。非法值会让「metadata 挂的号」和「业务字段的号」分叉，
+     * 所以先换成新号再发送；空值不动——服务端会统一生成一个并通过帧回显。
+     */
+    static ChatRequest withValidChatTrace(ChatRequest request) {
+        String traceId = request.getTraceId();
+        if (traceId == null || traceId.isBlank() || TraceId.isValid(traceId)) {
+            return request;
+        }
+        String replacement = TraceId.newId();
+        log.warn("ChatRequest.trace_id 不符合 {}，已改用 {}", TraceId.PATTERN, replacement);
+        return request.toBuilder().setTraceId(replacement).build();
     }
 
     // ------------------------------------------------------------------ 入库
@@ -136,7 +205,7 @@ public class RagServiceClient {
         AtomicReference<IngestResult> result = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
 
-        StreamObserver<DocumentChunk> requests = asyncStub
+        StreamObserver<DocumentChunk> requests = withTrace(asyncStub, spec.traceId())
                 .withDeadlineAfter(ingestTimeoutMs, TimeUnit.MILLISECONDS)
                 .ingestDocument(new StreamObserver<>() {
                     @Override
