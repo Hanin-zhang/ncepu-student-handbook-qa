@@ -152,3 +152,37 @@ class DashScopeEmbedder:
             raise ValueError("查询文本不能为空")
 
         return self._embed([text], text_type="query")[0]
+
+
+def create_embedder(settings) -> FastEmbedder | DashScopeEmbedder:
+    """按 ``Settings.embedding_provider`` 造 Embedding 适配器（P05 接线点）。
+
+    为什么需要这个工厂：P04 的 ``DashScopeEmbedder`` 自己读 ``DASHSCOPE_API_KEY`` /
+    ``DASHSCOPE_WORKSPACE_ID``，而配置侧统一走 ``EMBEDDING_*``（03 §9.2）。两套变量
+    并存会出现「配置校验通过、构造时报未配置 Key」的断层。这里只留一个入口，
+    配置值显式传进去，SDK 的环境变量兜底仅作为本地调试的便利。
+
+    ``local``（本地 BGE）是 02 §4.4 A-4 的备选分支；一期不启用，调用即报错，
+    避免"看起来支持、跑起来不可用"。
+    """
+    provider = (getattr(settings, "embedding_provider", "cloud") or "cloud").lower()
+    model_name = settings.embedding_model
+    batch_size = int(settings.embedding_batch_size)
+
+    if provider == "local":
+        raise NotImplementedError(
+            "EMBEDDING_PROVIDER=local（本地 BGE）为一期备选分支，未实现；"
+            "一期默认走云端 Embedding（02 §4.4 A-4）"
+        )
+
+    if provider == "cloud":
+        return DashScopeEmbedder(
+            model_name=model_name,
+            dimension=int(settings.embedding_dimension),
+            # DashScope 单次请求上限 20；配置给得再大也在这里收口。
+            batch_size=min(batch_size, DashScopeEmbedder.MAX_BATCH_SIZE),
+            workspace_id=getattr(settings, "embedding_workspace_id", "") or None,
+            api_key=settings.embedding_api_key,
+        )
+
+    raise ValueError(f"不支持的 EMBEDDING_PROVIDER：{provider!r}（只支持 cloud）")

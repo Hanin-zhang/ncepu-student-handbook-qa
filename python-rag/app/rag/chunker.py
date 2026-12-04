@@ -27,9 +27,15 @@ _CLAUSE_DEF = re.compile(r"(?m)^[ \t]*\*{0,2}[ \t]*(第[一二三四五六七八
 
 @dataclass
 class DocumentMeta:
-    """文档级元数据，来自上传时的数据库记录（P05 之后由 gRPC 传入）。"""
+    """文档级元数据，来自上传时的数据库记录（P05 之后由 gRPC 传入）。
+
+    ``title`` 是**文档标题**（用于引用展示「文件名」那一段），不是章节标题。
+    P03 初版把 ``Chunk.title`` 填成了节标题，直到 P05 接到上传链路才暴露：
+    ``Citation.title`` 需要的是文档名，节名已经在 ``section_path`` 里了。
+    """
 
     doc_id: str
+    title: str = ""
     version: str = "v1"
     source: str = ""
     permission: str = "public"
@@ -156,7 +162,7 @@ class StructureAwareChunker:
             out.append(
                 Chunk(
                     doc_id=meta.doc_id,
-                    title=sec.title if sec.level else doc_title,
+                    title=meta.title or doc_title,
                     section_path=path,
                     version=meta.version,
                     source=meta.source,

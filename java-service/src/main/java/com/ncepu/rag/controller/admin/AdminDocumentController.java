@@ -1,0 +1,63 @@
+package com.ncepu.rag.controller.admin;
+
+import com.ncepu.rag.common.ApiResponse;
+import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.dto.UploadResult;
+import com.ncepu.rag.service.DocumentService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/**
+ * 管理端文档接口：**P05 只交付上传 R-10**。
+ *
+ * <p>列表 R-11 / 详情 R-12 / 删除 R-13 在 P10；违禁词与日志接口在 P07/P10。
+ * 只做上传是刻意的——没有上传就无法自验入库闭环，而多做一条就多一处 P10 要返工的口径。
+ *
+ * <p><b>鉴权说明</b>：P05 还没有 P08 的 JWT/SecurityContext，因此本接口暂时没有
+ * {@code @PreAuthorize}。路径保持 {@code /api/admin/**}，P08 的 SecurityFilterChain
+ * 一上线就会把整段路径收进 ROLE_ADMIN；届时 {@code X-User-Id} 占位也会换成当前登录用户。
+ */
+@RestController
+@RequestMapping("/api/admin/documents")
+public class AdminDocumentController {
+
+    private final DocumentService documentService;
+
+    public AdminDocumentController(DocumentService documentService) {
+        this.documentService = documentService;
+    }
+
+    /**
+     * R-10：上传文档（multipart）。
+     *
+     * <p>返回 HTTP 状态由业务码决定（{@code ErrorCodes.httpStatus}）：
+     * 成功 200、格式不支持 400（code=2001）、入库失败 500（code=2002）。
+     * 无论成败，响应体都是 {@code {code,data,message,traceId}}，前端只需读一种结构。
+     */
+    @PostMapping(consumes = "multipart/form-data")
+    public ResponseEntity<ApiResponse<UploadResult>> upload(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "title", required = false) String title,
+            @RequestParam(value = "version", required = false) String version,
+            @RequestParam(value = "source", required = false) String source,
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+
+        long uploaderId = userId == null ? DocumentService.PLACEHOLDER_UPLOADER_ID : userId;
+
+        UploadResult result = documentService.upload(
+                file, title, version, source, uploaderId, traceId);
+
+        ApiResponse<UploadResult> body = new ApiResponse<>(
+                result.code(), result, result.message(), result.traceId());
+
+        return ResponseEntity
+                .status(ErrorCodes.httpStatus(result.code()))
+                .body(body);
+    }
+}
