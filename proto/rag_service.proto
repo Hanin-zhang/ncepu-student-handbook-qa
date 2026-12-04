@@ -152,6 +152,12 @@ message ChatRequest {
   // 【设计裁决：存储与传递方式文档未规定】【待确认 Q-07】
   repeated BannedWord banned_words = 8;
   int64 banned_words_version       = 9; // 词表版本号，Python 侧可用于只读缓存失效判断
+
+  // 会话所选模型（P06 新增，字段号 10）。空串表示使用服务端 DEFAULT_LLM_MODEL。
+  // 取值是**内部 model_id**（见 config/models.yaml），不是上游厂商的模型名；
+  // Java 从 chat_session.model_id 读取并做白名单校验后透传，Python 只按注册表解析。
+  // 注意：P13 的 HMAC Chat payload 必须把该字段纳入 canonical（否则模型可被篡改而漏签）。
+  string model_id = 10;
 }
 
 // 违禁词条目。由 Java 从 MySQL banned_word 表读出后随请求下发。

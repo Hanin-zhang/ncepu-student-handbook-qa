@@ -1,0 +1,11 @@
+# campus-policy-qa 的 Skill 级配置（P06）
+#
+# P07 会在这里补 domain_keywords / out_of_domain_keywords；
+# P06 只消费 refusal_message（NO_CONTEXT 等拒答的统一引导语）。
+
+# 统一拒答话术：代码里不硬编码，保证多次拒答文案一致（FR-30）。
+refusal_message: "该问题超出学生手册范围，建议咨询相关部门或查阅其他资料。"
+
+# 无引用答案的前端提示语（A 方案：不拒答，但明确“未找到直接依据”）。
+# 真正的展示由 Java/前端消费；Python 只把它写进日志/未来 SSE 扩展。
+no_citation_hint: "未找到直接依据"

@@ -1,9 +1,10 @@
-"""rag-service 的 RPC 实现（P05：加入 IngestDocument 上传闭环）。
+"""rag-service 的 RPC 实现（P05：上传闭环；P06：检索 + 生成 + 引用）。
 
 当前进度：
 
 * ``HealthCheck``：真实返回服务自身状态（依赖探测在 P06 起逐步加入）。
-* ``Chat``：**骨架版**——返回固定文本 + ``FINISHED``，不接检索、不调 LLM。
+* ``Chat``：**P06 实现**——检索 → Prompt 组装 → LLM 单次流式生成 →
+  引用标记剥离/结构化；无引用时返回空 CITATION（不重试、不拒答）。
 * ``IngestDocument``：**P05 实现**——边收边写、``seq`` 断档检测、摘要/大小校验、
   解析分块、向量入库，并回传 ``IngestResult.chunks`` 供 Java 落 ``doc_chunk_meta``。
 * ``DeleteDocument``：仍显式 ``UNIMPLEMENTED``（P10）。
@@ -33,12 +34,22 @@ import grpc
 from app.config import Settings
 from app.grpc_gen_loader import pb2, pb2_grpc
 from app.interceptors import current_trace_id
+from app.models.llm_provider import (
+    LLMConfigurationError,
+    LLMProvider,
+    ModelRegistry,
+    create_llm_provider,
+    load_model_registry,
+)
 from app.rag.chunker import DocumentMeta, StructureAwareChunker
 from app.rag.parser import (
     EmptyDocumentError,
     ParserRegistry,
     UnsupportedFormatError,
 )
+from app.rag.pipeline import run_chat
+from app.rag.retriever import VectorRetriever
+from app.rag.skill_loader import Skill, load_skill
 from app.rag.tokenizer import CharRatioCounter
 from app.store.file_store import FileStore, FileStoreError, IncomingFile
 
@@ -47,16 +58,9 @@ if TYPE_CHECKING:  # pragma: no cover - 仅类型检查
 
 SERVICE_NAME = "rag-service"
 # 版本号用于 HealthResponse.version，便于联调时确认对端跑的是哪一版。
-SERVICE_VERSION = "0.5.0-p05"
+SERVICE_VERSION = "0.6.0-p06"
 
 logger = logging.getLogger("rag_service.ingest")
-
-# Chat 骨架返回的固定文本。分两段是为了满足「至少 2 个 CONTENT 帧」的验收判据，
-# 同时让 Java 侧能验证 seq 的连续性（1, 2, 3=FINISHED）。
-_SKELETON_TEXTS = (
-    "【P02 骨架】尚未接入 RAG 检索与生成。",
-    "已收到你的问题，通信链路正常。",
-)
 
 
 class _IngestAbort(Exception):
@@ -109,6 +113,10 @@ class RagService(pb2_grpc.RagServiceServicer):
         store: QdrantStore | None = None,
         file_store: FileStore | None = None,
         parser_registry: ParserRegistry | None = None,
+        skill: Skill | None = None,
+        retriever: VectorRetriever | None = None,
+        llm: LLMProvider | None = None,
+        llm_registry: ModelRegistry | None = None,
     ) -> None:
         self._settings = settings
         self._started_ms = _now_ms()
@@ -117,7 +125,19 @@ class RagService(pb2_grpc.RagServiceServicer):
         self._store = store
         self._file_store = file_store or FileStore(settings.doc_storage_dir)
         self._parser_registry = parser_registry or ParserRegistry()
-        self._deps_lock = threading.Lock()
+        # RLock：_get_retriever 持有锁时还会调用 _ensure_ingest_dependencies，
+        # 后者内部也要拿同一把锁；普通 Lock 会自锁。
+        self._deps_lock = threading.RLock()
+
+        # P06：Skill 在启动时加载；缺失/为空直接失败（FR-28），不静默用空 prompt。
+        self._skill = skill or load_skill(
+            settings.skill_name, enabled=settings.enable_skill
+        )
+        # 测试可注入 fake retriever / LLM，避免连真实 Qdrant 与外部模型。
+        self._retriever = retriever
+        self._llm = llm
+        self._llm_registry = llm_registry
+        self._llm_cache: dict[str, LLMProvider] = {}
 
     # ---------------------------------------------------------------- Health
     async def HealthCheck(self, request, context) -> pb2.HealthResponse:
@@ -136,27 +156,64 @@ class RagService(pb2_grpc.RagServiceServicer):
     # ------------------------------------------------------------------ Chat
     async def Chat(self, request, context) -> AsyncIterator[pb2.ChatChunk]:
         trace_id = _resolve_trace_id(request.trace_id)
-        seq = 1
-
-        for text in _SKELETON_TEXTS:
-            yield pb2.ChatChunk(
-                content=text,
-                event_type=pb2.CHAT_EVENT_CONTENT,
-                trace_id=trace_id,
-                seq=seq,
-                emitted_at_ms=_now_ms(),
+        meta_trace = current_trace_id()
+        if request.trace_id and meta_trace and request.trace_id != meta_trace:
+            logger.warning(
+                "ChatRequest.trace_id 与 metadata 不一致，以消息体为准: body=%s metadata=%s",
+                request.trace_id,
+                meta_trace,
             )
-            seq += 1
 
-        # 末帧：finished=True 且 event_type=FINISHED。两者都要设——
-        # 只设一个的话，Java 侧按 event_type 分发、按 finished 判断结束，会有一边判断不到。
-        yield pb2.ChatChunk(
-            finished=True,
-            event_type=pb2.CHAT_EVENT_FINISHED,
+        llm = self._llm
+        if llm is None:
+            try:
+                spec = self._get_registry().resolve(request.model_id)
+            except LLMConfigurationError as exc:
+                await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            llm = self._get_llm(spec)
+
+        retriever = self._get_retriever()
+        async for chunk in run_chat(
+            request,
+            context,
+            settings=self._settings,
+            skill=self._skill,
+            retriever=retriever,
+            llm=llm,
             trace_id=trace_id,
-            seq=seq,
-            emitted_at_ms=_now_ms(),
-        )
+        ):
+            yield chunk
+
+    def _get_registry(self) -> ModelRegistry:
+        if self._llm_registry is None:
+            with self._deps_lock:
+                if self._llm_registry is None:
+                    self._llm_registry = load_model_registry(self._settings)
+        return self._llm_registry
+
+    def _get_llm(self, spec) -> LLMProvider:
+        llm = self._llm_cache.get(spec.model_id)
+        if llm is not None:
+            return llm
+        with self._deps_lock:
+            llm = self._llm_cache.get(spec.model_id)
+            if llm is None:
+                llm = create_llm_provider(spec)
+                self._llm_cache[spec.model_id] = llm
+        return llm
+
+    def _get_retriever(self) -> VectorRetriever:
+        if self._retriever is not None:
+            return self._retriever
+        with self._deps_lock:
+            if self._retriever is None:
+                self._ensure_ingest_dependencies()
+                self._retriever = VectorRetriever(
+                    self._embedder,
+                    self._store,
+                    max_top_k=self._settings.retrieval_max_top_k,
+                )
+        return self._retriever
 
     # -------------------------------------------------------- IngestDocument
     async def IngestDocument(self, request_iterator, context) -> pb2.IngestResult:

@@ -1,0 +1,46 @@
+# =============================================================================
+# 可用 LLM 模型注册表（P06）
+#
+# 说明：
+#   · `id` 是**内部 model_id**，通过 ChatRequest.model_id 在会话维度选择；
+#     它不是上游厂商的模型名，上游模型名由 `*_model` 环境变量提供。
+#   · `config_prefix` 指向 Settings 中该 provider 的字段前缀：
+#       llm_glm        → LLM_GLM_BASE_URL / LLM_GLM_API_KEY / LLM_GLM_MODEL
+#       llm_deepseek   → LLM_DEEPSEEK_*
+#       llm_qwen       → LLM_QWEN_*
+#   · `fallback_prefix: llm` 表示该 provider 缺省回退到通用
+#       LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+#     这样当前 .env（只有通用 LLM_*）无需改动即可用 GLM 跑通。
+#   · extra_body 会原样并入 chat/completions 请求体；不同厂商的 thinking /
+#     reasoning 开关不同，按实际文档填写，不要在这里猜默认值。
+#
+# Java 侧后续（P09/P10）读取同一份文件做模型白名单与展示名；凭据仍只由 Python
+# 从环境变量读取，Java 不接触 api_key。
+# =============================================================================
+
+version: 1
+default_model: glm-5.3-flash
+
+models:
+  - id: glm-5.3-flash
+    provider: glm
+    display_name: GLM-5.3-Flash
+    config_prefix: llm_glm
+    fallback_prefix: llm
+    # GLM-5.3 是 reasoning 模型：reasoning_content 也占 max_tokens，且正文
+    # 可能在思考之后才出现。这里给足额度与首 token 时间，避免“只有思考、没有正文”。
+    max_tokens: 4096
+    timeout_first_token: 60
+    extra_body: {}
+
+  - id: deepseek-chat
+    provider: deepseek
+    display_name: DeepSeek Chat
+    config_prefix: llm_deepseek
+    extra_body: {}
+
+  - id: qwen-plus
+    provider: qwen
+    display_name: Qwen Plus
+    config_prefix: llm_qwen
+    extra_body: {}
