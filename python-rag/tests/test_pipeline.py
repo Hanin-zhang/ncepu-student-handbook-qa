@@ -102,7 +102,9 @@ def test_event_order_and_metadata(settings_factory) -> None:
     assert len(citation.citations) == 1
 
 
-def test_empty_retrieval_refuses_without_llm(settings_factory) -> None:
+def test_retriever_empty_result(settings_factory) -> None:
+    """灰区（Q-10，03 §10 test_retriever_empty_result）：检索为空不产生 REFUSAL，
+    只发空 CITATION + FINISHED，且不调 LLM。"""
     llm = MockLLMProvider(["不应被调用"])
     chunks = _run(
         settings_factory(),
@@ -110,10 +112,131 @@ def test_empty_retrieval_refuses_without_llm(settings_factory) -> None:
         retriever=FakeRetriever([]),
         llm=llm,
     )
-    refusal = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_REFUSAL][0]
-    assert refusal.refusal.reason == pb2.REFUSAL_REASON_NO_CONTEXT
+    assert not any(c.event_type == pb2.CHAT_EVENT_REFUSAL for c in chunks)
+    assert not any(c.event_type == pb2.CHAT_EVENT_CONTENT for c in chunks)
+    citations = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_CITATION]
+    assert len(citations) == 1
+    assert list(citations[0].citations) == []
     assert llm.calls == 0
     assert chunks[-1].event_type == pb2.CHAT_EVENT_FINISHED
+
+
+def test_question_banned_refuses_before_retrieval_or_llm(settings_factory) -> None:
+    skill = load_skill("campus-policy-qa")
+    retriever = FakeRetriever([_chunk()])
+    llm = MockLLMProvider(["不应被调用"])
+    request = pb2.ChatRequest(
+        question="包含违禁词的问题",
+        trace_id="t-1",
+        banned_words=[
+            pb2.BannedWord(word="违禁词", scope="QUESTION", match_type="CONTAINS")
+        ],
+    )
+
+    chunks = _run(settings_factory(), request, retriever=retriever, llm=llm)
+
+    refusal = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_REFUSAL]
+    assert len(refusal) == 1
+    assert refusal[0].refusal.reason == pb2.REFUSAL_REASON_QUESTION_BANNED
+    assert refusal[0].refusal.message == skill.refusal_message
+    assert not any(c.event_type == pb2.CHAT_EVENT_CITATION for c in chunks)
+    assert retriever.calls == []
+    assert llm.calls == 0
+    assert chunks[-1].event_type == pb2.CHAT_EVENT_FINISHED
+
+
+def test_out_of_domain_refuses_before_retrieval_or_llm(settings_factory) -> None:
+    retriever = FakeRetriever([_chunk()])
+    llm = MockLLMProvider(["不应被调用"])
+    request = pb2.ChatRequest(question="今天天气怎么样", trace_id="t-1")
+
+    chunks = _run(settings_factory(), request, retriever=retriever, llm=llm)
+
+    refusal = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_REFUSAL]
+    assert len(refusal) == 1
+    assert refusal[0].refusal.reason == pb2.REFUSAL_REASON_OUT_OF_DOMAIN
+    assert retriever.calls == []
+    assert llm.calls == 0
+
+
+def test_out_of_domain_message_is_consistent(settings_factory) -> None:
+    """FR-30：不同超范围问题的引导语必须逐字相同，且等于 Skill 配置。"""
+    skill = load_skill("campus-policy-qa")
+    messages = []
+    for question in ("今天天气怎么样", "推荐几只股票", "帮我写代码"):
+        chunks = _run(
+            settings_factory(),
+            pb2.ChatRequest(question=question, trace_id="t-1"),
+            retriever=FakeRetriever([_chunk()]),
+            llm=MockLLMProvider(["不应被调用"]),
+        )
+        refusals = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_REFUSAL]
+        assert len(refusals) == 1
+        assert refusals[0].refusal.reason == pb2.REFUSAL_REASON_OUT_OF_DOMAIN
+        messages.append(refusals[0].refusal.message)
+
+    assert messages[0] == messages[1] == messages[2] == skill.refusal_message
+
+
+def test_disabled_word_takes_effect_on_next_request(settings_factory) -> None:
+    """验收④：服务端不缓存词表，去掉词条后下一次请求立即放行。"""
+    question = "包含违禁词的问题"
+    banned = [pb2.BannedWord(word="违禁词", scope="QUESTION", match_type="CONTAINS")]
+
+    blocked = _run(
+        settings_factory(),
+        pb2.ChatRequest(question=question, trace_id="t-1", banned_words=banned),
+        retriever=FakeRetriever([_chunk()]),
+        llm=MockLLMProvider(["答案。[[C1]]"]),
+    )
+    assert any(c.event_type == pb2.CHAT_EVENT_REFUSAL for c in blocked)
+
+    allowed = _run(
+        settings_factory(),
+        pb2.ChatRequest(question=question, trace_id="t-1"),
+        retriever=FakeRetriever([_chunk()]),
+        llm=MockLLMProvider(["答案。[[C1]]"]),
+    )
+    assert not any(c.event_type == pb2.CHAT_EVENT_REFUSAL for c in allowed)
+
+
+def test_question_scope_word_does_not_block_answer(settings_factory) -> None:
+    """scope=QUESTION 的词只在问题层生效，不应拦答案。"""
+    llm = MockLLMProvider(["这是敏感词。"])
+    request = _request(
+        banned_words=[
+            pb2.BannedWord(word="敏感词", scope="QUESTION", match_type="CONTAINS")
+        ]
+    )
+
+    chunks = _run(
+        settings_factory(),
+        request,
+        retriever=FakeRetriever([_chunk()]),
+        llm=llm,
+    )
+
+    assert not any(c.event_type == pb2.CHAT_EVENT_REFUSAL for c in chunks)
+    assert llm.calls == 1
+
+
+def test_answer_scope_word_does_not_block_question(settings_factory) -> None:
+    """scope=ANSWER 的词只用于答案层，不应拦截问题。"""
+    retriever = FakeRetriever([_chunk()])
+    llm = MockLLMProvider(["正常答案。[[C1]]"])
+    request = pb2.ChatRequest(
+        question="包含违禁词的问题",
+        trace_id="t-1",
+        banned_words=[
+            pb2.BannedWord(word="违禁词", scope="ANSWER", match_type="CONTAINS")
+        ],
+    )
+
+    chunks = _run(settings_factory(), request, retriever=retriever, llm=llm)
+
+    assert not any(c.event_type == pb2.CHAT_EVENT_REFUSAL for c in chunks)
+    assert len(retriever.calls) == 1
+    assert llm.calls == 1
 
 
 def test_no_citation_returns_empty_citation_not_refusal(settings_factory) -> None:
@@ -140,7 +263,7 @@ def test_top_k_clamped_to_settings(settings_factory) -> None:
     assert retriever.calls[0]["top_k"] == 10
 
 
-def test_answer_banned_refuses_without_citation(settings_factory) -> None:
+def test_guard_answer_banned(settings_factory) -> None:
     llm = MockLLMProvider(["这是违", "禁", "词。"])
     request = _request(
         banned_words=[pb2.BannedWord(word="违禁词", scope="ANSWER", match_type="CONTAINS")]

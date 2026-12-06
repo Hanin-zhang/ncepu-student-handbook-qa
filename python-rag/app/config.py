@@ -140,7 +140,8 @@ class Settings(BaseSettings):
     chunk_min_tokens: int = 60
 
     # ---- Skill / 日志 ----
-    enable_skill: bool = True             # 关闭时使用内置最小 system prompt
+    # P07 起移除 ENABLE_SKILL：Skill 配置恒定加载，避免「关掉提示词顺带关掉
+    # 边界词与拒答文案」的半开状态。SKILL.md 缺失时启动即失败（fail-fast）。
     skill_name: str = "campus-policy-qa"
     log_level: str = "INFO"
 
@@ -195,7 +196,6 @@ class Settings(BaseSettings):
             f"retrieval_max_top_k={self.retrieval_max_top_k}",
             f"chunk_max_tokens={self.chunk_max_tokens}",
             f"skill_name={self.skill_name}",
-            f"enable_skill={self.enable_skill}",
         ]
         return ", ".join(pairs)
 

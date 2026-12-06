@@ -76,6 +76,7 @@ class BannedWordMatcher:
     """
 
     def __init__(self, words: Sequence[BannedWord], *, scope: str = "ANSWER") -> None:
+        self._scope = scope.upper()
         selected = [
             w
             for w in words
@@ -125,7 +126,7 @@ class BannedWordMatcher:
                 return BannedHit(
                     word=word,
                     raw_index=raw_index,
-                    scope="ANSWER",
+                    scope=self._scope,
                     match_type="CONTAINS",
                 )
         return None
@@ -147,7 +148,7 @@ class BannedWordMatcher:
                 return BannedHit(
                     word=word,
                     raw_index=0,
-                    scope="ANSWER",
+                    scope=self._scope,
                     match_type="CONTAINS",
                 )
         return None

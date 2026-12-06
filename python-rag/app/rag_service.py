@@ -1,10 +1,12 @@
-"""rag-service 的 RPC 实现（P05：上传闭环；P06：检索 + 生成 + 引用）。
+"""rag-service 的 RPC 实现（P05：上传闭环；P06：检索 + 生成 + 引用；P07：边界守卫）。
 
 当前进度：
 
 * ``HealthCheck``：真实返回服务自身状态（依赖探测在 P06 起逐步加入）。
-* ``Chat``：**P06 实现**——检索 → Prompt 组装 → LLM 单次流式生成 →
+* ``Chat``：**P06 实现主体**——检索 → Prompt 组装 → LLM 单次流式生成 →
   引用标记剥离/结构化；无引用时返回空 CITATION（不重试、不拒答）。
+  **P07 增加**：检索前的问题层违禁词与超范围关键词拦截；检索为空按 Q-10
+  降级为空 CITATION + FINISHED（不调 LLM、不产生 REFUSAL）。
 * ``IngestDocument``：**P05 实现**——边收边写、``seq`` 断档检测、摘要/大小校验、
   解析分块、向量入库，并回传 ``IngestResult.chunks`` 供 Java 落 ``doc_chunk_meta``。
 * ``DeleteDocument``：仍显式 ``UNIMPLEMENTED``（P10）。
@@ -42,6 +44,7 @@ from app.models.llm_provider import (
     load_model_registry,
 )
 from app.rag.chunker import DocumentMeta, StructureAwareChunker
+from app.rag.guard import Guard
 from app.rag.parser import (
     EmptyDocumentError,
     ParserRegistry,
@@ -58,7 +61,7 @@ if TYPE_CHECKING:  # pragma: no cover - 仅类型检查
 
 SERVICE_NAME = "rag-service"
 # 版本号用于 HealthResponse.version，便于联调时确认对端跑的是哪一版。
-SERVICE_VERSION = "0.6.0-p06"
+SERVICE_VERSION = "0.7.0-p07"
 
 logger = logging.getLogger("rag_service.ingest")
 
@@ -130,9 +133,9 @@ class RagService(pb2_grpc.RagServiceServicer):
         self._deps_lock = threading.RLock()
 
         # P06：Skill 在启动时加载；缺失/为空直接失败（FR-28），不静默用空 prompt。
-        self._skill = skill or load_skill(
-            settings.skill_name, enabled=settings.enable_skill
-        )
+        # P07：移除 ENABLE_SKILL 开关，配置恒定加载；Guard 与 Skill 同生命周期。
+        self._skill = skill or load_skill(settings.skill_name)
+        self._guard = Guard(self._skill)
         # 测试可注入 fake retriever / LLM，避免连真实 Qdrant 与外部模型。
         self._retriever = retriever
         self._llm = llm
@@ -172,12 +175,23 @@ class RagService(pb2_grpc.RagServiceServicer):
                 await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
             llm = self._get_llm(spec)
 
-        retriever = self._get_retriever()
+        # 依赖初始化失败（如 embedding key / workspace 未配）是服务端环境问题，
+        # 必须转成明确的 gRPC 状态：否则 ValueError 会被框架记成 UNKNOWN，
+        # Java 侧落到 5001，排查时只能看到一屏堆栈。
+        try:
+            retriever = self._get_retriever()
+        except ValueError as exc:
+            logger.error("Chat 依赖初始化失败 trace_id=%s: %s", trace_id, exc)
+            await context.abort(
+                grpc.StatusCode.UNAVAILABLE, f"embedding 配置缺失：{exc}"
+            )
+
         async for chunk in run_chat(
             request,
             context,
             settings=self._settings,
             skill=self._skill,
+            guard=self._guard,
             retriever=retriever,
             llm=llm,
             trace_id=trace_id,

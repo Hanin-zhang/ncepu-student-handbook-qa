@@ -32,6 +32,14 @@ public final class ErrorCodes {
     /** 状态冲突：文档状态不允许该操作。HTTP 409。 */
     public static final int STATE_CONFLICT = 1006;
 
+    /**
+     * 唯一键冲突（如违禁词 {@code (word, scope)} 重复）。HTTP 409。
+     *
+     * <p>P07 新增。不能复用 1006：1006 已被文档状态机占用，混用会让前端
+     * 无法区分「文档状态冲突」与「词条重复」。
+     */
+    public static final int DUPLICATE_RESOURCE = 1007;
+
     /** 文档格式不支持（.pdf/.docx）。HTTP 400。 */
     public static final int DOC_UNSUPPORTED = 2001;
 
@@ -70,7 +78,7 @@ public final class ErrorCodes {
             case UNAUTHORIZED -> 401;
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;
-            case STATE_CONFLICT -> 409;
+            case STATE_CONFLICT, DUPLICATE_RESOURCE -> 409;
             case RATE_LIMITED -> 429;
             case RAG_UNAVAILABLE -> 503;
             case RAG_TIMEOUT -> 504;

@@ -188,7 +188,6 @@ classDiagram
     }
     class Guard {
         +check_question(String, list) GuardResult
-        +check_answer(String, list) GuardResult
     }
     class SkillLoader {
         +load(String) Skill
@@ -196,8 +195,7 @@ classDiagram
     class Skill {
         +name String
         +system_prompt String
-        +domain_keywords list
-        +out_domain_keywords list
+        +out_of_domain_keywords list
         +refusal_message String
     }
     class FileStore {

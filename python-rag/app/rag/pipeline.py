@@ -1,13 +1,19 @@
-"""问答侧处理管线（03 §4.3 的 P06 部分）。
+"""问答侧处理管线（03 §4.3）。
 
 P06 负责步骤 3–7、9–10：
 
     问题向量化 → Qdrant 检索 → Prompt 组装 → LLM 流式生成
-    → 引用标记解析 → （P07 的答案违禁词）→ 引用去重排序 → 输出
+    → 引用标记解析 → 引用去重排序 → 输出
 
-P07 的步骤 1（问题违禁词）、2（领域边界）、8（答案违禁词全量策略）不在这里
-实现；本模块只保留插入点注释。答案级的**增量**违禁词匹配（B 机制）在
-``AnswerStream`` 内完成，因为它必须边流边判。
+P07 补上步骤 1–2：
+
+    问题层违禁词 → 超范围关键词 → 检索
+
+两步都发生在检索之前；命中只发 ``REFUSAL + FINISHED``，不向量化、不调 LLM。
+检索为空属于“灰区”，按 Q-10 降级为**空 CITATION + FINISHED**，不产生 REFUSAL。
+
+答案层的**增量**违禁词匹配（B 机制）仍在 ``AnswerStream`` 内完成，因为它必须
+边流边判。
 """
 
 from __future__ import annotations
@@ -30,11 +36,17 @@ from app.rag.generator import (
     build_messages,
     select_chunks_within_budget,
 )
+from app.rag.guard import Guard, GuardReason
 from app.models.llm_provider import LLMError
 from app.rag.retriever import RetrievalError, VectorRetriever
 from app.rag.skill_loader import Skill
 
 logger = logging.getLogger("rag_service.pipeline")
+
+_REFUSAL_REASON = {
+    GuardReason.QUESTION_BANNED: pb2.REFUSAL_REASON_QUESTION_BANNED,
+    GuardReason.OUT_OF_DOMAIN: pb2.REFUSAL_REASON_OUT_OF_DOMAIN,
+}
 
 
 def _now_ms() -> int:
@@ -109,6 +121,7 @@ async def run_chat(
     retriever: VectorRetriever,
     llm,
     trace_id: str,
+    guard: Guard | None = None,
 ) -> AsyncIterator[pb2.ChatChunk]:
     seq = 1
     question = (request.question or "").strip()
@@ -129,6 +142,39 @@ async def run_chat(
         logger.info("chat user_id=%s session_id=%s roles=%s trace_id=%s",
                     request.user_id, request.session_id, roles, trace_id)
 
+    banned_words = from_proto_words(request.banned_words)
+    guard = guard or Guard(skill)
+    guard_result = guard.check_question(question, banned_words)
+    if guard_result.blocked:
+        # 只记原因/命中词长度，不记问题原文、不记词条原文（NFR-12 / Q-13）。
+        logger.warning(
+            "问题被拦截 reason=%s hit_len=%d banned_words=%d version=%d trace_id=%s",
+            guard_result.reason.value if guard_result.reason else "UNKNOWN",
+            len(guard_result.hit or ""),
+            len(banned_words),
+            request.banned_words_version,
+            trace_id,
+        )
+        yield _event(
+            pb2.CHAT_EVENT_REFUSAL,
+            seq,
+            trace_id,
+            refusal=pb2.RefusalInfo(
+                reason=_REFUSAL_REASON[guard_result.reason],
+                message=guard.refusal_message,
+            ),
+        )
+        seq += 1
+        yield _event(pb2.CHAT_EVENT_FINISHED, seq, trace_id, finished=True)
+        return
+
+    logger.info(
+        "chat guard pass banned_words=%d version=%d trace_id=%s",
+        len(banned_words),
+        request.banned_words_version,
+        trace_id,
+    )
+
     top_k = _top_k(request, settings)
     threshold = _score_threshold(request, settings)
 
@@ -144,16 +190,11 @@ async def run_chat(
         await _abort(context, grpc.StatusCode.UNAVAILABLE, "retrieval")
 
     if not chunks:
-        # 无依据不生成：检索为空时直接拒答，不调 LLM（§4.2.4）。
-        yield _event(
-            pb2.CHAT_EVENT_REFUSAL,
-            seq,
-            trace_id,
-            refusal=pb2.RefusalInfo(
-                reason=pb2.REFUSAL_REASON_NO_CONTEXT,
-                message=skill.refusal_message,
-            ),
-        )
+        # 灰区（Q-10）：关键词未命中且检索为空。无依据不生成，因此不调 LLM；
+        # 但也不映射成 REFUSAL——只发空 CITATION + FINISHED，由前端显示
+        # no_citation_hint（“未找到直接依据”）。
+        logger.info("检索为空，返回空引用 trace_id=%s", trace_id)
+        yield _event(pb2.CHAT_EVENT_CITATION, seq, trace_id, citations=[])
         seq += 1
         yield _event(pb2.CHAT_EVENT_FINISHED, seq, trace_id, finished=True)
         return
@@ -172,7 +213,7 @@ async def run_chat(
         llm,
         messages,
         kept,
-        banned_words=from_proto_words(request.banned_words),
+        banned_words=banned_words,
         refusal_message=skill.refusal_message,
         snippet_length=settings.citation_snippet_length,
     )

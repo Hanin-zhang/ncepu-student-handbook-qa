@@ -15,10 +15,10 @@ from app.rag.skill_loader import (
 
 def test_loads_real_skill() -> None:
     skill = load_skill("campus-policy-qa")
-    assert skill.enabled is True
     assert "[[C1]]" in skill.system_prompt
     assert skill.refusal_message
     assert skill.no_citation_hint
+    assert "天气" in skill.config["out_of_domain_keywords"]
 
 
 def test_missing_skill_fails_fast(tmp_path: Path) -> None:
@@ -32,13 +32,6 @@ def test_empty_skill_fails_fast(tmp_path: Path) -> None:
     (skill_dir / "SKILL.md").write_text("   \n", encoding="utf-8")
     with pytest.raises(SkillLoadError):
         load_skill("empty", base_dir=tmp_path)
-
-
-def test_disabled_skill_uses_builtin_prompt() -> None:
-    skill = load_skill("campus-policy-qa", enabled=False)
-    assert skill.enabled is False
-    assert "参考资料" in skill.system_prompt
-    assert skill.refusal_message
 
 
 def test_loader_does_not_touch_qdrant(monkeypatch) -> None:

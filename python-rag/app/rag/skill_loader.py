@@ -7,7 +7,10 @@
 * 启动时一次性加载；``SKILL.md`` 缺失或为空 → 快速失败，不静默使用空 prompt；
 * 一期不做热更新，改 Skill 需要重启服务；
 * 路径基于 ``__file__`` 解析，而不是当前工作目录——从仓库根或任意目录启动
-  都应能找到 ``app/skills``。
+  都应能找到 ``app/skills``；
+* P07 起移除 ``ENABLE_SKILL`` 开关：Skill 配置恒定加载。之前的开关会把
+  ``config.yaml`` 一起清空，导致「关掉提示词顺带关掉边界词与拒答文案」，
+  属于半开状态，已经去掉。
 """
 
 from __future__ import annotations
@@ -22,13 +25,6 @@ import yaml
 _DEFAULT_REFUSAL = "该问题超出学生手册范围，建议咨询相关部门或查阅其他资料。"
 _DEFAULT_NO_CITATION_HINT = "未找到直接依据"
 
-# 关闭 Skill 时使用的最小 system prompt。它只保留“只依据参考资料 + 引用格式”
-# 两条硬约束，避免 enable_skill=false 时生成完全无约束的答案。
-_DEFAULT_SYSTEM_PROMPT = """你是华北电力大学学生手册问答助手。
-只依据用户提供的“参考资料”回答，不得编造资料中不存在的内容。
-每条具体结论后用 [[C1]]、[[C2]] 标注依据编号；没有依据时明确说明。
-"""
-
 
 class SkillLoadError(RuntimeError):
     """Skill 文件缺失/为空/格式错误。启动阶段必须失败，而不是带着空 prompt 运行。"""
@@ -41,7 +37,6 @@ class Skill:
     refusal_message: str
     no_citation_hint: str = _DEFAULT_NO_CITATION_HINT
     config: Mapping[str, Any] = field(default_factory=dict)
-    enabled: bool = True
 
 
 def default_skills_dir() -> Path:
@@ -49,21 +44,7 @@ def default_skills_dir() -> Path:
     return Path(__file__).resolve().parents[1] / "skills"
 
 
-def load_skill(
-    name: str,
-    *,
-    base_dir: Path | None = None,
-    enabled: bool = True,
-) -> Skill:
-    if not enabled:
-        return Skill(
-            name=name,
-            system_prompt=_DEFAULT_SYSTEM_PROMPT,
-            refusal_message=_DEFAULT_REFUSAL,
-            config={},
-            enabled=False,
-        )
-
+def load_skill(name: str, *, base_dir: Path | None = None) -> Skill:
     skills_dir = Path(base_dir) if base_dir is not None else default_skills_dir()
     skill_dir = skills_dir / name
     skill_md = skill_dir / "SKILL.md"
@@ -100,5 +81,4 @@ def load_skill(
             config.get("no_citation_hint") or _DEFAULT_NO_CITATION_HINT
         ).strip(),
         config=config,
-        enabled=True,
     )

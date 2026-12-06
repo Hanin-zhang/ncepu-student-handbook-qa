@@ -34,6 +34,20 @@ def test_scope_filters_question_words() -> None:
     assert matcher.feed("答案词") is not None
 
 
+def test_hit_scope_reflects_matcher_scope() -> None:
+    question_matcher = BannedWordMatcher(
+        [BannedWord("违禁词", scope="BOTH")], scope="QUESTION"
+    )
+    question_hit = question_matcher.check_full("这是违禁词")
+    assert question_hit is not None and question_hit.scope == "QUESTION"
+
+    answer_matcher = BannedWordMatcher(
+        [BannedWord("违禁词", scope="BOTH")], scope="ANSWER"
+    )
+    answer_hit = answer_matcher.feed("违禁词")
+    assert answer_hit is not None and answer_hit.scope == "ANSWER"
+
+
 def test_holdback_covers_longest_word() -> None:
     matcher = BannedWordMatcher([BannedWord("一二三四五")], scope="ANSWER")
     assert matcher.holdback_chars >= len("一二三四五")
