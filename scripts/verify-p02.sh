@@ -134,7 +134,7 @@ kill -0 "$SERVER_PID" 2>/dev/null || { cat "$LOG"; fail "Python 服务启动失�
 # 端口打开后还要等 TLS 真正就绪：用冒烟脚本做一次探测，失败则重试几次
 ready=0
 for _ in $(seq 1 10); do
-  if "$PY_RUN" "$ROOT/scripts/smoke_grpc.py" --port "$PORT" --ca "$CA" >/dev/null 2>&1; then
+  if "$PY_RUN" "$ROOT/scripts/smoke_grpc.py" --port "$PORT" --ca "$CA" --health-only >/dev/null 2>&1; then
     ready=1
     break
   fi
@@ -144,8 +144,18 @@ done
 ok "Python 服务已就绪（PID=${SERVER_PID}）"
 
 # ---- 3. Python 侧冒烟（独立验证，排除 Java 因素）---------------------------
-step "3/6 冒烟：scripts/smoke_grpc.py（纯 Python 客户端）"
-"$PY_RUN" "$ROOT/scripts/smoke_grpc.py" --port "$PORT" --ca "$CA"
+#
+# P06 起 Chat 是真实 RAG 链路：需要 embedding 配置、有数据的 Qdrant、可用的 LLM Key。
+# P02 的端到端只负责证明「TLS + gRPC 通」，因此默认走 --health-only；
+# 本地想看完整 Chat，加 P02_CHAT=1（前提是 .env 已配好且 Qdrant 里有数据）。
+CHAT="${P02_CHAT:-false}"
+if [[ "$CHAT" == "true" ]]; then
+  step "3/6 冒烟：scripts/smoke_grpc.py（含 Chat，P02_CHAT=1）"
+  "$PY_RUN" "$ROOT/scripts/smoke_grpc.py" --port "$PORT" --ca "$CA"
+else
+  step "3/6 冒烟：scripts/smoke_grpc.py --health-only（Chat 由 P06 的 verify_p06.py 覆盖）"
+  "$PY_RUN" "$ROOT/scripts/smoke_grpc.py" --port "$PORT" --ca "$CA" --health-only
+fi
 ok "Python 侧冒烟通过"
 
 # ---- 4. Java 集成用例（判据①② + 用例 test_chat_stream_frames）-------------
@@ -153,7 +163,7 @@ step "4/6 Java：mvn test（集成用例连真实 TLS 服务）"
 # 用 clean 而非增量编译：实测增量编译在某些情况下会留下不完整的 target/classes，
 # 表现为 NoClassDefFoundError / 断言拿到空消息，且重跑就好——这种"薛定谔的绿"最耗排查时间。
 (cd "$JAVA_DIR" && mvn -B -ntp -q clean test \
-  -Dp02.it=true -Dp02.host=127.0.0.1 -Dp02.port="$PORT" -Dp02.ca="$CA")
+  -Dp02.it=true -Dp02.chat="$CHAT" -Dp02.host=127.0.0.1 -Dp02.port="$PORT" -Dp02.ca="$CA")
 ok "Java 集成用例通过（healthy=true / 帧序列正确）"
 
 # ---- 5. 停掉 Python，验证降级（判据③ + e2e_rag_down）----------------------

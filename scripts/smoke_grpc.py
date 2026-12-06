@@ -3,6 +3,7 @@
 
 用途：
 * 联调时快速确认"服务活着、证书对、帧格式对"，不用先起 Java；
+* `--health-only` 只验 TLS/gRPC，不依赖 embedding 配置与 Qdrant 数据（CI 用这个）；
 * CI / 本地排查"到底是 Python 的问题还是 Java 的问题"。
 
 用法：
@@ -37,6 +38,11 @@ def main() -> int:
     parser.add_argument("--trace-id", default="smoke-0001")
     parser.add_argument("--model-id", default="", help="ChatRequest.model_id；空表示服务端默认模型")
     parser.add_argument("--chat-timeout", type=float, default=180.0, help="Chat 超时秒数（reasoning 模型可能较慢）")
+    parser.add_argument(
+        "--health-only",
+        action="store_true",
+        help="只验 TLS 与 HealthCheck，不调 Chat。P02 的 CI 用这个：Chat 需要 embedding 配置 + 有数据的 Qdrant",
+    )
     args = parser.parse_args()
 
     ca = Path(args.ca)
@@ -62,6 +68,10 @@ def main() -> int:
         if not health.healthy:
             print("❌ healthy=false", file=sys.stderr)
             return 1
+
+        if args.health_only:
+            print("✅ 仅健康检查模式（未调用 Chat）：TLS 与 gRPC 链路正常")
+            return 0
 
         # ---- 2. Chat 流 ----
         chat_request = pb2.ChatRequest(

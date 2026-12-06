@@ -84,6 +84,9 @@ class RagServiceClientIT {
     }
 
     @Test
+    // P06 起 Chat 是真实 RAG 链路（需要 embedding 配置 + 有数据的 Qdrant + LLM Key），
+    // CI 里没有这些：默认跳过，由 -Dp02.chat=true 显式开启（本地/预发环境）。
+    @EnabledIfSystemProperty(named = "p02.chat", matches = "true")
     @DisplayName("test_chat_stream_frames：≥2 个 CONTENT 帧 + 1 个 FINISHED，seq 连续")
     void chatStreamFrames() {
         ChatRequest request = ChatRequest.newBuilder()
