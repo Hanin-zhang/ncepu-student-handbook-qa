@@ -187,6 +187,27 @@ jobs:
       #
       # make proto 顺带会校验两侧 protoc 版本一致（读 java-service/pom.xml），
       # 所以它同时替代了原先的"可编译"校验。
+      # 代码里新增了配置项、模板忘了写，是"只有部署时才炸"的典型。
+      # 期望键集合直接由 Settings 的字段推导（pydantic 把字段名大写后读环境变量），
+      # 避免在 CI 里维护第二份清单。
+      - name: 检查 .env.example 与配置字段同步
+        working-directory: python-rag
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+          sys.path.insert(0, ".")
+          from app.config import Settings
+
+          expected = {name.upper() for name in Settings.model_fields}
+          text = pathlib.Path("../.env.example").read_text(encoding="utf-8")
+          have = {m.group(1) for m in re.finditer(r"^\s*([A-Z][A-Z0-9_]*)=", text, re.M)}
+          missing = sorted(expected - have)
+          if missing:
+              print("::error::.env.example 缺少配置项：" + ", ".join(missing))
+              sys.exit(1)
+          print(f"✅ .env.example 覆盖全部 {len(expected)} 个 Python 侧配置项")
+          PY
+
       - name: 生成 proto 代码（含两侧 protoc 版本一致性校验）
         working-directory: python-rag
         run: make proto PY=python3

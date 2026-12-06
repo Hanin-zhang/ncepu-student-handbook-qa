@@ -6,6 +6,7 @@ protobuf==4.25.9
 pydantic==2.8.2
 pydantic-settings==2.4.0
 markdown-it-py==4.3.0
+httpx==0.29.0
 
 # 测试
 pytest==8.2.2

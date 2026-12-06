@@ -15,7 +15,35 @@ import pytest
 
 from app.config import Settings
 from app.grpc_gen_loader import pb2
+from app.models.llm_provider import MockLLMProvider
+from app.rag.retriever import RetrievedChunk
 from app.rag_service import SERVICE_NAME, SERVICE_VERSION, RagService
+
+
+class FakeRetriever:
+    async def retrieve(self, question, *, top_k, score_threshold, mode):
+        return [
+            RetrievedChunk(
+                doc_id="d1",
+                title="学生手册",
+                section_path="第三部分 > 转专业",
+                clause="第五条",
+                source="教务处",
+                version="v1",
+                chunk_index=0,
+                text="转专业需要满足学校规定的条件。",
+                score=0.9,
+            )
+        ]
+
+
+def _service(settings: Settings, chunks: list[str]) -> RagService:
+    return RagService(
+        settings,
+        retriever=FakeRetriever(),
+        llm=MockLLMProvider(chunks),
+    )
+
 
 
 @pytest.fixture()
@@ -46,14 +74,17 @@ async def _collect_chat(service: RagService, request) -> list[pb2.ChatChunk]:
 
 def test_chat_stream_frames(settings: Settings) -> None:
     """帧序列：≥2 个 CONTENT，以 FINISHED 结尾，seq 从 1 连续递增，trace_id 全程一致。"""
-    service = RagService(settings)
+    service = _service(
+        settings,
+        ["转专业需要满足学校规定的条件。", "具体以教务处通知为准。[[C1]]"],
+    )
     request = pb2.ChatRequest(
         user_id="u1", session_id="s1", question="转专业需要什么条件？", trace_id="trace-fixed"
     )
 
     chunks = asyncio.run(_collect_chat(service, request))
 
-    assert len(chunks) >= 3, "至少应有 2 个 CONTENT 帧 + 1 个 FINISHED 帧"
+    assert len(chunks) >= 3, "至少应有 2 个 CONTENT 帧 + CITATION + FINISHED"
 
     content_chunks = [c for c in chunks if c.event_type == pb2.CHAT_EVENT_CONTENT]
     assert len(content_chunks) >= 2, "验收要求至少 2 个 CONTENT 帧"
@@ -71,7 +102,7 @@ def test_chat_stream_frames(settings: Settings) -> None:
 
 def test_chat_generates_trace_id_when_absent(settings: Settings) -> None:
     """请求没带 trace_id 时，服务端必须自己生成一个，而不是回显空串。"""
-    service = RagService(settings)
+    service = _service(settings, ["你好。"])
     chunks = asyncio.run(_collect_chat(service, pb2.ChatRequest(question="你好")))
 
     assert chunks[0].trace_id, "trace_id 不应为空"

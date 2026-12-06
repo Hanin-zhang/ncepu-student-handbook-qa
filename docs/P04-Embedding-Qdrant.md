@@ -33,7 +33,7 @@ P04 负责将 P03 生成的文本 Chunk 转换为向量，并存储到 Qdrant，
 - Python 客户端：qdrant-client 1.9.1
 - 部署：Docker
 - REST 地址：http://127.0.0.1:6333
-- Qwen 测试集合：p04_qwen_chunks
+- Qwen 测试集合：p04_qwen_chunks（**联调遗留**；正式集合为 `campus_policy_chunks`，P05 起以 `QDRANT_COLLECTION` 为准，两者不同名）
 - 向量维度：1024
 
 说明：Embedding 模型运行在阿里云 API 侧，Qdrant 当前运行在本地 Docker 中，两者是不同组件。

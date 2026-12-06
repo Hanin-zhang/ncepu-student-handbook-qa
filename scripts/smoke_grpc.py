@@ -3,6 +3,7 @@
 
 用途：
 * 联调时快速确认"服务活着、证书对、帧格式对"，不用先起 Java；
+* `--health-only` 只验 TLS/gRPC，不依赖 embedding 配置与 Qdrant 数据（CI 用这个）；
 * CI / 本地排查"到底是 Python 的问题还是 Java 的问题"。
 
 用法：
@@ -35,6 +36,13 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=50551)
     parser.add_argument("--ca", default=str(REPO_ROOT / "deploy/certs/ca.crt"))
     parser.add_argument("--trace-id", default="smoke-0001")
+    parser.add_argument("--model-id", default="", help="ChatRequest.model_id；空表示服务端默认模型")
+    parser.add_argument("--chat-timeout", type=float, default=180.0, help="Chat 超时秒数（reasoning 模型可能较慢）")
+    parser.add_argument(
+        "--health-only",
+        action="store_true",
+        help="只验 TLS 与 HealthCheck，不调 Chat。P02 的 CI 用这个：Chat 需要 embedding 配置 + 有数据的 Qdrant",
+    )
     args = parser.parse_args()
 
     ca = Path(args.ca)
@@ -61,21 +69,33 @@ def main() -> int:
             print("❌ healthy=false", file=sys.stderr)
             return 1
 
+        if args.health_only:
+            print("✅ 仅健康检查模式（未调用 Chat）：TLS 与 gRPC 链路正常")
+            return 0
+
         # ---- 2. Chat 流 ----
+        chat_request = pb2.ChatRequest(
+            user_id="smoke-user",
+            session_id="smoke-session",
+            question="转专业需要什么条件？",
+            trace_id=args.trace_id,
+        )
+        if args.model_id:
+            chat_request.model_id = args.model_id
         frames = list(
             stub.Chat(
-                pb2.ChatRequest(
-                    user_id="smoke-user",
-                    session_id="smoke-session",
-                    question="转专业需要什么条件？",
-                    trace_id=args.trace_id,
-                ),
-                timeout=30.0,
+                chat_request,
+                timeout=args.chat_timeout,
                 metadata=metadata,
             )
         )
         for f in frames:
-            print(f"   seq={f.seq} type={pb2.ChatEventType.Name(f.event_type)} content={f.content!r}")
+            if f.event_type == pb2.CHAT_EVENT_CONTENT:
+                print(f"   seq={f.seq} type=CONTENT content={f.content!r}")
+            elif f.event_type == pb2.CHAT_EVENT_CITATION:
+                print(f"   seq={f.seq} type=CITATION citations={len(f.citations)}")
+            else:
+                print(f"   seq={f.seq} type={pb2.ChatEventType.Name(f.event_type)}")
 
         contents = [f for f in frames if f.event_type == pb2.CHAT_EVENT_CONTENT]
         last = frames[-1] if frames else None
@@ -90,7 +110,9 @@ def main() -> int:
             print("❌ 帧序列不符合预期（需要 ≥2 个 CONTENT 且以 FINISHED 结尾、seq 连续）", file=sys.stderr)
             return 1
 
-        print(f"✅ Chat 共 {len(frames)} 帧，末帧 FINISHED，seq 连续")
+        citations = [f for f in frames if f.event_type == pb2.CHAT_EVENT_CITATION]
+        citation_count = sum(len(f.citations) for f in citations)
+        print(f"✅ Chat 共 {len(frames)} 帧，末帧 FINISHED，seq 连续，引用 {citation_count} 条")
         return 0
 
     except grpc.RpcError as exc:  # 连不上 / 证书不对 / 服务未实现

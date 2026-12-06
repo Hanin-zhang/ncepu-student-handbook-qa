@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     embedding_workspace_id: str = ""
     embedding_batch_size: int = 20      # DashScope 单次批量上限；写大也会被工厂截断到 20
 
-    # ---- LLM（DeepSeek，用户已确认厂商；Key 与配额待确认 Q-01）----
+    # ---- LLM（默认 GLM-5.3-Flash；会话可按 model_id 选择，见 config/models.yaml）----
     llm_provider: str = "cloud"
     llm_base_url: str = Field(...)        # 必填
     llm_api_key: str = Field(...)         # 必填 · Secret
@@ -108,16 +108,40 @@ class Settings(BaseSettings):
     llm_timeout_connect: int = 10
     llm_timeout_first_token: int = 30
     llm_timeout_total: int = 120
+    llm_max_tokens: int = 4096            # 单轮答案上限；GLM-5.3 的 reasoning 也占额度
+    llm_temperature: float = 0.2
+
+    # P06：会话级模型切换。默认模型是**内部 model_id**，不是上游模型名；
+    # 上游 model 名由下面各 provider 的 *_model 字段（或通用 LLM_MODEL）提供。
+    default_llm_model: str = "glm-5.3-flash"
+    models_config_path: str = "config/models.yaml"
+
+    # 可选 provider 配置（留空表示未启用；只有被 model_id 选中且配置完整才可用）。
+    # GLM 缺省回退到通用 LLM_*，因此当前 .env 不需要新增变量即可跑通。
+    llm_glm_base_url: str = ""
+    llm_glm_api_key: str = ""
+    llm_glm_model: str = ""
+    llm_deepseek_base_url: str = ""
+    llm_deepseek_api_key: str = ""
+    llm_deepseek_model: str = ""
+    llm_qwen_base_url: str = ""
+    llm_qwen_api_key: str = ""
+    llm_qwen_model: str = ""
 
     # ---- 检索与分块（均为建议值，待确认）----
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.0
+    retrieval_max_top_k: int = 10         # 客户端 top_k 的硬上限，防 prompt 被撑爆
+    prompt_budget_tokens: int = 8000      # 粗略 token 预算，超出按分数从低到高丢块
+    citation_snippet_length: int = 200    # 引用摘要最大字符数（句末优先截断）
     chunk_target_tokens: int = 400
     chunk_max_tokens: int = 600
     chunk_overlap_tokens: int = 80
     chunk_min_tokens: int = 60
 
     # ---- Skill / 日志 ----
+    # P07 起移除 ENABLE_SKILL：Skill 配置恒定加载，避免「关掉提示词顺带关掉
+    # 边界词与拒答文案」的半开状态。SKILL.md 缺失时启动即失败（fail-fast）。
     skill_name: str = "campus-policy-qa"
     log_level: str = "INFO"
 
@@ -143,6 +167,14 @@ class Settings(BaseSettings):
             problems.append("EMBEDDING_DIMENSION 必须大于 0")
         if self.embedding_batch_size <= 0:
             problems.append("EMBEDDING_BATCH_SIZE 必须大于 0")
+        if self.retrieval_max_top_k <= 0:
+            problems.append("RETRIEVAL_MAX_TOP_K 必须大于 0")
+        if self.prompt_budget_tokens <= 0:
+            problems.append("PROMPT_BUDGET_TOKENS 必须大于 0")
+        if self.citation_snippet_length <= 0:
+            problems.append("CITATION_SNIPPET_LENGTH 必须大于 0")
+        if self.llm_max_tokens <= 0:
+            problems.append("LLM_MAX_TOKENS 必须大于 0")
         if problems:
             raise ValueError("；".join(problems))
         return self
@@ -159,7 +191,9 @@ class Settings(BaseSettings):
             f"embedding_dimension={self.embedding_dimension}",
             f"llm_provider={self.llm_provider}",
             f"llm_model={self.llm_model}",
+            f"default_llm_model={self.default_llm_model}",
             f"retrieval_top_k={self.retrieval_top_k}",
+            f"retrieval_max_top_k={self.retrieval_max_top_k}",
             f"chunk_max_tokens={self.chunk_max_tokens}",
             f"skill_name={self.skill_name}",
         ]
