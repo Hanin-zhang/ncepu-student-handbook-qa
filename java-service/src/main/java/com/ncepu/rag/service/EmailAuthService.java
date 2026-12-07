@@ -41,11 +41,13 @@ public class EmailAuthService {
     private final JwtService jwtService;
     private final AuditService auditService;
     private final AppProperties properties;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     public EmailAuthService(EmailCodeService codeService, SysUserMapper userMapper,
                             SysUserRoleMapper userRoleMapper, SysRoleMapper roleMapper,
                             JwtService jwtService, AuditService auditService,
-                            AppProperties properties) {
+                            AppProperties properties,
+                            org.springframework.security.crypto.password.PasswordEncoder passwordEncoder) {
         this.codeService = codeService;
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
@@ -53,9 +55,21 @@ public class EmailAuthService {
         this.jwtService = jwtService;
         this.auditService = auditService;
         this.properties = properties;
+        this.passwordEncoder = passwordEncoder;
     }
 
     public EmailLoginResp loginOrRegister(String rawEmail, String code, String traceId) {
+        return loginOrRegister(rawEmail, code, null, null, traceId);
+    }
+
+    /**
+     * 邮箱验证码登录 / 注册。
+     *
+     * @param rawUsername 注册时可选用户名；空表示用户跳过（用邮箱当用户名）
+     * @param rawPassword 注册时可选密码；空表示用户跳过（该账号只能用验证码登录）
+     */
+    public EmailLoginResp loginOrRegister(String rawEmail, String code,
+                                          String rawUsername, String rawPassword, String traceId) {
         codeService.verify(rawEmail, code);
         String email = codeService.normalizeEmail(rawEmail);
 
@@ -63,7 +77,8 @@ public class EmailAuthService {
                 .eq(SysUser::getEmail, email).last("LIMIT 1"));
         boolean created = false;
         if (user == null) {
-            user = register(email);
+            // 已存在的邮箱不走这里：验证码登录不允许顺带改用户名/密码
+            user = register(email, rawUsername, rawPassword);
             created = true;
         }
         if (user.getStatus() == null || user.getStatus() != 1) {
@@ -87,7 +102,12 @@ public class EmailAuthService {
      * 注册：插入 sys_user + 绑定 STUDENT。
      * 并发下同一个邮箱可能同时注册，靠 uk_email 兜底，冲突后回查即可。
      */
-    private SysUser register(String email) {
+    private SysUser register(String email, String rawUsername, String rawPassword) {
+        // 参数校验放在最前：否则"缺角色"之类的环境问题会掩盖用户填错的内容
+        boolean customUsername = rawUsername != null && !rawUsername.trim().isEmpty();
+        String username = normalizeOptionalUsername(rawUsername, email);
+        String passwordHash = hashOptionalPassword(rawPassword);
+
         SysRole student = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
                 .eq(SysRole::getCode, DEFAULT_ROLE).last("LIMIT 1"));
         if (student == null) {
@@ -96,9 +116,9 @@ public class EmailAuthService {
 
         SysUser user = new SysUser();
         user.setEmail(email);
-        user.setUsername(usernameFrom(email));
-        user.setPasswordHash(null);
-        user.setDisplayName(displayNameFrom(email));
+        user.setUsername(username);
+        user.setPasswordHash(passwordHash);
+        user.setDisplayName(customUsername ? username : displayNameFrom(email));
         user.setStatus(1);
         try {
             userMapper.insert(user);
@@ -108,7 +128,8 @@ public class EmailAuthService {
             if (existing != null) {
                 return existing;
             }
-            throw new AuthException(ErrorCodes.DUPLICATE_RESOURCE, "该账号已存在，请直接登录");
+            // 邮箱没占用，那就是用户名被别人用了
+            throw new AuthException(ErrorCodes.DUPLICATE_RESOURCE, "用户名已被占用，请换一个或留空");
         }
 
         // Mapper 只提供 insertRelation（INSERT IGNORE），并发重复绑定不会报错
@@ -116,6 +137,40 @@ public class EmailAuthService {
 
         user.setLastLoginAt(LocalDateTime.now(ZoneOffset.UTC));
         return user;
+    }
+
+    /** 可选用户名：空 → 用邮箱；非空则 trim 校验后使用。 */
+    private String normalizeOptionalUsername(String rawUsername, String email) {
+        String username = rawUsername == null ? "" : rawUsername.trim();
+        if (username.isEmpty()) {
+            return usernameFrom(email);
+        }
+        if (username.length() > 64) {
+            throw new AuthException(ErrorCodes.PARAM_INVALID, "用户名最多 64 个字符");
+        }
+        if (username.chars().anyMatch(Character::isWhitespace)) {
+            throw new AuthException(ErrorCodes.PARAM_INVALID, "用户名不能包含空白字符");
+        }
+        return username;
+    }
+
+    /**
+     * 可选密码：空 → 不设密码（该账号只能验证码登录）；
+     * 非空 → BCrypt 存储。BCrypt 只认前 72 字节，超长直接拒绝而不是静默截断。
+     */
+    private String hashOptionalPassword(String rawPassword) {
+        String password = rawPassword == null ? "" : rawPassword;
+        if (password.isEmpty()) {
+            return null;
+        }
+        int bytes = password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes < 8) {
+            throw new AuthException(ErrorCodes.PARAM_INVALID, "密码至少 8 个字符");
+        }
+        if (bytes > 72) {
+            throw new AuthException(ErrorCodes.PARAM_INVALID, "密码过长（不超过 72 字节）");
+        }
+        return passwordEncoder.encode(password);
     }
 
     /** username 有 64 字符上限；邮箱超长时截断并补短哈希，避免撞唯一键。 */

@@ -110,7 +110,8 @@ public class AuthController {
     public ApiResponse<EmailLoginResp> loginByEmail(@RequestBody EmailLoginReq request,
                                                     HttpServletRequest httpRequest) {
         String trace = traceId(httpRequest);
-        return ApiResponse.ok(emailAuthService.loginOrRegister(request.email(), request.code(), trace), trace);
+        return ApiResponse.ok(emailAuthService.loginOrRegister(
+                request.email(), request.code(), request.username(), request.password(), trace), trace);
     }
 
     /** 上传头像：存储后返回 object key，前端再调 PUT /api/auth/me 落库。 */

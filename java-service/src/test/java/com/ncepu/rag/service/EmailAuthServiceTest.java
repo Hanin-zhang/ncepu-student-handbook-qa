@@ -7,6 +7,8 @@ import com.ncepu.rag.entity.SysUser;
 import com.ncepu.rag.mapper.SysRoleMapper;
 import com.ncepu.rag.mapper.SysUserMapper;
 import com.ncepu.rag.mapper.SysUserRoleMapper;
+import com.ncepu.rag.security.AuthException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.ncepu.rag.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +34,7 @@ class EmailAuthServiceTest {
     private SysUserRoleMapper userRoleMapper;
     private SysRoleMapper roleMapper;
     private JwtService jwtService;
+    private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private EmailAuthService service;
 
     @BeforeEach
@@ -49,8 +52,10 @@ class EmailAuthServiceTest {
         when(codes.normalizeEmail(any())).thenAnswer(
                 inv -> String.valueOf((Object) inv.getArgument(0)).toLowerCase(java.util.Locale.ROOT));
 
+        passwordEncoder = mock(org.springframework.security.crypto.password.PasswordEncoder.class);
+        when(passwordEncoder.encode(any())).thenReturn("$2a$10$hashed");
         service = new EmailAuthService(codes, userMapper, userRoleMapper, roleMapper,
-                jwtService, mock(AuditService.class), props);
+                jwtService, mock(AuditService.class), props, passwordEncoder);
     }
 
     @Test
@@ -101,5 +106,80 @@ class EmailAuthServiceTest {
         verify(userMapper, never()).insert(any(SysUser.class));
         assertThat(resp.newUser()).isFalse();
         assertThat(resp.token()).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("注册时填了 username+password → 用户名按填写值，密码落 BCrypt 哈希")
+    void registerWithCustomUsernameAndPassword() {
+        when(userMapper.selectOne(any())).thenReturn(null);
+        SysRole student = new SysRole();
+        student.setId(2L);
+        when(roleMapper.selectOne(any())).thenReturn(student);
+        doAnswer(inv -> {
+            SysUser u = inv.getArgument(0);
+            u.setId(88L);
+            return 1;
+        }).when(userMapper).insert(any(SysUser.class));
+        when(userRoleMapper.selectRoleCodesByUserId(88L)).thenReturn(List.of("STUDENT"));
+
+        service.loginOrRegister("bob@ncepu.edu.cn", "123456", " bob_01 ", "Passw0rd!", "t-3");
+
+        ArgumentCaptor<SysUser> captor = ArgumentCaptor.forClass(SysUser.class);
+        verify(userMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUsername()).isEqualTo("bob_01");
+        assertThat(captor.getValue().getDisplayName()).isEqualTo("bob_01");
+        assertThat(captor.getValue().getPasswordHash()).isEqualTo("$2a$10$hashed");
+    }
+
+    @Test
+    @DisplayName("只填密码不填用户名 → 用户名回落为邮箱，密码仍生效（可用邮箱+密码登录）")
+    void passwordWithoutUsernameUsesEmail() {
+        when(userMapper.selectOne(any())).thenReturn(null);
+        SysRole student = new SysRole();
+        student.setId(2L);
+        when(roleMapper.selectOne(any())).thenReturn(student);
+        doAnswer(inv -> {
+            SysUser u = inv.getArgument(0);
+            u.setId(77L);
+            return 1;
+        }).when(userMapper).insert(any(SysUser.class));
+        when(userRoleMapper.selectRoleCodesByUserId(77L)).thenReturn(List.of("STUDENT"));
+
+        service.loginOrRegister("bob@ncepu.edu.cn", "123456", "", "Passw0rd!", "t-4");
+
+        ArgumentCaptor<SysUser> captor = ArgumentCaptor.forClass(SysUser.class);
+        verify(userMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUsername()).isEqualTo("bob@ncepu.edu.cn");
+        assertThat(captor.getValue().getPasswordHash()).isEqualTo("$2a$10$hashed");
+    }
+
+    @Test
+    @DisplayName("密码太短或超长 → 1001（BCrypt 只认 72 字节，超长直接拒绝）")
+    void passwordLengthValidated() {
+        when(userMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.loginOrRegister("bob@ncepu.edu.cn", "123456", "bob", "123456", "t-5"))
+                .isInstanceOf(AuthException.class).hasMessageContaining("8");
+        assertThatThrownBy(() -> service.loginOrRegister("bob@ncepu.edu.cn", "123456", "bob", "x".repeat(73), "t-6"))
+                .isInstanceOf(AuthException.class).hasMessageContaining("72");
+    }
+
+    @Test
+    @DisplayName("邮箱已存在时传 username/password 被忽略（不能借验证码登录改别人账号）")
+    void existingUserIgnoresProfileFields() {
+        SysUser existing = new SysUser();
+        existing.setId(7L);
+        existing.setEmail("bob@ncepu.edu.cn");
+        existing.setUsername("bob@ncepu.edu.cn");
+        existing.setDisplayName("bob");
+        existing.setStatus(1);
+        when(userMapper.selectOne(any())).thenReturn(existing);
+        when(userRoleMapper.selectRoleCodesByUserId(7L)).thenReturn(List.of("STUDENT"));
+
+        service.loginOrRegister("bob@ncepu.edu.cn", "123456", "hacker", "Passw0rd!", "t-7");
+
+        verify(userMapper, never()).insert(any(SysUser.class));
+        verify(passwordEncoder, never()).encode(any());
+        verify(passwordEncoder, never()).encode(any());
     }
 }
