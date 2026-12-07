@@ -99,3 +99,10 @@ app:
     enabled: ${RATELIMIT_ENABLED:true}
     chat-per-min: ${RATELIMIT_CHAT_PER_MIN:20}   # 建议值待确认 Q-14
     login-per-min: ${RATELIMIT_LOGIN_PER_MIN:10} # 建议值待确认 Q-14
+
+# 审计异步写库（P08）：固定线程池 + 有界队列；队列满丢弃并计数，不阻塞业务线程
+audit:
+  async:
+    enabled: ${AUDIT_ASYNC_ENABLED:true}
+    queue-capacity: ${AUDIT_QUEUE_CAPACITY:2000}
+    writer-threads: ${AUDIT_WRITER_THREADS:4}
