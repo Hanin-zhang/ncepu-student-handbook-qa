@@ -28,15 +28,17 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AppProperties properties;
+    private final AuditService auditService;
 
     public AuthService(SysUserMapper userMapper, SysUserRoleMapper userRoleMapper,
                        PasswordEncoder passwordEncoder, JwtService jwtService,
-                       AppProperties properties) {
+                       AppProperties properties, AuditService auditService) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.properties = properties;
+        this.auditService = auditService;
     }
 
     @Transactional
@@ -59,6 +61,9 @@ public class AuthService {
         userMapper.update(null, new LambdaUpdateWrapper<SysUser>()
                 .eq(SysUser::getId, user.getId())
                 .set(SysUser::getLastLoginAt, LocalDateTime.now(ZoneOffset.UTC)));
+
+        // 登录成功留痕：此时事务内的写库已全部完成，审计失败也不影响返回（AuditService 内部吞异常）。
+        auditService.loginSuccess(principal, null);
 
         return new LoginResp(token, properties.jwt().expireSeconds(), roles, user.getDisplayName());
     }

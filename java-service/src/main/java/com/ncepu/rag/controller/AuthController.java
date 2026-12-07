@@ -5,8 +5,10 @@ import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.dto.CurrentUserResp;
 import com.ncepu.rag.dto.LoginReq;
 import com.ncepu.rag.dto.LoginResp;
+import com.ncepu.rag.security.AuthException;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.security.JwtService;
+import com.ncepu.rag.service.AuditService;
 import com.ncepu.rag.service.AuthService;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,15 +27,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
     private final AuthService authService;
     private final JwtService jwtService;
+    private final AuditService auditService;
 
-    public AuthController(AuthService authService, JwtService jwtService) {
+    public AuthController(AuthService authService, JwtService jwtService, AuditService auditService) {
         this.authService = authService;
         this.jwtService = jwtService;
+        this.auditService = auditService;
     }
 
     @PostMapping("/login")
     public ApiResponse<LoginResp> login(@Valid @RequestBody LoginReq request, HttpServletRequest httpRequest) {
-        return ApiResponse.ok(authService.login(request), traceId(httpRequest));
+        String trace = traceId(httpRequest);
+        try {
+            return ApiResponse.ok(authService.login(request), trace);
+        } catch (AuthException ex) {
+            // 失败必须在事务外留痕：AuthService.login 是 @Transactional，
+            // 在里面写审计会随 AuthException 一起回滚，导致「失败没记录」。
+            auditService.loginFailure(request.username(), ex.getMessage(), trace);
+            throw ex;
+        }
     }
 
     @GetMapping("/me")
