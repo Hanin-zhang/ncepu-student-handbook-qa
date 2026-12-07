@@ -24,4 +24,9 @@ public record ApiResponse<T>(int code, T data, String message, String traceId) {
     public static <T> ApiResponse<T> fail(int code, String message, String traceId) {
         return new ApiResponse<>(code, null, message, traceId);
     }
+
+    /** 失败但需要携带业务数据（如限流的重试倒计时）。 */
+    public static <T> ApiResponse<T> fail(int code, String message, String traceId, T data) {
+        return new ApiResponse<>(code, data, message, traceId);
+    }
 }

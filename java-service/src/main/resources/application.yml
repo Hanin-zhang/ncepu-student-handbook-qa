@@ -127,7 +127,8 @@ auth:
     from-name: ${AUTH_EMAIL_FROM_NAME:华电学生手册问答}
     code-ttl-seconds: ${AUTH_EMAIL_CODE_TTL_SECONDS:300}
     resend-cooldown-seconds: ${AUTH_EMAIL_RESEND_COOLDOWN_SECONDS:60}
-    hourly-limit: ${AUTH_EMAIL_HOURLY_LIMIT:5}
+    window-minutes: ${AUTH_EMAIL_WINDOW_MINUTES:10}   # 统计窗口（分钟）
+    window-limit: ${AUTH_EMAIL_WINDOW_LIMIT:5}        # 窗口内最多发送次数
     max-attempts: ${AUTH_EMAIL_MAX_ATTEMPTS:5}
 
 # 头像：一期默认本地存储（无需 OSS 即可联调），配置 OSS 后切成 oss

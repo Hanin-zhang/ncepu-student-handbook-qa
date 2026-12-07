@@ -55,7 +55,7 @@ class EmailCodeServiceTest {
                 .thenAnswer(inv -> new MimeMessage(Session.getInstance(new Properties())));
         // 参数顺序：mapper, mailSender, smtpUsername, enabled, from, fromName, ttl, cooldown, hourly, attempts
         service = new EmailCodeService(mapper, mailSender, "noreply@example.com", true,
-                "noreply@example.com", "测试", 300, 60, 5, 5);
+                "noreply@example.com", "测试", 300, 60, 10, 5, 5);
     }
 
     private EmailVerificationCode code(String hash, int attempts, LocalDateTime createdAt) {
@@ -93,7 +93,12 @@ class EmailCodeServiceTest {
 
         assertThatThrownBy(() -> service.send("alice@ncepu.edu.cn", "10.0.0.1"))
                 .isInstanceOf(AuthException.class)
-                .satisfies(e -> assertThat(((AuthException) e).getCode()).isEqualTo(1005));
+                .satisfies(e -> {
+                    AuthException ex = (AuthException) e;
+                    assertThat(ex.getCode()).isEqualTo(1005);
+                    // 刚发过 → 剩余时间应接近 60s（允许 1s 误差）
+                    assertThat(ex.getRetryAfterSeconds()).isBetween(55, 60);
+                });
         verify(mailSender, never()).send(any(MimeMessage.class));
     }
 
@@ -133,5 +138,26 @@ class EmailCodeServiceTest {
                 .hasMessageContaining("验证码发送失败");
 
         verify(mapper).deleteById(321L);
+    }
+
+    @Test
+    @DisplayName("窗口内次数达上限 → 1005，且给出「最早一条滑出窗口」的剩余秒数")
+    void windowLimitReturnsWait() {
+        when(mapper.selectOne(any())).thenReturn(null);          // 不在冷却期
+        when(mapper.selectCount(any())).thenReturn(5L);          // 窗口内已 5 次（上限 5）
+        EmailVerificationCode oldest = code("x", 0,
+                LocalDateTime.now(ZoneOffset.UTC).minusMinutes(9));   // 9 分钟前发的
+        when(mapper.selectOne(any())).thenReturn(oldest);
+
+        assertThatThrownBy(() -> service.send("alice@ncepu.edu.cn", "10.0.0.1"))
+                .isInstanceOf(AuthException.class)
+                .satisfies(e -> {
+                    AuthException ex = (AuthException) e;
+                    assertThat(ex.getCode()).isEqualTo(1005);
+                    // 10 分钟窗口 - 已过 9 分钟 ≈ 60s
+                    assertThat(ex.getRetryAfterSeconds()).isBetween(55, 60);
+                    assertThat(ex.getMessage()).contains("10 分钟");
+                });
+        verify(mailSender, never()).send(any(MimeMessage.class));
     }
 }

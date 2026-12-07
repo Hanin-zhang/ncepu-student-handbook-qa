@@ -48,7 +48,9 @@ public class EmailCodeService {
     private final String fromName;
     private final long ttlSeconds;
     private final long cooldownSeconds;
-    private final int hourlyLimit;
+    /** 统计窗口（分钟）与窗口内的发送上限。 */
+    private final long windowMinutes;
+    private final int windowLimit;
     private final int maxAttempts;
     /** SMTP 登录名（阿里云要求它就是发信地址）。 */
     private final String smtpUsername;
@@ -63,7 +65,8 @@ public class EmailCodeService {
                             @Value("${auth.email.from-name:华电学生手册问答}") String fromName,
                             @Value("${auth.email.code-ttl-seconds:300}") long ttlSeconds,
                             @Value("${auth.email.resend-cooldown-seconds:60}") long cooldownSeconds,
-                            @Value("${auth.email.hourly-limit:5}") int hourlyLimit,
+                            @Value("${auth.email.window-minutes:10}") long windowMinutes,
+                            @Value("${auth.email.window-limit:5}") int windowLimit,
                             @Value("${auth.email.max-attempts:5}") int maxAttempts) {
         this.mapper = mapper;
         this.mailSender = mailSender;
@@ -73,7 +76,8 @@ public class EmailCodeService {
         this.fromName = fromName;
         this.ttlSeconds = ttlSeconds;
         this.cooldownSeconds = cooldownSeconds;
-        this.hourlyLimit = hourlyLimit;
+        this.windowMinutes = windowMinutes;
+        this.windowLimit = windowLimit;
         this.maxAttempts = maxAttempts;
         this.htmlTemplate = loadTemplate("mail/login-code.html");
         this.textTemplate = loadTemplate("mail/login-code.txt");
@@ -91,14 +95,26 @@ public class EmailCodeService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (last != null && last.getCreatedAt() != null
                 && last.getCreatedAt().isAfter(now.minusSeconds(cooldownSeconds))) {
-            throw new AuthException(ErrorCodes.RATE_LIMITED, "验证码发送过于频繁，请稍后再试");
+            long wait = secondsUntil(now, last.getCreatedAt().plusSeconds(cooldownSeconds));
+            throw new AuthException(ErrorCodes.RATE_LIMITED, "验证码发送过于频繁，请稍后再试", (int) wait);
         }
 
-        Long hourly = mapper.selectCount(new LambdaQueryWrapper<EmailVerificationCode>()
+        LocalDateTime windowStart = now.minusMinutes(windowMinutes);
+        Long inWindow = mapper.selectCount(new LambdaQueryWrapper<EmailVerificationCode>()
                 .eq(EmailVerificationCode::getEmail, email)
-                .ge(EmailVerificationCode::getCreatedAt, now.minusHours(1)));
-        if (hourly != null && hourly >= hourlyLimit) {
-            throw new AuthException(ErrorCodes.RATE_LIMITED, "该邮箱今日验证码次数已达上限");
+                .ge(EmailVerificationCode::getCreatedAt, windowStart));
+        if (inWindow != null && inWindow >= windowLimit) {
+            // 最早那条滑出窗口后才能再发，这个时刻就是重试时间
+            EmailVerificationCode oldest = mapper.selectOne(new LambdaQueryWrapper<EmailVerificationCode>()
+                    .eq(EmailVerificationCode::getEmail, email)
+                    .ge(EmailVerificationCode::getCreatedAt, windowStart)
+                    .orderByAsc(EmailVerificationCode::getCreatedAt)
+                    .last("LIMIT 1"));
+            long wait = oldest == null || oldest.getCreatedAt() == null
+                    ? windowMinutes * 60
+                    : secondsUntil(now, oldest.getCreatedAt().plusMinutes(windowMinutes));
+            throw new AuthException(ErrorCodes.RATE_LIMITED,
+                    "该邮箱 " + windowMinutes + " 分钟内最多发送 " + windowLimit + " 次，请稍后再试", (int) wait);
         }
 
         String code = String.format("%06d", RANDOM.nextInt(1_000_000));
@@ -217,6 +233,12 @@ public class EmailCodeService {
         if (!enabled) {
             throw new AuthException(ErrorCodes.PARAM_INVALID, "邮箱登录未启用");
         }
+    }
+
+    /** 距可重试还有多少秒，至少 1（避免前端倒计时显示 0 却仍被拒）。 */
+    private long secondsUntil(LocalDateTime now, LocalDateTime readyAt) {
+        long seconds = java.time.Duration.between(now, readyAt).getSeconds();
+        return Math.max(1, seconds);
     }
 
     private String hash(String email, String code) {

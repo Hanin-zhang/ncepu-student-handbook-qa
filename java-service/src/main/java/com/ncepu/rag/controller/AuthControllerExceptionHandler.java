@@ -17,10 +17,21 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class AuthControllerExceptionHandler {
 
     @ExceptionHandler(AuthException.class)
-    public ResponseEntity<ApiResponse<Void>> handleAuth(AuthException exception,
-                                                         HttpServletRequest request) {
-        return ResponseEntity.status(ErrorCodes.httpStatus(exception.getCode()))
-                .body(ApiResponse.fail(exception.getCode(), exception.getMessage(), traceId(request)));
+    public ResponseEntity<ApiResponse<Object>> handleAuth(AuthException exception,
+                                                          HttpServletRequest request) {
+        Integer retryAfter = exception.getRetryAfterSeconds();
+        ApiResponse<Object> body = retryAfter == null
+                ? ApiResponse.fail(exception.getCode(), exception.getMessage(), traceId(request))
+                // 前端可直接读 data.retryAfterSeconds 倒计时，不必自己算
+                : ApiResponse.fail(exception.getCode(), exception.getMessage(), traceId(request),
+                        java.util.Map.of("retryAfterSeconds", retryAfter));
+
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ErrorCodes.httpStatus(exception.getCode()));
+        if (retryAfter != null) {
+            // 同时给标准的 Retry-After 头，非浏览器客户端也能用
+            builder.header("Retry-After", String.valueOf(retryAfter));
+        }
+        return builder.body(body);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
