@@ -1,6 +1,9 @@
 package com.ncepu.rag.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ncepu.rag.entity.EmailVerificationCode;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import com.ncepu.rag.mapper.EmailVerificationCodeMapper;
 import com.ncepu.rag.security.AuthException;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +21,8 @@ import java.time.ZoneOffset;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,6 +30,17 @@ import static org.mockito.Mockito.when;
 
 /** 验证码发送/校验的关键规则：冷却、格式、尝试次数、一次性。 */
 class EmailCodeServiceTest {
+
+    /**
+     * Lambda 条件构造器要读实体的 TableInfo；纯单测里没有 MyBatis 启动流程，
+     * 需要手动初始化一次，否则会抛 "can not find lambda cache for this entity"。
+     */
+    @org.junit.jupiter.api.BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), "test"),
+                EmailVerificationCode.class);
+    }
 
     private EmailVerificationCodeMapper mapper;
     private JavaMailSender mailSender;
@@ -97,5 +113,25 @@ class EmailCodeServiceTest {
         assertThatThrownBy(() -> service.verify("alice@ncepu.edu.cn", "12ab"))
                 .isInstanceOf(AuthException.class).hasMessageContaining("格式");
         verify(mapper, never()).selectOne(any());
+    }
+
+    @Test
+    @DisplayName("发信失败 → 删除刚插入的记录并返回 5001（避免用户没收到码还被冷却挡住）")
+    void mailFailureCleansUpRecord() throws Exception {
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.selectCount(any())).thenReturn(0L);
+        doAnswer(inv -> {
+            EmailVerificationCode saved = inv.getArgument(0);
+            saved.setId(321L);
+            return 1;
+        }).when(mapper).insert(any(EmailVerificationCode.class));
+        doThrow(new org.springframework.mail.MailSendException("smtp down"))
+                .when(mailSender).send(any(MimeMessage.class));
+
+        assertThatThrownBy(() -> service.send("alice@ncepu.edu.cn", "10.0.0.1"))
+                .isInstanceOf(AuthException.class)
+                .hasMessageContaining("验证码发送失败");
+
+        verify(mapper).deleteById(321L);
     }
 }

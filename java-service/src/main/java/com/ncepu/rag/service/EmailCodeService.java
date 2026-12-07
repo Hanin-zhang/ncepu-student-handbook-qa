@@ -116,6 +116,12 @@ public class EmailCodeService {
         try {
             sendMail(email, code);
         } catch (Exception ex) {
+            // 发信失败要把刚插入的记录删掉：否则用户没收到码，却还要等 60s 冷却才能重发
+            try {
+                mapper.deleteById(entity.getId());
+            } catch (Exception cleanup) {
+                log.warn("清理失败验证码记录出错 id={}", entity.getId(), cleanup);
+            }
             log.warn("验证码邮件发送失败 email={}", email, ex);
             throw new AuthException(ErrorCodes.INTERNAL_ERROR, "验证码发送失败，请稍后重试");
         }
