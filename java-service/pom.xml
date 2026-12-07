@@ -57,6 +57,32 @@
       <artifactId>spring-boot-starter-validation</artifactId>
     </dependency>
 
+    <!-- P08：Spring Security 身份认证与权限控制 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+
+    <!-- P08：JWT Token 生成与验证 -->
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-api</artifactId>
+      <version>0.12.5</version>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-impl</artifactId>
+      <version>0.12.5</version>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-jackson</artifactId>
+      <version>0.12.5</version>
+      <scope>runtime</scope>
+    </dependency>
+
+
     <!-- P05：文档元数据与分块清单落 MySQL。选 MyBatis-Plus 是与 03 §8 的持久层口径一致。
          initialization-fail-timeout=-1（见 application.yml）：启动不强制连库，
          P01/P02 那些「只验配置/只验 gRPC」的用例仍然可以无 MySQL 运行。 -->
