@@ -75,7 +75,8 @@ public class P08AdminBootstrapRunner implements ApplicationRunner {
             SysUser user = new SysUser();
             user.setUsername(username);
             user.setPasswordHash(passwordEncoder.encode(password));
-            user.setDisplayName("系统管理员");
+            // display_name 默认等于 username，后续可由用户在页面自行修改
+            user.setDisplayName(username);
             user.setStatus(1);
             user.setCreatedAt(now);
             user.setUpdatedAt(now);

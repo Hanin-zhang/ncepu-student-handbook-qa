@@ -62,8 +62,8 @@ public class SecurityConfig {
         cors.setAllowedMethods(
                 List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(
-                List.of("Authorization", "Content-Type", "X-Request-Id"));
-        cors.setExposedHeaders(List.of("X-Request-Id"));
+                List.of("Authorization", "Content-Type", "X-Trace-Id", "X-Request-Id"));
+        cors.setExposedHeaders(List.of("X-Trace-Id", "X-Request-Id"));
 
         // JWT 只放 Authorization Header，不依赖 Cookie。
         cors.setAllowCredentials(false);

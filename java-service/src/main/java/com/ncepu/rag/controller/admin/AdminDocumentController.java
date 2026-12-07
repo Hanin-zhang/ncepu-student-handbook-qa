@@ -3,6 +3,7 @@ package com.ncepu.rag.controller.admin;
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.dto.UploadResult;
+import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.DocumentService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -45,10 +46,10 @@ public class AdminDocumentController {
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "version", required = false) String version,
             @RequestParam(value = "source", required = false) String source,
-            @RequestHeader(value = "X-User-Id", required = false) Long userId,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
 
-        long uploaderId = userId == null ? DocumentService.PLACEHOLDER_UPLOADER_ID : userId;
+        // 上传人只能来自 JWT（P08）：请求头可伪造，用它写 uploader_id 会让审计失真。
+        long uploaderId = CurrentUser.require().userId();
 
         UploadResult result = documentService.upload(
                 file, title, version, source, uploaderId, traceId);

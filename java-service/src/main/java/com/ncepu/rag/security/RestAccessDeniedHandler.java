@@ -31,6 +31,6 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), ApiResponse.fail(
-                ErrorCodes.FORBIDDEN, "无权访问", TraceId.normalizeOrNew(request.getHeader("X-Request-Id"))));
+                ErrorCodes.FORBIDDEN, "无权访问", TraceId.fromRequest(request)));
     }
 }

@@ -51,6 +51,6 @@ public class AuthController {
     }
 
     private String traceId(HttpServletRequest request) {
-        return TraceId.normalizeOrNew(request.getHeader("X-Request-Id"));
+        return TraceId.fromRequest(request);
     }
 }
