@@ -108,6 +108,16 @@ public class EmailAuthService {
         String username = normalizeOptionalUsername(rawUsername, email);
         String passwordHash = hashOptionalPassword(rawPassword);
 
+        // 预检用户名：只为给出准确报错（邮箱冲突 vs 用户名冲突）。
+        // 正确性仍由 uk_username / uk_email 兜底——预检与插入之间永远有窗口。
+        if (customUsername) {
+            Long taken = userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                    .eq(SysUser::getUsername, username));
+            if (taken != null && taken > 0) {
+                throw new AuthException(ErrorCodes.DUPLICATE_RESOURCE, "用户名已被占用，请换一个或留空");
+            }
+        }
+
         SysRole student = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
                 .eq(SysRole::getCode, DEFAULT_ROLE).last("LIMIT 1"));
         if (student == null) {

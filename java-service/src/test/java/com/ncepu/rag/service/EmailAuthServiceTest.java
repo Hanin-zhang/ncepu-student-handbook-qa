@@ -182,4 +182,43 @@ class EmailAuthServiceTest {
         verify(passwordEncoder, never()).encode(any());
         verify(passwordEncoder, never()).encode(any());
     }
+
+    @Test
+    @DisplayName("用户名已被占用 → 1007，且不落库（预检要给出准确报错）")
+    void usernameTakenRejected() {
+        when(userMapper.selectOne(any())).thenReturn(null);       // 邮箱未注册
+        when(userMapper.selectCount(any())).thenReturn(1L);       // 用户名已存在
+
+        assertThatThrownBy(() -> service.loginOrRegister(
+                "bob@ncepu.edu.cn", "123456", "taken_name", null, "t-8"))
+                .isInstanceOf(AuthException.class)
+                .hasMessageContaining("用户名已被占用")
+                .satisfies(e -> assertThat(((AuthException) e).getCode()).isEqualTo(1007));
+
+        verify(userMapper, never()).insert(any(SysUser.class));
+    }
+
+    @Test
+    @DisplayName("跳过命名时 username=完整邮箱（可直接用邮箱+密码登录）")
+    void skippedUsernameIsFullEmail() {
+        when(userMapper.selectOne(any())).thenReturn(null);
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        SysRole student = new SysRole();
+        student.setId(2L);
+        when(roleMapper.selectOne(any())).thenReturn(student);
+        doAnswer(inv -> {
+            SysUser u = inv.getArgument(0);
+            u.setId(66L);
+            return 1;
+        }).when(userMapper).insert(any(SysUser.class));
+        when(userRoleMapper.selectRoleCodesByUserId(66L)).thenReturn(List.of("STUDENT"));
+
+        service.loginOrRegister("bob@ncepu.edu.cn", "123456", null, null, "t-9");
+
+        ArgumentCaptor<SysUser> captor = ArgumentCaptor.forClass(SysUser.class);
+        verify(userMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUsername()).isEqualTo("bob@ncepu.edu.cn");
+        assertThat(captor.getValue().getDisplayName()).isEqualTo("bob");   // 展示名仍取邮箱前缀，好看
+        assertThat(captor.getValue().getPasswordHash()).isNull();
+    }
 }
