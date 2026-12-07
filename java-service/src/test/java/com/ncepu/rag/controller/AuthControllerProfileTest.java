@@ -6,6 +6,9 @@ import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.security.JwtService;
 import com.ncepu.rag.service.AuditService;
+import com.ncepu.rag.service.AvatarService;
+import com.ncepu.rag.service.EmailAuthService;
+import com.ncepu.rag.service.EmailCodeService;
 import com.ncepu.rag.service.AuthService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +41,8 @@ class AuthControllerProfileTest {
         authService = mock(AuthService.class);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new AuthController(authService, mock(JwtService.class),
-                        mock(AuditService.class)))
+                        mock(AuditService.class), mock(EmailCodeService.class),
+                        mock(EmailAuthService.class), mock(AvatarService.class)))
                 .setControllerAdvice(new AuthControllerExceptionHandler())
                 .build();
         SecurityContextHolder.getContext().setAuthentication(

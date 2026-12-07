@@ -87,7 +87,7 @@ public class AuthService {
         }
         List<String> roles = userRoleMapper.selectRoleCodesByUserId(userId);
         return new CurrentUserResp(user.getId(), user.getUsername(), user.getDisplayName(),
-                user.getIcon(), roles == null ? List.of() : roles);
+                user.getIcon(), null, roles == null ? List.of() : roles);
     }
 
     /**

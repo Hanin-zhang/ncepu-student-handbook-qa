@@ -8,8 +8,9 @@ SET NAMES utf8mb4;
 -- 01. 用户表
 CREATE TABLE IF NOT EXISTS `sys_user` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `username` VARCHAR(64) NOT NULL COMMENT '登录名 FR-01',
-  `password_hash` VARCHAR(100) NOT NULL COMMENT 'BCrypt 哈希 NFR-09',
+  `username` VARCHAR(64) NOT NULL COMMENT '登录名 FR-01；邮箱用户取邮箱',
+  `email` VARCHAR(128) NULL COMMENT '邮箱；验证码登录唯一键',
+  `password_hash` VARCHAR(100) NULL COMMENT 'BCrypt 哈希；邮箱登录用户为 NULL',
   `display_name` VARCHAR(64) NULL COMMENT '展示名，默认等于 username',
   `icon` VARCHAR(255) NULL COMMENT '头像 object key（非 URL）；一期只落库，上传后续接 OSS',
   `status` TINYINT NOT NULL DEFAULT 1 COMMENT '1 启用 0 禁用',
@@ -17,7 +18,8 @@ CREATE TABLE IF NOT EXISTS `sys_user` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
   `last_login_at` DATETIME(3) NULL COMMENT '最近登录 FR-40',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_username` (`username`)
+  UNIQUE KEY `uk_username` (`username`),
+  UNIQUE KEY `uk_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_0900_ai_ci COMMENT='用户 FR-01';
 

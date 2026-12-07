@@ -119,7 +119,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
                         // 登录接口允许匿名访问。
-                        .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/email/code", "/api/auth/email/login").permitAll()
+                        // 头像用 <img src> 展示，浏览器不会带 Authorization，故公开可读
+                        .requestMatchers("/api/avatars/**").permitAll()
 
                         // 禁止外部访问 Actuator。
                         .requestMatchers("/actuator/**").denyAll()
