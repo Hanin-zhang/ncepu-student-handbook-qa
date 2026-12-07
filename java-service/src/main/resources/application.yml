@@ -17,6 +17,18 @@ server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  mail:
+    host: ${SMTP_HOST:smtpdm.aliyun.com}
+    port: ${SMTP_PORT:465}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.ssl.enable: ${SMTP_SSL:true}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   application:
     name: java-service
   threads:
@@ -99,3 +111,35 @@ app:
     enabled: ${RATELIMIT_ENABLED:true}
     chat-per-min: ${RATELIMIT_CHAT_PER_MIN:20}   # 建议值待确认 Q-14
     login-per-min: ${RATELIMIT_LOGIN_PER_MIN:10} # 建议值待确认 Q-14
+
+# 审计异步写库（P08）：固定线程池 + 有界队列；队列满丢弃并计数，不阻塞业务线程
+audit:
+  async:
+    enabled: ${AUDIT_ASYNC_ENABLED:true}
+    queue-capacity: ${AUDIT_QUEUE_CAPACITY:2000}
+    writer-threads: ${AUDIT_WRITER_THREADS:4}
+
+# 邮箱验证码登录（阿里云邮件推送 SMTP）
+auth:
+  email:
+    enabled: ${AUTH_EMAIL_ENABLED:false}
+    from: ${AUTH_EMAIL_FROM:}
+    from-name: ${AUTH_EMAIL_FROM_NAME:华电学生手册问答}
+    code-ttl-seconds: ${AUTH_EMAIL_CODE_TTL_SECONDS:300}
+    resend-cooldown-seconds: ${AUTH_EMAIL_RESEND_COOLDOWN_SECONDS:60}
+    window-minutes: ${AUTH_EMAIL_WINDOW_MINUTES:10}   # 统计窗口（分钟）
+    window-limit: ${AUTH_EMAIL_WINDOW_LIMIT:5}        # 窗口内最多发送次数
+    max-attempts: ${AUTH_EMAIL_MAX_ATTEMPTS:5}
+
+# 头像：一期默认本地存储（无需 OSS 即可联调），配置 OSS 后切成 oss
+avatar:
+  storage: ${AVATAR_STORAGE:local}
+  local-dir: ${AVATAR_LOCAL_DIR:storage/avatars}
+  public-base-url: ${AVATAR_PUBLIC_BASE_URL:}
+  max-bytes: ${AVATAR_MAX_BYTES:2097152}
+  allowed-ext: ${AVATAR_ALLOWED_EXT:jpg,jpeg,png,webp}
+  oss:
+    endpoint: ${OSS_ENDPOINT:}
+    bucket: ${OSS_BUCKET:}
+    access-key-id: ${OSS_ACCESS_KEY_ID:}
+    access-key-secret: ${OSS_ACCESS_KEY_SECRET:}

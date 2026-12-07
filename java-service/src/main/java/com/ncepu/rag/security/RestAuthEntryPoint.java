@@ -31,6 +31,6 @@ public class RestAuthEntryPoint implements AuthenticationEntryPoint {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), ApiResponse.fail(
-                ErrorCodes.UNAUTHORIZED, "未认证", TraceId.normalizeOrNew(request.getHeader("X-Request-Id"))));
+                ErrorCodes.UNAUTHORIZED, "未认证", TraceId.fromRequest(request)));
     }
 }

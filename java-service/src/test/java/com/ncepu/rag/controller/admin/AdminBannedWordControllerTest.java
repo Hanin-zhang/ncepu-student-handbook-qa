@@ -4,13 +4,19 @@ import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.dto.BannedWordRequest;
 import com.ncepu.rag.dto.BannedWordView;
 import com.ncepu.rag.dto.PageResult;
+import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.service.BannedWordException;
 import com.ncepu.rag.service.BannedWordService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
@@ -30,8 +36,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * P07 管理端违禁词接口（R-15~R-18）。
  *
- * <p>用 standaloneSetup，不启动 Spring 上下文：P08 尚未接入 Security，
- * 这里只验路由、统一响应体与错误码映射。
+ * <p>用 standaloneSetup，不启动 Spring 上下文：这里只验路由、统一响应体与错误码映射。
+ * P08 起创建人来自 SecurityContext，因此用例通过 {@link #admin(long)} 注入登录用户
+ * 模拟 JWT 过滤器写入的认证信息（不重复验证安全链本身，见 SecurityTest）。
  */
 class AdminBannedWordControllerTest {
 
@@ -40,6 +47,23 @@ class AdminBannedWordControllerTest {
 
     private static final BannedWordView VIEW = new BannedWordView(
             1L, "敏感词", "QUESTION", "CONTAINS", true, 9L, null, null);
+
+    /** 模拟 JwtAuthFilter 写入的登录用户（ROLE_ADMIN）。 */
+    private static RequestPostProcessor admin(long userId) {
+        return request -> {
+            var authentication = new UsernamePasswordAuthenticationToken(
+                    new AuthUser(userId, "admin", null, List.of("ADMIN")),
+                    null,
+                    List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+            return request;
+        };
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
 
     @BeforeEach
     void setUp() {
@@ -71,7 +95,7 @@ class AdminBannedWordControllerTest {
         when(service.create(any(BannedWordRequest.class), eq(9L))).thenReturn(VIEW);
 
         mockMvc.perform(post("/api/admin/banned-words")
-                        .header("X-User-Id", "9")
+                        .with(admin(9L))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"word\":\"敏感词\",\"scope\":\"QUESTION\",\"enabled\":true}"))
                 .andExpect(status().isOk())
@@ -109,6 +133,7 @@ class AdminBannedWordControllerTest {
                         ErrorCodes.DUPLICATE_RESOURCE, "违禁词已存在"));
 
         mockMvc.perform(post("/api/admin/banned-words")
+                        .with(admin(9L))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"word\":\"敏感词\",\"scope\":\"QUESTION\"}"))
                 .andExpect(status().isConflict())
@@ -136,6 +161,7 @@ class AdminBannedWordControllerTest {
                         ErrorCodes.PARAM_INVALID, "scope 非法"));
 
         mockMvc.perform(post("/api/admin/banned-words")
+                        .with(admin(9L))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"word\":\"敏感词\",\"scope\":\"OTHER\"}"))
                 .andExpect(status().isBadRequest())

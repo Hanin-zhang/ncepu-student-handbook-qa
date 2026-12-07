@@ -62,8 +62,8 @@ public class SecurityConfig {
         cors.setAllowedMethods(
                 List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(
-                List.of("Authorization", "Content-Type", "X-Request-Id"));
-        cors.setExposedHeaders(List.of("X-Request-Id"));
+                List.of("Authorization", "Content-Type", "X-Trace-Id", "X-Request-Id"));
+        cors.setExposedHeaders(List.of("X-Trace-Id", "X-Request-Id"));
 
         // JWT 只放 Authorization Header，不依赖 Cookie。
         cors.setAllowCredentials(false);
@@ -119,7 +119,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
                         // 登录接口允许匿名访问。
-                        .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/email/code", "/api/auth/email/login").permitAll()
+                        // 头像用 <img src> 展示，浏览器不会带 Authorization，故公开可读
+                        .requestMatchers("/api/avatars/**").permitAll()
 
                         // 禁止外部访问 Actuator。
                         .requestMatchers("/actuator/**").denyAll()

@@ -35,6 +35,21 @@ public final class TraceId {
         return isValid(value) ? value : newId();
     }
 
+    /**
+     * HTTP 侧统一读法：优先 {@code X-Trace-Id}（P05 起的对外契约），兼容旧客户端
+     * 使用的 {@code X-Request-Id}；两者都缺失或非法则生成新号。
+     */
+    public static String fromRequest(jakarta.servlet.http.HttpServletRequest request) {
+        if (request == null) {
+            return newId();
+        }
+        String trace = request.getHeader("X-Trace-Id");
+        if (isValid(trace)) {
+            return trace;
+        }
+        return normalizeOrNew(request.getHeader("X-Request-Id"));
+    }
+
     /** 与 P02/P05 既有的生成口径一致：UUID 去横线。 */
     public static String newId() {
         return UUID.randomUUID().toString().replace("-", "");

@@ -1,0 +1,63 @@
+<!--
+  登录验证码邮件模板（可直接改样式）
+  占位符：{{appName}} {{code}} {{ttlMinutes}} {{year}}
+  注意：邮件客户端普遍不支持外链 CSS / flex，这里用 table + 内联样式最稳。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>登录验证码</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f5f7;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f5f7;padding:32px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0"
+               style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;border:1px solid #e8e9ee;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;">
+          <!-- 顶部品牌条 -->
+          <tr>
+            <td style="padding:24px 32px 8px 32px;">
+              <div style="font-size:15px;color:#3b6fe0;font-weight:600;letter-spacing:.5px;">{{appName}}</div>
+              <div style="font-size:22px;color:#1f2329;font-weight:600;margin-top:12px;">登录验证码</div>
+            </td>
+          </tr>
+
+          <!-- 验证码 -->
+          <tr>
+            <td style="padding:8px 32px 0 32px;">
+              <div style="margin:16px 0;padding:20px;background:#f2f6ff;border:1px dashed #b9cdf8;border-radius:10px;text-align:center;">
+                <span style="font-size:34px;line-height:1;letter-spacing:10px;color:#1f2329;font-weight:700;font-family:Consolas,Menlo,monospace;">{{code}}</span>
+              </div>
+            </td>
+          </tr>
+
+          <!-- 说明 -->
+          <tr>
+            <td style="padding:0 32px 8px 32px;">
+              <p style="margin:8px 0;font-size:14px;line-height:24px;color:#4e5969;">
+                验证码 <strong>{{ttlMinutes}} 分钟</strong>内有效，仅可使用一次。
+              </p>
+              <p style="margin:8px 0;font-size:14px;line-height:24px;color:#4e5969;">
+                如非本人操作，请忽略本邮件；请勿将验证码转发或告知他人。
+              </p>
+            </td>
+          </tr>
+
+          <!-- 分隔线 + 页脚 -->
+          <tr>
+            <td style="padding:16px 32px 24px 32px;">
+              <div style="height:1px;background:#eef0f4;margin-bottom:16px;"></div>
+              <p style="margin:0;font-size:12px;line-height:20px;color:#8a919f;">
+                本邮件由系统自动发送，请勿直接回复。<br>
+                © {{year}} {{appName}}
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

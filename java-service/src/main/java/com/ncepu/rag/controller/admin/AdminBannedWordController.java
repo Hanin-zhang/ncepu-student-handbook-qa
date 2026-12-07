@@ -4,6 +4,7 @@ import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.dto.BannedWordRequest;
 import com.ncepu.rag.dto.BannedWordView;
 import com.ncepu.rag.dto.PageResult;
+import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.BannedWordService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,9 +51,9 @@ public class AdminBannedWordController {
     @PostMapping
     public ApiResponse<BannedWordView> create(
             @RequestBody BannedWordRequest request,
-            @RequestHeader(value = "X-User-Id", required = false) Long userId,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-        return ApiResponse.ok(bannedWordService.create(request, userId), traceId);
+        // 创建人只能来自 JWT（P08），不再接受可伪造的 X-User-Id。
+        return ApiResponse.ok(bannedWordService.create(request, CurrentUser.require().userId()), traceId);
     }
 
     /** R-17：修改。 */
