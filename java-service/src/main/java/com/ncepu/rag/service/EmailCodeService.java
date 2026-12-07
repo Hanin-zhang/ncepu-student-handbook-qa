@@ -50,11 +50,14 @@ public class EmailCodeService {
     private final long cooldownSeconds;
     private final int hourlyLimit;
     private final int maxAttempts;
+    /** SMTP 登录名（阿里云要求它就是发信地址）。 */
+    private final String smtpUsername;
     private final String htmlTemplate;
     private final String textTemplate;
 
     public EmailCodeService(EmailVerificationCodeMapper mapper,
                             JavaMailSender mailSender,
+                            @Value("${spring.mail.username:}") String smtpUsername,
                             @Value("${auth.email.enabled:false}") boolean enabled,
                             @Value("${auth.email.from:}") String from,
                             @Value("${auth.email.from-name:华电学生手册问答}") String fromName,
@@ -64,6 +67,7 @@ public class EmailCodeService {
                             @Value("${auth.email.max-attempts:5}") int maxAttempts) {
         this.mapper = mapper;
         this.mailSender = mailSender;
+        this.smtpUsername = smtpUsername;
         this.enabled = enabled;
         this.from = from;
         this.fromName = fromName;
@@ -166,7 +170,17 @@ public class EmailCodeService {
         // multipart=true：同时带 HTML 与纯文本，客户端不支持 HTML 时自动退化
         MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
         if (from != null && !from.isBlank()) {
-            helper.setFrom(from, fromName);
+            // 容忍 AUTH_EMAIL_FROM 只写了显示名：阿里云要求 From 是完整发信地址，
+            // 缺 @ 时退化为「SMTP 用户名 + 显示名」，避免 553 非法发信地址。
+            if (from.contains("@")) {
+                helper.setFrom(from, fromName);
+            } else {
+                String address = smtpUsername == null ? "" : smtpUsername.trim();
+                if (address.isEmpty()) {
+                    throw new IllegalStateException("AUTH_EMAIL_FROM 不是邮箱且 SMTP_USERNAME 未配置");
+                }
+                helper.setFrom(address, fromName.isBlank() ? from : fromName);
+            }
         }
         helper.setTo(email);
         helper.setSubject("【" + fromName + "】登录验证码 " + code);

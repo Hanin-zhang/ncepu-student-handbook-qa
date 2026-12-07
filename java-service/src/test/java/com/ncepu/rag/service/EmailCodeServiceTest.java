@@ -37,8 +37,9 @@ class EmailCodeServiceTest {
         // createMimeMessage 必须返回真实的 MimeMessage，否则 MimeMessageHelper 无法写入
         when(mailSender.createMimeMessage())
                 .thenAnswer(inv -> new MimeMessage(Session.getInstance(new Properties())));
-        service = new EmailCodeService(mapper, mailSender, true, "noreply@example.com", "测试",
-                300, 60, 5, 5);
+        // 参数顺序：mapper, mailSender, smtpUsername, enabled, from, fromName, ttl, cooldown, hourly, attempts
+        service = new EmailCodeService(mapper, mailSender, "noreply@example.com", true,
+                "noreply@example.com", "测试", 300, 60, 5, 5);
     }
 
     private EmailVerificationCode code(String hash, int attempts, LocalDateTime createdAt) {
