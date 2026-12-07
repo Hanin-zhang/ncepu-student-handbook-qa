@@ -100,6 +100,9 @@ if [[ "$SKIP_EMAIL" -eq 0 ]]; then
   EMAIL="${P08_TEST_EMAIL:-}"
   if [[ -z "$EMAIL" ]]; then
     echo "  ⏭️  未设置 P08_TEST_EMAIL，跳过（设置后脚本会发信，需人工读码再执行第 7 步）"
+  elif [[ -n "${P08_EMAIL_CODE:-}" ]]; then
+    # 已经拿到验证码时不要再发：发了新的，库里"最新未用码"就变成新码，旧码反而登不上
+    echo "  ⏭️  已提供 P08_EMAIL_CODE，跳过发码，直接验证登录"
   else
     SEND=$(curl -s -o /tmp/p08_mail.json -w '%{http_code}' -X POST "$BASE/api/auth/email/code" \
       -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\"}")
