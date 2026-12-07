@@ -4,9 +4,11 @@ import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.dto.CurrentUserResp;
 import com.ncepu.rag.dto.LoginReq;
+import com.ncepu.rag.dto.UpdateProfileReq;
 import com.ncepu.rag.dto.LoginResp;
 import com.ncepu.rag.security.AuthException;
 import com.ncepu.rag.security.AuthUser;
+import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.security.JwtService;
 import com.ncepu.rag.service.AuditService;
 import com.ncepu.rag.service.AuthService;
@@ -16,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -51,8 +54,22 @@ public class AuthController {
     @GetMapping("/me")
     public ApiResponse<CurrentUserResp> me(@AuthenticationPrincipal AuthUser user,
                                            HttpServletRequest httpRequest) {
-        return ApiResponse.ok(new CurrentUserResp(user.userId(), user.username(), user.roles()),
-                traceId(httpRequest));
+        // JWT 不含 displayName/icon，回库取一次（主键查询）。
+        return ApiResponse.ok(authService.me(user.userId()), traceId(httpRequest));
+    }
+
+    /** R-21：修改本人资料（displayName / icon 各自可选，非空才更新）。 */
+    @PutMapping("/me")
+    public ApiResponse<CurrentUserResp> updateMe(@RequestBody UpdateProfileReq request,
+                                                 HttpServletRequest httpRequest) {
+        AuthUser current = CurrentUser.require();
+        CurrentUserResp updated = authService.updateProfile(current.userId(), request);
+        String trace = traceId(httpRequest);
+        java.util.List<String> fields = new java.util.ArrayList<>();
+        if (request.displayName() != null && !request.displayName().isBlank()) fields.add("displayName");
+        if (request.icon() != null && !request.icon().isBlank()) fields.add("icon");
+        auditService.profileUpdated(current.userId(), fields, trace);
+        return ApiResponse.ok(updated, trace);
     }
 
     @PostMapping("/logout")

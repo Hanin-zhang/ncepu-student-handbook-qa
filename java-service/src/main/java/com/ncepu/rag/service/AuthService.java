@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.dto.LoginReq;
+import com.ncepu.rag.dto.CurrentUserResp;
 import com.ncepu.rag.dto.LoginResp;
+import com.ncepu.rag.dto.UpdateProfileReq;
 import com.ncepu.rag.entity.SysUser;
 import com.ncepu.rag.mapper.SysUserMapper;
 import com.ncepu.rag.mapper.SysUserRoleMapper;
@@ -74,6 +76,56 @@ public class AuthService {
         if (user == null || user.getStatus() == null || user.getStatus() != 1) return null;
         List<String> roles = userRoleMapper.selectRoleCodesByUserId(user.getId());
         return new AuthUser(user.getId(), user.getUsername(), user.getDisplayName(), roles);
+    }
+
+    /** 当前用户信息：JWT 里不带 displayName/icon，必须回库取。 */
+    @Transactional(readOnly = true)
+    public CurrentUserResp me(Long userId) {
+        SysUser user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new AuthException(ErrorCodes.NOT_FOUND, "用户不存在");
+        }
+        List<String> roles = userRoleMapper.selectRoleCodesByUserId(userId);
+        return new CurrentUserResp(user.getId(), user.getUsername(), user.getDisplayName(),
+                user.getIcon(), roles == null ? List.of() : roles);
+    }
+
+    /**
+     * 修改本人资料。两个字段分别判断：非空才更新，另一个保持原值；两个都空则 1001。
+     */
+    @Transactional
+    public CurrentUserResp updateProfile(Long userId, UpdateProfileReq request) {
+        String name = request.displayName() == null ? "" : request.displayName().trim();
+        String icon = request.icon() == null ? "" : request.icon().trim();
+
+        if (name.isEmpty() && icon.isEmpty()) {
+            throw new AuthException(ErrorCodes.PARAM_INVALID, "头像或名字不能为空！");
+        }
+
+        LambdaUpdateWrapper<SysUser> update = new LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, userId);
+
+        if (!name.isEmpty()) {
+            if (name.length() > 64) {
+                throw new AuthException(ErrorCodes.PARAM_INVALID, "名字最多 64 个字符");
+            }
+            update.set(SysUser::getDisplayName, name);
+        }
+        if (!icon.isEmpty()) {
+            // 只允许写自己的头像目录，避免把 key 指到别人的文件或外链。
+            String prefix = "avatars/" + userId + "/";
+            if (!icon.startsWith(prefix) || icon.length() > 255 || icon.contains("..")) {
+                throw new AuthException(ErrorCodes.PARAM_INVALID,
+                        "头像地址非法，应为 " + prefix + "xxx");
+            }
+            update.set(SysUser::getIcon, icon);
+        }
+
+        int affected = userMapper.update(null, update);
+        if (affected == 0) {
+            throw new AuthException(ErrorCodes.NOT_FOUND, "用户不存在");
+        }
+        return me(userId);
     }
 
     private SysUser findByUsername(String username) {

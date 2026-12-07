@@ -30,6 +30,7 @@ public class AuditService {
     /** 动作常量：与 02 §6.2.8 的取值保持一致，避免各处字符串漂移。 */
     public static final String LOGIN = "LOGIN";
     public static final String LOGIN_FAIL = "LOGIN_FAIL";
+    public static final String PROFILE_UPDATE = "PROFILE_UPDATE";
 
     private final AuditLogMapper mapper;
     private final ObjectMapper json;
@@ -56,6 +57,13 @@ public class AuditService {
         detail.put("username", username);
         detail.put("reason", reason);
         record(LOGIN_FAIL, null, "USER", null, "FAIL", detail, traceId);
+    }
+
+    /** 资料修改：只记改了哪些字段，不记具体值（避免把昵称等个人信息刷进日志）。 */
+    public void profileUpdated(Long userId, java.util.List<String> changedFields, String traceId) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("fields", changedFields);
+        record(PROFILE_UPDATE, userId, "USER", String.valueOf(userId), "SUCCESS", detail, traceId);
     }
 
     /**

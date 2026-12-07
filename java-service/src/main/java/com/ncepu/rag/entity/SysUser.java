@@ -14,6 +14,8 @@ public class SysUser {
     private String username;
     private String passwordHash;
     private String displayName;
+    /** 头像 object key（如 avatars/42/9f3a.jpg），不是 URL；一期只落库，上传后续再接 OSS。 */
+    private String icon;
     private Integer status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -25,6 +27,8 @@ public class SysUser {
     public void setUsername(String username) { this.username = username; }
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    public String getIcon() { return icon; }
+    public void setIcon(String icon) { this.icon = icon; }
     public String getDisplayName() { return displayName; }
     public void setDisplayName(String displayName) { this.displayName = displayName; }
     public Integer getStatus() { return status; }
