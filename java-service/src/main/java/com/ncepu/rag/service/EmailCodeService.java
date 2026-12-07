@@ -9,8 +9,10 @@ import com.ncepu.rag.security.AuthException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
+import jakarta.mail.internet.MimeMessage;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -48,6 +50,8 @@ public class EmailCodeService {
     private final long cooldownSeconds;
     private final int hourlyLimit;
     private final int maxAttempts;
+    private final String htmlTemplate;
+    private final String textTemplate;
 
     public EmailCodeService(EmailVerificationCodeMapper mapper,
                             JavaMailSender mailSender,
@@ -67,6 +71,8 @@ public class EmailCodeService {
         this.cooldownSeconds = cooldownSeconds;
         this.hourlyLimit = hourlyLimit;
         this.maxAttempts = maxAttempts;
+        this.htmlTemplate = loadTemplate("mail/login-code.html");
+        this.textTemplate = loadTemplate("mail/login-code.txt");
     }
 
     /** 发送验证码。无论邮箱是否已注册，对外表现一致（防枚举）。 */
@@ -104,15 +110,7 @@ public class EmailCodeService {
         mapper.insert(entity);
 
         try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            if (from != null && !from.isBlank()) {
-                message.setFrom(fromName.isBlank() ? from : fromName + " <" + from + ">");
-            }
-            message.setTo(email);
-            message.setSubject("【华电学生手册问答】登录验证码");
-            message.setText("你的登录验证码是：" + code + "\n\n"
-                    + "有效期 " + (ttlSeconds / 60) + " 分钟，请勿泄露给他人。如非本人操作请忽略本邮件。");
-            mailSender.send(message);
+            sendMail(email, code);
         } catch (Exception ex) {
             log.warn("验证码邮件发送失败 email={}", email, ex);
             throw new AuthException(ErrorCodes.INTERNAL_ERROR, "验证码发送失败，请稍后重试");
@@ -152,6 +150,36 @@ public class EmailCodeService {
         mapper.update(null, new LambdaUpdateWrapper<EmailVerificationCode>()
                 .eq(EmailVerificationCode::getId, latest.getId())
                 .set(EmailVerificationCode::getUsed, 1));
+    }
+
+    /** 读取 classpath 模板（启动时一次），改样式只需改 resources/mail/*.html|.txt。 */
+    private static String loadTemplate(String name) {
+        try (var in = new ClassPathResource(name).getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception ex) {
+            throw new IllegalStateException("缺少邮件模板 " + name, ex);
+        }
+    }
+
+    private void sendMail(String email, String code) throws Exception {
+        MimeMessage message = mailSender.createMimeMessage();
+        // multipart=true：同时带 HTML 与纯文本，客户端不支持 HTML 时自动退化
+        MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+        if (from != null && !from.isBlank()) {
+            helper.setFrom(from, fromName);
+        }
+        helper.setTo(email);
+        helper.setSubject("【" + fromName + "】登录验证码 " + code);
+        helper.setText(render(textTemplate, code), render(htmlTemplate, code));
+        mailSender.send(message);
+    }
+
+    private String render(String template, String code) {
+        return template
+                .replace("{{appName}}", fromName)
+                .replace("{{code}}", code)
+                .replace("{{ttlMinutes}}", String.valueOf(ttlSeconds / 60))
+                .replace("{{year}}", String.valueOf(java.time.LocalDate.now().getYear()));
     }
 
     public boolean enabled() {

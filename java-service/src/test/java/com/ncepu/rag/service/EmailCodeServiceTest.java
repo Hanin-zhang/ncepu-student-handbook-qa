@@ -8,7 +8,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.SimpleMailMessage;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+import java.util.Properties;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -32,6 +34,9 @@ class EmailCodeServiceTest {
     void setUp() {
         mapper = mock(EmailVerificationCodeMapper.class);
         mailSender = mock(JavaMailSender.class);
+        // createMimeMessage 必须返回真实的 MimeMessage，否则 MimeMessageHelper 无法写入
+        when(mailSender.createMimeMessage())
+                .thenAnswer(inv -> new MimeMessage(Session.getInstance(new Properties())));
         service = new EmailCodeService(mapper, mailSender, true, "noreply@example.com", "测试",
                 300, 60, 5, 5);
     }
@@ -61,7 +66,7 @@ class EmailCodeServiceTest {
         verify(mapper).insert(captor.capture());
         assertThat(captor.getValue().getEmail()).isEqualTo("alice@ncepu.edu.cn");
         assertThat(captor.getValue().getCodeHash()).hasSize(64);
-        verify(mailSender).send(any(SimpleMailMessage.class));
+        verify(mailSender).send(any(MimeMessage.class));
     }
 
     @Test
@@ -72,7 +77,7 @@ class EmailCodeServiceTest {
         assertThatThrownBy(() -> service.send("alice@ncepu.edu.cn", "10.0.0.1"))
                 .isInstanceOf(AuthException.class)
                 .satisfies(e -> assertThat(((AuthException) e).getCode()).isEqualTo(1005));
-        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+        verify(mailSender, never()).send(any(MimeMessage.class));
     }
 
     @Test

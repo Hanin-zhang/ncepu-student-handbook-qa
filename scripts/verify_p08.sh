@@ -104,9 +104,16 @@ if [[ "$SKIP_EMAIL" -eq 0 ]]; then
     SEND=$(curl -s -o /tmp/p08_mail.json -w '%{http_code}' -X POST "$BASE/api/auth/email/code" \
       -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\"}")
     [[ "$SEND" == "200" ]] && ok "验证码已发送到 $EMAIL" || bad "发送失败（${SEND}）：$(cat /tmp/p08_mail.json)"
-    echo "  👉 收邮件后执行："
-    echo "     curl -s -X POST $BASE/api/auth/email/login -H 'Content-Type: application/json' \\"
-    echo "       -d '{\"email\":\"$EMAIL\",\"code\":\"<收到的6位码>\"}'"
+    if [[ -n "${P08_EMAIL_CODE:-}" ]]; then
+      LOGIN_MAIL=$(curl -s -X POST "$BASE/api/auth/email/login" -H 'Content-Type: application/json' \
+        -d "{\"email\":\"$EMAIL\",\"code\":\"$P08_EMAIL_CODE\"}")
+      MTK=$(echo "$LOGIN_MAIL" | py "import json,sys;d=json.load(sys.stdin);print((d.get('data') or {}).get('token',''))")
+      NEW=$(echo "$LOGIN_MAIL" | py "import json,sys;d=json.load(sys.stdin);print((d.get('data') or {}).get('newUser',''))")
+      [[ -n "$MTK" ]] && ok "邮箱登录成功（newUser=$NEW）" || bad "邮箱登录失败：$LOGIN_MAIL"
+    else
+      echo "  👉 收邮件后带验证码重跑："
+      echo "     P08_TEST_EMAIL=$EMAIL P08_EMAIL_CODE=<6位码> bash scripts/verify_p08.sh"
+    fi
   fi
 fi
 
