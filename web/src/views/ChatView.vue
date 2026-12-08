@@ -25,10 +25,35 @@ const draft = ref('')
 const inputError = ref<string | null>(null)
 const banner = ref<string | null>(null)
 const streaming = ref(false)
+const thinkingSeconds = ref(0)
+let thinkingTimer: number | undefined
 const notice = ref<string | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 
 let controller: AbortController | null = null
+/** 打字机：原文先进 raw，再按帧逐步写进 content，避免短答案“啪”一下全出现。 */
+const rawMap = new WeakMap<UiMessage, string>()
+let typeRaf = 0
+
+function pumpTypewriter() {
+  if (typeRaf) return
+  const step = () => {
+    typeRaf = 0
+    let active = false
+    for (const m of messages.value) {
+      if (m.role !== 'ASSISTANT') continue
+      const raw = rawMap.get(m) ?? ''
+      if (raw.length <= m.content.length) continue
+      active = true
+      const backlog = raw.length - m.content.length
+      // 积压越多写得越快：40 字以内 1 字/帧，积压大时提速，避免落后原文
+      const take = Math.min(backlog, Math.max(1, Math.ceil(backlog / 24)))
+      m.content = raw.slice(0, m.content.length + take)
+    }
+    if (active) typeRaf = requestAnimationFrame(step)
+  }
+  typeRaf = requestAnimationFrame(step)
+}
 
 const activeSession = computed(() => sessions.value.find((s) => s.sessionId === activeId.value) ?? null)
 /** 会话级模型；没有会话时用清单里的默认模型。 */
@@ -122,13 +147,15 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
       placeholder.id = ev.data.messageId
       break
     case 'content':
-      placeholder.content += ev.data.delta
+      rawMap.set(placeholder, (rawMap.get(placeholder) ?? '') + ev.data.delta)
+      pumpTypewriter()
       break
     case 'citation':
       placeholder.citations = ev.data.citations ?? []
       break
     case 'refusal':
       // 拒答要清空已流出的草稿，只显示引导语
+      rawMap.set(placeholder, ev.data.message)
       placeholder.content = ev.data.message
       placeholder.status = 'REFUSED'
       placeholder.refusalReason = ev.data.reason
@@ -181,6 +208,12 @@ async function send() {
   messages.value.push(placeholder)
   draft.value = ''
   streaming.value = true
+  thinkingSeconds.value = 0
+  window.clearInterval(thinkingTimer)
+  thinkingTimer = window.setInterval(() => {
+    if (placeholder.content) return
+    thinkingSeconds.value += 1
+  }, 1000)
   await scrollToBottom()
 
   controller = new AbortController()
@@ -202,6 +235,7 @@ async function send() {
     }
   } finally {
     streaming.value = false
+    window.clearInterval(thinkingTimer)
     controller = null
     await loadSessions()
     await scrollToBottom()
@@ -258,7 +292,13 @@ onMounted(async () => {
           <h2>你好，我是学生手册助手</h2>
           <p class="muted">可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
         </div>
-        <MessageItem v-for="m in messages" :key="m.id" :message="m" />
+        <MessageItem
+          v-for="m in messages"
+          :key="m.id"
+          :message="m"
+          :thinking-seconds="thinkingSeconds"
+          :typing="m.role === 'ASSISTANT' && ((rawMap.get(m)?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
+        />
       </div>
 
       <div class="composer-wrap">

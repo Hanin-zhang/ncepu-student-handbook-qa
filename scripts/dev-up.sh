@@ -117,10 +117,13 @@ start_web() {
 # 把选中的日志文件实时聚合到终端，并按 [service] 加前缀。
 # 用 tail -F 而不是 tail -f：日志文件被重建时也能跟上。
 stream_logs() {
+  # --quiet 时 STREAM_LOGS 为空；bash 3.2 下空数组 "${arr[@]}" 在 set -u 时会报
+  # unbound variable，直接返回最稳。
+  [[ -z "${STREAM_LOGS}" ]] && return
   local files=()
   local name
   IFS=',' read -ra want <<< "$STREAM_LOGS"
-  for name in "${want[@]}"; do
+  for name in "${want[@]+"${want[@]}"}"; do
     name="$(echo "$name" | tr -d ' ')"
     [[ -z "$name" ]] && continue
     files+=("$LOG_DIR/$name.log")

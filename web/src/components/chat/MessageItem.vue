@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import CitationList from './CitationList.vue'
+import { renderMarkdown } from '@/utils/markdown'
 import type { Citation } from '@/api/types'
 
 export interface UiMessage {
@@ -15,7 +17,10 @@ export interface UiMessage {
   createdAt?: string
 }
 
-defineProps<{ message: UiMessage }>()
+const props = defineProps<{ message: UiMessage; thinkingSeconds?: number; typing?: boolean }>()
+
+const html = computed(() => renderMarkdown(props.message.content))
+const isStreaming = computed(() => props.typing === true)
 
 const REFUSAL_LABEL: Record<string, string> = {
   OUT_OF_DOMAIN: '超出学生手册范围',
@@ -36,8 +41,14 @@ const REFUSAL_LABEL: Record<string, string> = {
         </div>
       </template>
       <template v-else>
-        <div v-if="message.content" class="text">{{ message.content }}</div>
-        <div v-else-if="message.status === 'STREAMING' || message.status === 'PENDING'" class="muted dots">思考中…</div>
+        <div v-if="message.content" class="text markdown">
+          <span v-html="html" />
+          <span v-if="isStreaming" class="cursor" />
+        </div>
+        <div v-else-if="message.status === 'STREAMING' || message.status === 'PENDING'" class="muted dots">
+          <span class="dot" /><span class="dot" /><span class="dot" />
+          <span>思考中{{ thinkingSeconds ? ` · ${thinkingSeconds}s` : '…' }}</span>
+        </div>
         <div v-else-if="message.status === 'ABORTED'" class="muted">（已停止生成）</div>
       </template>
 
@@ -54,6 +65,23 @@ const REFUSAL_LABEL: Record<string, string> = {
 </template>
 
 <style scoped>
+.markdown :deep(p) { margin: 0 0 8px; }
+.markdown :deep(p:last-child) { margin-bottom: 0; }
+.markdown :deep(ul), .markdown :deep(ol) { margin: 4px 0 8px; padding-left: 22px; }
+.markdown :deep(li) { margin: 2px 0; }
+.markdown :deep(strong) { font-weight: 600; }
+.markdown :deep(code) { background: var(--bg-soft); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.markdown :deep(h2), .markdown :deep(h3), .markdown :deep(h4) { margin: 10px 0 6px; font-size: 15px; }
+.cursor {
+  display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
+  background: var(--brand); border-radius: 1px; animation: blink 1s steps(2, start) infinite;
+}
+.dots { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.dots .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); animation: bounce 1.2s infinite; }
+.dots .dot:nth-child(2) { animation-delay: 0.15s; }
+.dots .dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes bounce { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-3px); opacity: 1; } }
 .msg { display: flex; margin-bottom: 16px; }
 .msg.mine { justify-content: flex-end; }
 .bubble { max-width: 760px; }
