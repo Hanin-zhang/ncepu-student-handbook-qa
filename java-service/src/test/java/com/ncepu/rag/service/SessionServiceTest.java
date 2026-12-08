@@ -3,11 +3,21 @@ package com.ncepu.rag.service;
 import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.MessageView;
+import com.ncepu.rag.dto.PageResult;
+import com.ncepu.rag.dto.SessionView;
+import com.ncepu.rag.entity.ChatCitation;
+import com.ncepu.rag.entity.ChatMessage;
 import com.ncepu.rag.entity.ChatSession;
+import com.ncepu.rag.mapper.ChatCitationMapper;
+import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.mapper.ChatSessionMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import org.mockito.ArgumentCaptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,18 +26,25 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 /** P09 会话创建与归属校验（04 P09 用例 test_session_owner_isolation）。 */
 class SessionServiceTest {
 
     private ChatSessionMapper mapper;
+    private ChatMessageMapper messageMapper;
+    private ChatCitationMapper citationMapper;
     private SessionService service;
 
     @BeforeEach
     void setUp() {
         mapper = mock(ChatSessionMapper.class);
-        service = new SessionService(mapper);
+        messageMapper = mock(ChatMessageMapper.class);
+        citationMapper = mock(ChatCitationMapper.class);
+        service = new SessionService(mapper, messageMapper, citationMapper);
     }
 
     @Test
@@ -128,6 +145,128 @@ class SessionServiceTest {
         row.setUserId(userId);
         row.setDeleted(deleted);
         row.setTitle("t");
+        return row;
+    }
+
+    // ------------------------------------------------------------------ R-04
+
+    @Test
+    @DisplayName("R-04：按最近活跃倒序，messageCount 用一次分组查询补齐")
+    void listReturnsOwnSessionsWithCounts() {
+        when(mapper.selectCount(any())).thenReturn(2L);
+        ChatSession newer = session(2L, "第二个", LocalDateTime.now().minusMinutes(1));
+        ChatSession older = session(1L, "第一个", LocalDateTime.now().minusHours(2));
+        when(mapper.selectList(any())).thenReturn(List.of(newer, older));
+        when(messageMapper.selectMaps(any())).thenReturn(List.of(
+                Map.of("sid", 1L, "cnt", 3L),
+                Map.of("sid", 2L, "cnt", 0L)));
+
+        PageResult<SessionView> page = service.list(7L, 1, 20);
+
+        assertThat(page.total()).isEqualTo(2);
+        assertThat(page.items()).extracting(SessionView::sessionId).containsExactly("2", "1");
+        assertThat(page.items().get(0).messageCount()).isZero();
+        assertThat(page.items().get(1).messageCount()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("R-04：page/size 非法 → 1001，且不查库")
+    void listRejectsInvalidPaging() {
+        assertThatThrownBy(() -> service.list(7L, 0, 20))
+                .isInstanceOf(ChatException.class)
+                .hasMessageContaining("page");
+        assertThatThrownBy(() -> service.list(7L, 1, 101))
+                .isInstanceOf(ChatException.class)
+                .hasMessageContaining("size");
+        verify(mapper, never()).selectList(any());
+    }
+
+    // ------------------------------------------------------------------ R-06
+
+    @Test
+    @DisplayName("R-06：非本人会话 → 1003；不存在/已删除 → 1004")
+    void messagesChecksOwnership() {
+        ChatSession others = session(5L, "别人的", LocalDateTime.now());
+        others.setUserId(99L);
+        when(mapper.selectById(5L)).thenReturn(others);
+        assertThatThrownBy(() -> service.messages(5L, 7L, 1, 20))
+                .isInstanceOf(ChatException.class)
+                .satisfies(e -> assertThat(((ChatException) e).getCode()).isEqualTo(1003));
+
+        when(mapper.selectById(6L)).thenReturn(null);
+        assertThatThrownBy(() -> service.messages(6L, 7L, 1, 20))
+                .isInstanceOf(ChatException.class)
+                .satisfies(e -> assertThat(((ChatException) e).getCode()).isEqualTo(1004));
+    }
+
+    @Test
+    @DisplayName("R-06：倒序取页后反转成正序，引用只挂在 ASSISTANT 上")
+    void messagesAscendingWithCitations() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, "会话", LocalDateTime.now()));
+        when(messageMapper.selectCount(any())).thenReturn(3L);
+        ChatMessage m3 = message(3L, "ASSISTANT", "OK");
+        ChatMessage m2 = message(2L, "USER", "OK");
+        when(messageMapper.selectList(any())).thenReturn(List.of(m3, m2));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(3L, 1)));
+
+        PageResult<MessageView> page = service.messages(1L, 7L, 1, 20);
+
+        assertThat(page.items()).extracting(MessageView::messageId).containsExactly("2", "3");
+        assertThat(page.items().get(0).citations()).isEmpty();
+        assertThat(page.items().get(1).citations()).hasSize(1);
+        assertThat(page.items().get(1).citations().get(0).rank()).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ R-07
+
+    @Test
+    @DisplayName("R-07：逻辑删只置 deleted=1，行与消息都保留")
+    void softDeleteMarksFlag() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, "会话", LocalDateTime.now()));
+
+        service.softDelete(1L, 7L);
+
+        verify(mapper).update(isNull(), any());
+        verify(mapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    @DisplayName("R-07：重复删除 → 1004（已删除即不存在）")
+    void deleteTwiceIs404() {
+        ChatSession deleted = session(1L, "会话", LocalDateTime.now());
+        deleted.setDeleted(1);
+        when(mapper.selectById(1L)).thenReturn(deleted);
+
+        assertThatThrownBy(() -> service.softDelete(1L, 7L))
+                .isInstanceOf(ChatException.class)
+                .satisfies(e -> assertThat(((ChatException) e).getCode()).isEqualTo(1004));
+    }
+
+    private ChatSession session(long id, String title, LocalDateTime updatedAt) {
+        ChatSession row = new ChatSession();
+        row.setId(id);
+        row.setUserId(7L);
+        row.setTitle(title);
+        row.setDeleted(0);
+        row.setUpdatedAt(updatedAt);
+        return row;
+    }
+
+    private ChatMessage message(long id, String role, String status) {
+        ChatMessage row = new ChatMessage();
+        row.setId(id);
+        row.setRole(role);
+        row.setStatus(status);
+        row.setContent("内容" + id);
+        return row;
+    }
+
+    private ChatCitation citation(long messageId, int rank) {
+        ChatCitation row = new ChatCitation();
+        row.setMessageId(messageId);
+        row.setDocId("doc-1");
+        row.setRankNo(rank);
+        row.setScore(new java.math.BigDecimal("0.8123"));
         return row;
     }
 }

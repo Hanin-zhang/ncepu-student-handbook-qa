@@ -2,14 +2,22 @@ package com.ncepu.rag.controller;
 
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.dto.MessageView;
+import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -37,5 +45,52 @@ public class SessionController {
         SessionCreatedResp created = sessionService.create(
                 CurrentUser.require().userId(), request);
         return ApiResponse.ok(created, traceId);
+    }
+
+    /** R-04：我的会话列表（按最近活跃倒序）。 */
+    @GetMapping
+    public ApiResponse<PageResult<SessionView>> list(
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            HttpServletRequest httpRequest) {
+        PageResult<SessionView> result = sessionService.list(
+                CurrentUser.require().userId(), page, size);
+        return ApiResponse.ok(result, TraceId.fromRequest(httpRequest));
+    }
+
+    /** R-06：会话消息分页（含引用回显），页内按时间正序。 */
+    @GetMapping("/{id}/messages")
+    public ApiResponse<PageResult<MessageView>> messages(
+            @PathVariable("id") String id,
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            HttpServletRequest httpRequest) {
+        PageResult<MessageView> result = sessionService.messages(
+                parseId(id), CurrentUser.require().userId(), page, size);
+        return ApiResponse.ok(result, TraceId.fromRequest(httpRequest));
+    }
+
+    /** R-07：删除会话（逻辑删除），成功 204。 */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable("id") String id,
+                                       HttpServletRequest httpRequest) {
+        sessionService.softDelete(parseId(id), CurrentUser.require().userId());
+        return ResponseEntity.noContent()
+                .header("X-Trace-Id", TraceId.fromRequest(httpRequest))
+                .build();
+    }
+
+    /** sessionId 对外是字符串；非法值按参数错误处理，不落到「会话不存在」。 */
+    private long parseId(String raw) {
+        try {
+            long value = Long.parseLong(raw == null ? "" : raw.trim());
+            if (value <= 0) {
+                throw new NumberFormatException("非正数");
+            }
+            return value;
+        } catch (NumberFormatException exc) {
+            throw new com.ncepu.rag.service.ChatException(
+                    com.ncepu.rag.common.ErrorCodes.PARAM_INVALID, "会话 id 非法");
+        }
     }
 }
