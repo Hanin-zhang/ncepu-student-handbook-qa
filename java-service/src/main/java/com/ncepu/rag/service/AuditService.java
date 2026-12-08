@@ -48,6 +48,12 @@ public class AuditService {
     public static final String LOGIN_FAIL = "LOGIN_FAIL";
     public static final String PROFILE_UPDATE = "PROFILE_UPDATE";
 
+    /**
+     * 问答收尾落库失败（P09）。不拖垮流：响应已经写完，只留痕供人工对账。
+     * detail 只放状态、消息 id 与计数，不放问题/答案正文。
+     */
+    public static final String CHAT_FINISH_FAIL = "CHAT_FINISH_FAIL";
+
     private final AuditLogMapper mapper;
     private final ObjectMapper json;
 

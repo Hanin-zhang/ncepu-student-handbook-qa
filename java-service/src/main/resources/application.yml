@@ -16,6 +16,15 @@
 server:
   port: ${SERVER_PORT:8080}
 
+  # SSE 护栏（P09）：默认关闭压缩；若将来开启，mime-types 必须逐项列出。
+  # 绝不能写 text/* 或 */*——那会把 text/event-stream 也 gzip 掉：
+  # gzip 需要攒够缓冲才输出，表现为「首帧迟迟不到 / 逐字变整段一次性弹出」，
+  # 而日志与单测都正常，极难归因（03 §3.5 NFR-01 首块尽早）。
+  compression:
+    enabled: ${SERVER_COMPRESSION_ENABLED:false}
+    mime-types: text/html,text/xml,text/css,text/javascript,application/javascript,application/json,application/xml
+    min-response-size: 2KB
+
 spring:
   mail:
     host: ${SMTP_HOST:smtpdm.aliyun.com}
@@ -35,6 +44,13 @@ spring:
     virtual:
       # JDK 21 虚拟线程（UD-08 之前的技术裁决，03 §3.9；CI 亦以此环境变量强制开启）
       enabled: ${SPRING_THREADS_VIRTUAL_ENABLED:true}
+
+  # SSE 的异步超时显式声明（P09）：不要依赖容器默认值。
+  # 必须与 SseEmitter 的 timeout、gRPC chat deadline 三级递进：
+  #   gRPC 170s < SSE 180s < Nginx proxy_read_timeout(>180s，P12)
+  mvc:
+    async:
+      request-timeout: ${SSE_TIMEOUT_MS:180000}
 
   # ---------------------------------------------------------------------------
   # P05：文档上传闭环需要 MySQL。
@@ -89,7 +105,9 @@ app:
       ca-path: ${RAG_TLS_CA_PATH:}                # 必填
       override-authority: ${RAG_TLS_OVERRIDE_AUTHORITY:}
     timeouts:
-      chat-ms: ${RAG_CHAT_TIMEOUT_MS:180000}
+      # gRPC deadline 必须严格小于 SSE 超时：相等时 emitter 可能先超时，
+      # 用户只会看到连接断掉，收不到 error 帧（P09 修正）。
+      chat-ms: ${RAG_CHAT_TIMEOUT_MS:170000}
       ingest-ms: ${RAG_INGEST_TIMEOUT_MS:300000}
       unary-ms: ${RAG_UNARY_TIMEOUT_MS:10000}
   jwt:
@@ -101,6 +119,8 @@ app:
     heartbeat-ms: ${SSE_HEARTBEAT_MS:15000}
   chat:
     question-max-len: ${CHAT_QUESTION_MAX_LEN:500}
+    # 超过该时长的 PENDING 视为僵尸（进程被 kill / 收尾失败），启动时置 ERROR。
+    pending-stale-minutes: ${CHAT_PENDING_STALE_MINUTES:10}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}     # 必填，显式白名单，禁止 *
   upload:

@@ -2,7 +2,9 @@ package com.ncepu.rag.controller.admin;
 
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.service.BannedWordException;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -26,10 +28,12 @@ public class AdminBannedWordExceptionHandler {
 
     /** 业务异常：1001 参数错误 / 1004 不存在 / 1007 唯一键冲突。 */
     @ExceptionHandler(BannedWordException.class)
-    public ResponseEntity<ApiResponse<Void>> handleBannedWord(BannedWordException exc) {
+    public ResponseEntity<ApiResponse<Void>> handleBannedWord(BannedWordException exc,
+                                                              HttpServletRequest request) {
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(exc.getCode()))
-                .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), null));
+                .body(ApiResponse.fail(exc.getCode(), exc.getMessage(),
+                        TraceId.fromRequest(request)));
     }
 
     /** 请求体不是合法 JSON、query 参数类型不对、缺必填参数，都按 1001 处理。 */
@@ -38,24 +42,26 @@ public class AdminBannedWordExceptionHandler {
             MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class
     })
-    public ResponseEntity<ApiResponse<Void>> handleBadRequest(Exception exc) {
+    public ResponseEntity<ApiResponse<Void>> handleBadRequest(Exception exc,
+                                                               HttpServletRequest request) {
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.PARAM_INVALID))
                 .body(ApiResponse.fail(
                         ErrorCodes.PARAM_INVALID,
                         "请求参数格式错误：" + exc.getMessage(),
-                        null));
+                        TraceId.fromRequest(request)));
     }
 
     /** 兜底：数据库不可用等未预期错误也要保持统一响应体。 */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc) {
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc,
+                                                               HttpServletRequest request) {
         log.error("违禁词接口未捕获异常", exc);
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.INTERNAL_ERROR))
                 .body(ApiResponse.fail(
                         ErrorCodes.INTERNAL_ERROR,
                         "服务器内部错误（详见服务日志）",
-                        null));
+                        TraceId.fromRequest(request)));
     }
 }

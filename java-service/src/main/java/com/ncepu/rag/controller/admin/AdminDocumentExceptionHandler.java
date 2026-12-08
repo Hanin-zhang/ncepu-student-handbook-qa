@@ -2,6 +2,8 @@ package com.ncepu.rag.controller.admin;
 
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.common.TraceId;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -28,24 +30,26 @@ public class AdminDocumentExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException exc) {
+    public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException exc,
+                                                            HttpServletRequest request) {
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.PARAM_INVALID))
                 .body(ApiResponse.fail(
                         ErrorCodes.PARAM_INVALID,
                         "上传文件超过大小上限（见 UPLOAD_MAX_BYTES / UPLOAD_MAX_REQUEST_BYTES）",
-                        null));
+                        TraceId.fromRequest(request)));
     }
 
     @ExceptionHandler({MissingServletRequestPartException.class,
             MissingServletRequestParameterException.class})
-    public ResponseEntity<ApiResponse<Void>> handleMissingPart(Exception exc) {
+    public ResponseEntity<ApiResponse<Void>> handleMissingPart(Exception exc,
+                                                               HttpServletRequest request) {
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.PARAM_INVALID))
                 .body(ApiResponse.fail(
                         ErrorCodes.PARAM_INVALID,
                         "缺少必填参数：" + exc.getMessage(),
-                        null));
+                        TraceId.fromRequest(request)));
     }
 
     /**
@@ -54,13 +58,14 @@ public class AdminDocumentExceptionHandler {
      * <p>作用域仍限定在上传 Controller，不影响 P08 之后的全局异常处理。
      */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc) {
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc,
+                                                              HttpServletRequest request) {
         log.error("文档上传接口未捕获异常", exc);
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.INTERNAL_ERROR))
                 .body(ApiResponse.fail(
                         ErrorCodes.INTERNAL_ERROR,
                         "服务器内部错误（详见服务日志）",
-                        null));
+                        TraceId.fromRequest(request)));
     }
 }
