@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 
+import jakarta.servlet.DispatcherType;
+
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -114,6 +116,11 @@ public class SecurityConfig {
 
                 // 接口访问权限。
                 .authorizeHttpRequests(authorize -> authorize
+
+                        // SSE 的异步派发与容器错误派发不再重复鉴权：
+                        // 原请求已在 REQUEST 阶段通过认证；ASYNC 只是收尾，
+                        // ERROR 若被路径规则拦下会得到 403 且不是统一响应体（P09）。
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
 
                         // 允许跨域预检请求。
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()

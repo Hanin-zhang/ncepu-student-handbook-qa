@@ -52,6 +52,8 @@ public class AuthControllerExceptionHandler {
     }
 
     private String traceId(HttpServletRequest request) {
-        return TraceId.normalizeOrNew(request.getHeader("X-Request-Id"));
+        // 与 TraceId.fromRequest 统一：X-Trace-Id 优先、兼容 X-Request-Id。
+        // 只读 X-Request-Id 会让错误响应的 traceId 与链路日志不一致（P09 修正）。
+        return TraceId.fromRequest(request);
     }
 }

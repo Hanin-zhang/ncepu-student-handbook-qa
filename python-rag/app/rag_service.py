@@ -186,17 +186,23 @@ class RagService(pb2_grpc.RagServiceServicer):
                 grpc.StatusCode.UNAVAILABLE, f"embedding 配置缺失：{exc}"
             )
 
-        async for chunk in run_chat(
-            request,
-            context,
-            settings=self._settings,
-            skill=self._skill,
-            guard=self._guard,
-            retriever=retriever,
-            llm=llm,
-            trace_id=trace_id,
-        ):
-            yield chunk
+        try:
+            async for chunk in run_chat(
+                request,
+                context,
+                settings=self._settings,
+                skill=self._skill,
+                guard=self._guard,
+                retriever=retriever,
+                llm=llm,
+                trace_id=trace_id,
+            ):
+                yield chunk
+        except asyncio.CancelledError:
+            # P09：Java 的 SSE 断连会 cancel gRPC。这里必须留一条日志，
+            # 才能验证「断连后不再产生 token」；只记 trace，不记问题原文。
+            logger.warning("Chat 被客户端取消 trace_id=%s", trace_id)
+            raise
 
     def _get_registry(self) -> ModelRegistry:
         if self._llm_registry is None:

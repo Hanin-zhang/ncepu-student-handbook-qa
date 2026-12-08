@@ -243,7 +243,7 @@ class DocumentServiceTest {
                         new AppProperties.Rag.Timeouts(180_000, 300_000, 10_000)),
                 new AppProperties.Jwt("jwt-secret", 7200, false),
                 new AppProperties.Sse(180_000, 15_000),
-                new AppProperties.Chat(500),
+                new AppProperties.Chat(500, 10),
                 new AppProperties.Cors("http://localhost:5173"),
                 new AppProperties.Upload(1024 * 1024, "md,txt", 524_288),
                 new AppProperties.RateLimit(true, 20, 10));

@@ -113,8 +113,16 @@ public record AppProperties(
             @Min(1000) long heartbeatMs) {
     }
 
-    /** 问答入参约束（FR-23）。 */
-    public record Chat(@Min(1) int questionMaxLen) {
+    /**
+     * 问答入参约束（FR-23）。
+     *
+     * @param questionMaxLen        问题上限（按码点计，与 Python 的 len() 口径一致）
+     * @param pendingStaleMinutes   僵尸 PENDING 判定阈值（P09 启动清理用）；
+     *                              进程被 kill -9 后留下的 PENDING 超过该时长置 ERROR
+     */
+    public record Chat(
+            @Min(1) int questionMaxLen,
+            @Min(1) int pendingStaleMinutes) {
     }
 
     /** CORS 白名单，禁止 {@code *} 与 credentials 共存（NFR-11）。 */

@@ -15,6 +15,7 @@ import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.Context;
 import io.grpc.stub.AbstractStub;
 import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
@@ -25,8 +26,10 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Iterator;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -42,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * StreamObserver。
  */
 @Component
-public class RagServiceClient {
+public class RagServiceClient implements ChatStreamer {
 
     private static final Logger log = LoggerFactory.getLogger(RagServiceClient.class);
 
@@ -137,6 +140,48 @@ public class RagServiceClient {
         withTrace(asyncStub, normalized.getTraceId())
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
                 .chat(normalized, observer);
+    }
+
+    /**
+     * 可取消的异步流（P09，SSE-4）。
+     *
+     * <p>用 {@link Context.CancellableContext} 而不是裸 {@code ClientCall}：trace/未来
+     * HMAC 都在 stub 的 per-call 拦截器里，降级到 {@code newCall} 会把这层丢掉。
+     * 取消子 Context 会连带取消在其中发起的 RPC。
+     *
+     * <p><b>close() 也带取消语义</b>（等价于 {@code cancel(null)}），所以调用方只能在
+     * 流终态之后 close；提前 close 等于自己取消调用。
+     */
+    @Override
+    public RagChatCall stream(ChatRequest request, StreamObserver<ChatChunk> observer) {
+        ChatRequest normalized = withValidChatTrace(request);
+        Context.CancellableContext callContext = Context.current().withCancellation();
+        AtomicBoolean closed = new AtomicBoolean(false);
+
+        try {
+            callContext.run(() -> withTrace(asyncStub, normalized.getTraceId())
+                    .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
+                    .chat(normalized, observer));
+        } catch (RuntimeException exc) {
+            // 同步失败也必须释放 Context，避免监听器泄漏。
+            callContext.close();
+            throw exc;
+        }
+
+        return new RagChatCall() {
+            @Override
+            public void cancel(String reason) {
+                callContext.cancel(new CancellationException(
+                        reason == null || reason.isBlank() ? "chat cancelled" : reason));
+            }
+
+            @Override
+            public void close() {
+                if (closed.compareAndSet(false, true)) {
+                    callContext.close();
+                }
+            }
+        };
     }
 
     /**
