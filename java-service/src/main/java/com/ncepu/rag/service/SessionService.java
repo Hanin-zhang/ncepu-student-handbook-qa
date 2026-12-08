@@ -46,13 +46,16 @@ public class SessionService {
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final ChatCitationMapper citationMapper;
+    private final com.ncepu.rag.config.ModelCatalog modelCatalog;
 
     public SessionService(ChatSessionMapper sessionMapper,
                           ChatMessageMapper messageMapper,
-                          ChatCitationMapper citationMapper) {
+                          ChatCitationMapper citationMapper,
+                          com.ncepu.rag.config.ModelCatalog modelCatalog) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
+        this.modelCatalog = modelCatalog;
     }
 
     /** R-05：新建会话，返回字符串形式的 sessionId。 */
@@ -62,7 +65,12 @@ public class SessionService {
         ChatSession row = new ChatSession();
         row.setUserId(userId);
         row.setTitle(normalizeTitle(req.title()));
-        row.setModelId(normalizeModelId(req.modelId()));
+        String modelId = normalizeModelId(req.modelId());
+        // P10：清单加载成功时按白名单校验；清单为空（配置缺失）时退化为不校验
+        if (modelId != null && !modelCatalog.contains(modelId)) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "模型不存在或未启用：" + modelId);
+        }
+        row.setModelId(modelId);
         row.setDeleted(0);
 
         sessionMapper.insert(row);

@@ -37,6 +37,7 @@ class SessionServiceTest {
     private ChatSessionMapper mapper;
     private ChatMessageMapper messageMapper;
     private ChatCitationMapper citationMapper;
+    private com.ncepu.rag.config.ModelCatalog modelCatalog;
     private SessionService service;
 
     @BeforeEach
@@ -44,7 +45,10 @@ class SessionServiceTest {
         mapper = mock(ChatSessionMapper.class);
         messageMapper = mock(ChatMessageMapper.class);
         citationMapper = mock(ChatCitationMapper.class);
-        service = new SessionService(mapper, messageMapper, citationMapper);
+        modelCatalog = mock(com.ncepu.rag.config.ModelCatalog.class);
+        when(modelCatalog.contains(any())).thenReturn(true);
+        when(modelCatalog.isEmpty()).thenReturn(false);
+        service = new SessionService(mapper, messageMapper, citationMapper, modelCatalog);
     }
 
     @Test
@@ -268,5 +272,33 @@ class SessionServiceTest {
         row.setRankNo(rank);
         row.setScore(new java.math.BigDecimal("0.8123"));
         return row;
+    }
+
+    @Test
+    @DisplayName("R-05：modelId 不在清单里 → 1001，且不落库")
+    void createRejectsUnknownModel() {
+        when(modelCatalog.contains("not-exist")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.create(7L, new SessionCreateReq("标题", "not-exist")))
+                .isInstanceOf(ChatException.class)
+                .hasMessageContaining("模型不存在");
+
+        verify(mapper, never()).insert(any(ChatSession.class));
+    }
+
+    @Test
+    @DisplayName("R-05：清单为空（配置缺失）时不校验，保证提问链路不被配置问题挡住")
+    void emptyCatalogSkipsWhitelist() {
+        when(modelCatalog.isEmpty()).thenReturn(true);
+        when(modelCatalog.contains("any-model")).thenReturn(true);
+        doAnswer(invocation -> {
+            ChatSession row = invocation.getArgument(0);
+            row.setId(9L);
+            return 1;
+        }).when(mapper).insert(any(ChatSession.class));
+
+        SessionCreatedResp resp = service.create(7L, new SessionCreateReq(null, "any-model"));
+
+        assertThat(resp.sessionId()).isEqualTo("9");
     }
 }
