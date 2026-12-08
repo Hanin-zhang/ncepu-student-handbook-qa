@@ -3,6 +3,7 @@ package com.ncepu.rag.controller.admin;
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.service.ChatException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,15 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 public class AdminDocumentExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
+
+    /** 查询类接口的业务异常（1001 参数 / 1004 不存在）必须保持统一响应体与真实状态码。 */
+    @ExceptionHandler(ChatException.class)
+    public ResponseEntity<ApiResponse<Void>> handleChat(ChatException exc,
+                                                        HttpServletRequest request) {
+        return ResponseEntity
+                .status(ErrorCodes.httpStatus(exc.getCode()))
+                .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), TraceId.fromRequest(request)));
+    }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException exc,
