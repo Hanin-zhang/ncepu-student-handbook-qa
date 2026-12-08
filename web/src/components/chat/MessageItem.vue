@@ -6,6 +6,8 @@ import type { Citation } from '@/api/types'
 
 export interface UiMessage {
   id: string
+  /** SSE 原文累积；界面显示 content，打字机从 raw 逐步搬到 content */
+  raw?: string
   role: 'USER' | 'ASSISTANT'
   content: string
   status: 'PENDING' | 'OK' | 'REFUSED' | 'ERROR' | 'STREAMING' | 'ABORTED'

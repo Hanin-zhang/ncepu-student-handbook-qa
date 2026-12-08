@@ -31,8 +31,11 @@ const notice = ref<string | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 
 let controller: AbortController | null = null
-/** 打字机：原文先进 raw，再按帧逐步写进 content，避免短答案“啪”一下全出现。 */
-const rawMap = new WeakMap<UiMessage, string>()
+/**
+ * 打字机：原文先进 raw，再按帧逐步写进 content。
+ * 注意：messages 是 reactive 数组，push 进去的对象读出来是 Proxy，
+ * 所以必须持有数组里的那个引用（见 send()），不能拿原始对象去改。
+ */
 let typeRaf = 0
 
 function pumpTypewriter() {
@@ -42,7 +45,7 @@ function pumpTypewriter() {
     let active = false
     for (const m of messages.value) {
       if (m.role !== 'ASSISTANT') continue
-      const raw = rawMap.get(m) ?? ''
+      const raw = m.raw ?? ''
       if (raw.length <= m.content.length) continue
       active = true
       const backlog = raw.length - m.content.length
@@ -147,7 +150,7 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
       placeholder.id = ev.data.messageId
       break
     case 'content':
-      rawMap.set(placeholder, (rawMap.get(placeholder) ?? '') + ev.data.delta)
+      placeholder.raw = (placeholder.raw ?? '') + ev.data.delta
       pumpTypewriter()
       break
     case 'citation':
@@ -155,7 +158,7 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
       break
     case 'refusal':
       // 拒答要清空已流出的草稿，只显示引导语
-      rawMap.set(placeholder, ev.data.message)
+      placeholder.raw = ev.data.message
       placeholder.content = ev.data.message
       placeholder.status = 'REFUSED'
       placeholder.refusalReason = ev.data.reason
@@ -166,9 +169,15 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
       placeholder.errorCode = ev.data.code
       placeholder.errorMessage = ev.data.message
       break
-    case 'done':
+    case 'done': {
       if (placeholder.status === 'STREAMING') placeholder.status = 'OK'
+      // 兜底：极短答案或标签页后台 rAF 被暂停时，避免停在半截/空白
+      const target = placeholder
+      window.setTimeout(() => {
+        if ((target.raw?.length ?? 0) > target.content.length) target.content = target.raw ?? ''
+      }, 1500)
       break
+    }
     default:
       break // ping：仅判活
   }
@@ -206,6 +215,8 @@ async function send() {
     citations: []
   }
   messages.value.push(placeholder)
+  // 必须用数组里的那个（Vue 会包一层 Proxy），直接改原始对象不会触发渲染
+  const live = messages.value[messages.value.length - 1]
   draft.value = ''
   streaming.value = true
   thinkingSeconds.value = 0
@@ -219,19 +230,19 @@ async function send() {
   controller = new AbortController()
   try {
     await streamChat(sessionId, question, newTraceId(), controller.signal, {
-      onEvent: (ev) => handleEvent(ev, placeholder),
+      onEvent: (ev) => handleEvent(ev, live),
       onPrepareError: (err) => {
-        placeholder.status = 'ERROR'
-        placeholder.errorCode = String(err.code)
-        placeholder.errorMessage = err.message
+        live.status = 'ERROR'
+        live.errorCode = String(err.code)
+        live.errorMessage = err.message
       }
     })
   } catch (e) {
     if (controller.signal.aborted) {
-      placeholder.status = 'ABORTED'
+      live.status = 'ABORTED'
     } else {
-      placeholder.status = 'ERROR'
-      placeholder.errorMessage = e instanceof Error ? e.message : '连接中断'
+      live.status = 'ERROR'
+      live.errorMessage = e instanceof Error ? e.message : '连接中断'
     }
   } finally {
     streaming.value = false
@@ -297,7 +308,7 @@ onMounted(async () => {
           :key="m.id"
           :message="m"
           :thinking-seconds="thinkingSeconds"
-          :typing="m.role === 'ASSISTANT' && ((rawMap.get(m)?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
+          :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
         />
       </div>
 
