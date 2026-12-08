@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# 一键起联调环境：Python gRPC + Java 服务 + 前端 dev server。
+#
+# 用法：
+#   bash scripts/dev-up.sh
+#   bash scripts/dev-up.sh --no-python     # 只起 Java + web
+#   bash scripts/dev-up.sh --no-web        # 只起后端
+#
+# 日志：.dev-logs/{python,java,web}.log
+# 停止：Ctrl+C（会一起停掉三个进程）
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOG_DIR="$ROOT/.dev-logs"
+mkdir -p "$LOG_DIR"
+
+START_PYTHON=1
+START_JAVA=1
+START_WEB=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-python) START_PYTHON=0 ;;
+    --no-java)   START_JAVA=0 ;;
+    --no-web)    START_WEB=0 ;;
+    *) echo "未知参数: $arg"; exit 1 ;;
+  esac
+done
+
+# ---- 读取 .env（用 python 解析，避免行内注释/空格导致 source 失败）----
+if [[ ! -f "$ROOT/.env" ]]; then
+  echo "❌ 缺少 $ROOT/.env（可从 .env.example 复制）"; exit 1
+fi
+eval "$(python3 - "$ROOT/.env" <<'PY'
+import pathlib, re, shlex, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+for key, value in re.findall(r'^([A-Z][A-Z0-9_]*)=(.*)$', text, re.M):
+    value = value.split(' #')[0].strip()
+    if value:
+        print(f"export {key}={shlex.quote(value)}")
+PY
+)"
+
+# ---- 联调必须的兜底值 ----
+export CORS_ALLOWED_ORIGINS="${CORS_ALLOWED_ORIGINS:-http://127.0.0.1:5173,http://localhost:5173}"
+export JWT_BLACKLIST_ENABLED="${JWT_BLACKLIST_ENABLED:-false}"     # 空值会绑定失败
+export SPRING_THREADS_VIRTUAL_ENABLED="${SPRING_THREADS_VIRTUAL_ENABLED:-true}"
+export P08_ADMIN_USERNAME="${P08_ADMIN_USERNAME:-admin}"
+export P08_ADMIN_PASSWORD="${P08_ADMIN_PASSWORD:-Admin@12345}"
+export JWT_EXPIRE_SECONDS="${JWT_EXPIRE_SECONDS:-7200}"
+
+PIDS=()
+cleanup() {
+  echo
+  echo "==> 停止服务…"
+  for pid in "${PIDS[@]:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null
+  done
+  wait 2>/dev/null
+  echo "==> 已停止"
+}
+trap cleanup EXIT INT TERM
+
+start_python() {
+  echo "==> 启动 Python gRPC（50051）…"
+  (cd "$ROOT/python-rag" && exec .venv/bin/python -m app) > "$LOG_DIR/python.log" 2>&1 &
+  PIDS+=($!)
+}
+
+start_java() {
+  echo "==> 启动 Java（8080）…（先跑两次 generate-sources，规避本地 protobuf 生成空目录的坑）"
+  (
+    cd "$ROOT/java-service"
+    mvn -q generate-sources && mvn -q generate-sources
+    exec mvn -q -DskipTests spring-boot:run
+  ) > "$LOG_DIR/java.log" 2>&1 &
+  PIDS+=($!)
+}
+
+start_web() {
+  echo "==> 启动前端 dev server（5173）…"
+  (cd "$ROOT/web" && exec npx vite --port 5173 --host 127.0.0.1) > "$LOG_DIR/web.log" 2>&1 &
+  PIDS+=($!)
+}
+
+wait_port() {
+  local port="$1" name="$2" tries="${3:-90}"
+  for _ in $(seq 1 "$tries"); do
+    if nc -z 127.0.0.1 "$port" 2>/dev/null; then
+      echo "    ✅ ${name} 就绪（:${port}）"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "    ❌ ${name} 30s 内未就绪，见 $LOG_DIR/${name}.log"
+  return 1
+}
+
+[[ "$START_PYTHON" == 1 ]] && start_python
+[[ "$START_JAVA" == 1 ]] && start_java
+[[ "$START_WEB" == 1 ]] && start_web
+
+echo
+echo "==> 等待就绪…"
+[[ "$START_PYTHON" == 1 ]] && wait_port 50051 python 60
+[[ "$START_JAVA" == 1 ]] && wait_port 8080 java 120
+[[ "$START_WEB" == 1 ]] && wait_port 5173 web 60
+
+cat <<EOF
+
+================ 联调环境 ================
+登录页      http://127.0.0.1:5173/login
+问答页      http://127.0.0.1:5173/chat
+管理后台    http://127.0.0.1:5173/admin/documents
+管理员账号  ${P08_ADMIN_USERNAME} / ${P08_ADMIN_PASSWORD}
+
+日志
+  tail -f $LOG_DIR/python.log
+  tail -f $LOG_DIR/java.log
+  tail -f $LOG_DIR/web.log
+
+停止：Ctrl+C
+==========================================
+EOF
+
+wait
