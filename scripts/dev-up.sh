@@ -3,7 +3,8 @@
 #
 # 用法：
 #   bash scripts/dev-up.sh
-#   bash scripts/dev-up.sh --no-python     # 只起 Java + web
+#   bash scripts/dev-up.sh --no-python     # 只起 Java + web（问答会走 error 帧）
+#   bash scripts/dev-up.sh --no-qdrant     # 明确不启 Qdrant（检索会失败）
 #   bash scripts/dev-up.sh --no-web        # 只起后端
 #
 # 日志：.dev-logs/{python,java,web}.log
@@ -14,11 +15,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_DIR="$ROOT/.dev-logs"
 mkdir -p "$LOG_DIR"
 
+START_QDRANT=1
 START_PYTHON=1
 START_JAVA=1
 START_WEB=1
 for arg in "$@"; do
   case "$arg" in
+    --no-qdrant) START_QDRANT=0 ;;
     --no-python) START_PYTHON=0 ;;
     --no-java)   START_JAVA=0 ;;
     --no-web)    START_WEB=0 ;;
@@ -60,6 +63,31 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+QDRANT_BIN="$HOME/.local/bin/qdrant"
+QDRANT_STORAGE="${QDRANT_STORAGE_PATH:-/tmp/qdrant-dev-storage}"
+
+start_qdrant() {
+  if nc -z 127.0.0.1 6333 2>/dev/null; then
+    echo "==> Qdrant 已在运行（6333），跳过"
+    return
+  fi
+  if [[ ! -x "$QDRANT_BIN" ]]; then
+    echo "==> ⚠️ 未找到 ${QDRANT_BIN}，跳过 Qdrant（检索会失败：RAG_UNAVAILABLE）"
+    return
+  fi
+  echo "==> 启动 Qdrant（6333，存储 ${QDRANT_STORAGE}）…"
+  mkdir -p "$QDRANT_STORAGE"
+  (
+    cd "$QDRANT_STORAGE"
+    QDRANT__STORAGE__STORAGE_PATH="$QDRANT_STORAGE" \
+    QDRANT__SERVICE__HTTP_PORT=6333 \
+    QDRANT__SERVICE__GRPC_PORT=6334 \
+    QDRANT__TELEMETRY_DISABLED=true \
+    exec "$QDRANT_BIN"
+  ) > "$LOG_DIR/qdrant.log" 2>&1 &
+  PIDS+=($!)
+}
+
 start_python() {
   echo "==> 启动 Python gRPC（50051）…"
   (cd "$ROOT/python-rag" && exec .venv/bin/python -m app) > "$LOG_DIR/python.log" 2>&1 &
@@ -95,12 +123,14 @@ wait_port() {
   return 1
 }
 
+[[ "$START_QDRANT" == 1 ]] && start_qdrant
 [[ "$START_PYTHON" == 1 ]] && start_python
 [[ "$START_JAVA" == 1 ]] && start_java
 [[ "$START_WEB" == 1 ]] && start_web
 
 echo
 echo "==> 等待就绪…"
+[[ "$START_QDRANT" == 1 ]] && wait_port 6333 qdrant 40
 [[ "$START_PYTHON" == 1 ]] && wait_port 50051 python 60
 [[ "$START_JAVA" == 1 ]] && wait_port 8080 java 120
 [[ "$START_WEB" == 1 ]] && wait_port 5173 web 60
@@ -116,6 +146,7 @@ cat <<EOF
 日志
   tail -f $LOG_DIR/python.log
   tail -f $LOG_DIR/java.log
+  tail -f $LOG_DIR/qdrant.log
   tail -f $LOG_DIR/web.log
 
 停止：Ctrl+C

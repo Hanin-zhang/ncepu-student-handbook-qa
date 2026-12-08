@@ -32,3 +32,4 @@ java-service/storage/
 
 # 联调日志
 .dev-logs/
+.qdrant-initialized
