@@ -19,12 +19,16 @@ START_QDRANT=1
 START_PYTHON=1
 START_JAVA=1
 START_WEB=1
+# 默认把 java + python 的日志实时打到终端；--logs=java,python,web,qdrant 可选，--quiet 关闭
+STREAM_LOGS="java,python"
 for arg in "$@"; do
   case "$arg" in
     --no-qdrant) START_QDRANT=0 ;;
     --no-python) START_PYTHON=0 ;;
     --no-java)   START_JAVA=0 ;;
     --no-web)    START_WEB=0 ;;
+    --quiet)     STREAM_LOGS="" ;;
+    --logs=*)    STREAM_LOGS="${arg#--logs=}" ;;
     *) echo "未知参数: $arg"; exit 1 ;;
   esac
 done
@@ -110,6 +114,32 @@ start_web() {
   PIDS+=($!)
 }
 
+# 把选中的日志文件实时聚合到终端，并按 [service] 加前缀。
+# 用 tail -F 而不是 tail -f：日志文件被重建时也能跟上。
+stream_logs() {
+  local files=()
+  local name
+  IFS=',' read -ra want <<< "$STREAM_LOGS"
+  for name in "${want[@]}"; do
+    name="$(echo "$name" | tr -d ' ')"
+    [[ -z "$name" ]] && continue
+    files+=("$LOG_DIR/$name.log")
+  done
+  [[ ${#files[@]} -eq 0 ]] && return
+
+  echo "==> 实时日志：${STREAM_LOGS}（Ctrl+C 停止全部服务）"
+  tail -n +1 -F "${files[@]}" 2>/dev/null | awk '
+    /^==> .* <==$/ {
+      line = $0
+      sub(/^==> /, "", line); sub(/ <==$/, "", line)
+      n = split(line, parts, "/"); svc = parts[n]; sub(/\.log$/, "", svc)
+      next
+    }
+    { print "[" svc "] " $0; fflush() }
+  ' &
+  PIDS+=($!)
+}
+
 wait_port() {
   local port="$1" name="$2" tries="${3:-90}"
   for _ in $(seq 1 "$tries"); do
@@ -152,5 +182,7 @@ cat <<EOF
 停止：Ctrl+C
 ==========================================
 EOF
+
+stream_logs
 
 wait
