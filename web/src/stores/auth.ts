@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { getToken, setToken, request } from '@/api/client'
-import type { CurrentUser, LoginResp } from '@/api/types'
+import { loginWithEmail as loginWithEmailApi, loginWithPassword as loginWithPasswordApi } from '@/api/auth'
+import type { CurrentUser } from '@/api/types'
 
 /** 登录页未实现（本次范围外），这里只负责持有 token 与当前用户。 */
 export const useAuthStore = defineStore('auth', () => {
@@ -18,20 +19,23 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
-  async function loginWithPassword(username: string, password: string): Promise<void> {
-    const resp = await request<LoginResp>('/api/auth/login', {
-      method: 'POST',
-      body: { username, password }
-    })
+  async function loginWithPassword(username: string, password: string, remember = true): Promise<void> {
+    const resp = await loginWithPasswordApi(username, password)
     token.value = resp.token
-    setToken(resp.token)
+    setToken(resp.token, remember)
     await fetchMe(true)
   }
 
-  function saveToken(raw: string): void {
-    token.value = raw.trim()
-    setToken(token.value)
-    loaded.value = false
+  /** 邮箱验证码登录/注册；返回 newUser 供页面提示。 */
+  async function loginWithEmail(
+    payload: { email: string; code: string; username?: string; password?: string },
+    remember = true
+  ): Promise<boolean> {
+    const resp = await loginWithEmailApi(payload)
+    token.value = resp.token
+    setToken(resp.token, remember)
+    await fetchMe(true)
+    return resp.newUser
   }
 
   async function logout(): Promise<void> {
@@ -46,5 +50,5 @@ export const useAuthStore = defineStore('auth', () => {
     setToken(null)
   }
 
-  return { token, user, loaded, isAuthed, isAdmin, fetchMe, loginWithPassword, saveToken, logout }
+  return { token, user, loaded, isAuthed, isAdmin, fetchMe, loginWithPassword, loginWithEmail, logout }
 })

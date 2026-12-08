@@ -19,7 +19,7 @@ npm run build      # 产物 dist/
 
 | 路由 | 说明 | 权限 |
 |---|---|---|
-| `/login` | **临时令牌入口**（正式登录页不在本次范围）：账号密码或直接粘贴 JWT | 匿名 |
+| `/login` | 登录页：密码登录 / 邮箱登录双入口 + 两步注册（邮箱验证码 → 可选设置账号密码），含奶龙状态机与粒子背景 | 匿名 |
 | `/chat` | 问答页：会话侧栏、消息区、SSE 流式、引用、模型下拉 | 登录 |
 | `/admin/documents` | 文档上传 / 列表 / 详情+分块预览 | ADMIN |
 | `/admin/banned-words` | 违禁词 CRUD | ADMIN |
@@ -39,6 +39,16 @@ src/
   router/     路由与守卫（未登录 → /login；非 ADMIN 访问 /admin → /forbidden）
   utils/      usePaged（列表通用状态）、format（时间/字节）
 ```
+
+## 登录页要点
+
+- 亮色配色对齐 `chat.deepseek.com`：`#F7F8FA` 背景、白卡片、`#FFD26F` 主按钮、`#4D6BFE` 链接与粒子；
+- 奶龙为**自绘 SVG 分层骨骼**（身体 / 眼白 / 瞳孔 / 眼睑 / 双手 / 脚 / 投影），7 种状态：
+  `idle / follow / peek / cover / sending / loading / error / success`；
+  眼球跟随用 rAF `lerp 0.18`，瞳孔偏移上限 ±11 / ±9（不出眼白）；
+- 注册流程遵循后端语义：`R-23` 一次完成“校验验证码 + 注册/登录”，故第一步只做前端校验；
+- 「记住我」→ `localStorage`，不勾选 → `sessionStorage`；
+- 页脚「减少动效」开关，优先级高于系统 `prefers-reduced-motion`。
 
 ## 实现要点
 

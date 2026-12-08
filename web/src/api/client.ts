@@ -2,13 +2,16 @@ import { ApiResponse, ErrorCode } from './types'
 
 const TOKEN_KEY = 'campus_rag_token'
 
+/** 「记住我」勾选 → localStorage（跨会话）；不勾选 → sessionStorage（关标签即失效）。 */
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY)
 }
 
-export function setToken(token: string | null): void {
-  if (token) localStorage.setItem(TOKEN_KEY, token)
-  else localStorage.removeItem(TOKEN_KEY)
+export function setToken(token: string | null, remember = true): void {
+  localStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+  if (!token) return
+  ;(remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token)
 }
 
 /** 统一的业务异常：页面只需 catch 它并展示 message。 */
