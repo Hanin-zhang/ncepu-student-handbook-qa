@@ -113,8 +113,16 @@ public class RagServiceClient implements ChatStreamer {
 
     /** 健康检查（同步，短超时）。traceId 非法或为空时不发，Python 会自行补一个并回显。 */
     public HealthResponse health(String traceId) {
+        return health(traceId, false);
+    }
+
+    /**
+     * @param deep true 时请求 Python 做依赖级探测（Qdrant / LLM）。
+     *             P10 阶段 Python 仍返回空依赖列表（P05 遗留，见 rag_service.py 注释）。
+     */
+    public HealthResponse health(String traceId, boolean deep) {
         String trace = TraceId.isValid(traceId) ? traceId : null;
-        HealthRequest.Builder req = HealthRequest.newBuilder();
+        HealthRequest.Builder req = HealthRequest.newBuilder().setDeep(deep);
         if (trace != null) {
             req.setTraceId(trace);
         }
