@@ -68,7 +68,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 QDRANT_BIN="$HOME/.local/bin/qdrant"
-QDRANT_STORAGE="${QDRANT_STORAGE_PATH:-/tmp/qdrant-dev-storage}"
+# 不要放 /tmp：macOS 会清理，向量一丢就要重新入库
+QDRANT_STORAGE="${QDRANT_STORAGE_PATH:-$ROOT/.dev-data/qdrant}"
 
 start_qdrant() {
   if nc -z 127.0.0.1 6333 2>/dev/null; then

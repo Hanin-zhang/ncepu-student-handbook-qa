@@ -40,12 +40,12 @@ models:
 
   - id: deepseek-chat
     provider: deepseek
-    display_name: DeepSeek Chat
+    display_name: DeepSeek V4.1-Flash
     config_prefix: llm_deepseek
     extra_body: {}
 
   - id: qwen-plus
     provider: qwen
-    display_name: Qwen Plus
+    display_name: Qwen3.7-Flash
     config_prefix: llm_qwen
     extra_body: {}

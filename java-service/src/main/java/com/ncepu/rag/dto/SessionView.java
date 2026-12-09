@@ -10,11 +10,13 @@ import java.time.LocalDateTime;
  * @param modelId      会话级模型；null 表示服务端默认
  * @param updatedAt    最近活跃时间，列表按它倒序
  * @param messageCount 该会话消息条数（含 USER 与 ASSISTANT）
+ * @param titleSource  AUTO=自动生成 / USER=用户手改
  */
 public record SessionView(
         String sessionId,
         String title,
         String modelId,
         LocalDateTime updatedAt,
-        long messageCount) {
+        long messageCount,
+        String titleSource) {
 }

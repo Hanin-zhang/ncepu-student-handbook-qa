@@ -6,6 +6,8 @@ import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionTitleReq;
+import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.SessionService;
@@ -13,7 +15,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -68,6 +72,16 @@ public class SessionController {
         PageResult<MessageView> result = sessionService.messages(
                 parseId(id), CurrentUser.require().userId(), page, size);
         return ApiResponse.ok(result, TraceId.fromRequest(httpRequest));
+    }
+
+    /** R-26：手动改标题（改后标记 USER，自动生成不再覆盖）。 */
+    @PatchMapping("/{id}")
+    public ApiResponse<SessionTitleResp> rename(@PathVariable("id") String id,
+                                                @RequestBody(required = false) SessionTitleReq req,
+                                                HttpServletRequest httpRequest) {
+        SessionTitleResp resp = sessionService.updateTitle(
+                parseId(id), CurrentUser.require().userId(), req == null ? null : req.title());
+        return ApiResponse.ok(resp, TraceId.fromRequest(httpRequest));
     }
 
     /** R-07：删除会话（逻辑删除），成功 204。 */

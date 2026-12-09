@@ -23,6 +23,9 @@ public class ChatSession {
 
     private Long userId;
     private String title;
+
+    /** AUTO=自动生成 / USER=用户手改；见 db/p11_session_title.sql。 */
+    private String titleSource;
     private String modelId;
     private Integer deleted;
     private LocalDateTime createdAt;
@@ -50,6 +53,14 @@ public class ChatSession {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    public String getTitleSource() {
+        return titleSource;
+    }
+
+    public void setTitleSource(String titleSource) {
+        this.titleSource = titleSource;
     }
 
     public String getModelId() {

@@ -7,6 +7,7 @@ import com.ncepu.rag.dto.ChatCitationView;
 import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.entity.ChatCitation;
 import com.ncepu.rag.entity.ChatMessage;
@@ -64,7 +65,10 @@ public class SessionService {
 
         ChatSession row = new ChatSession();
         row.setUserId(userId);
-        row.setTitle(normalizeTitle(req.title()));
+        String title = normalizeTitle(req.title());
+        row.setTitle(title);
+        // 用户在建会话时就指定了标题 → 视为 USER，后续不再自动生成
+        row.setTitleSource(req.title() == null || req.title().isBlank() ? "AUTO" : "USER");
         String modelId = normalizeModelId(req.modelId());
         // P10：清单加载成功时按白名单校验；清单为空（配置缺失）时退化为不校验
         if (modelId != null && !modelCatalog.contains(modelId)) {
@@ -114,9 +118,38 @@ public class SessionService {
                     row.getTitle(),
                     row.getModelId(),
                     row.getUpdatedAt(),
-                    counts.getOrDefault(row.getId(), 0L)));
+                    counts.getOrDefault(row.getId(), 0L),
+                    row.getTitleSource()));
         }
         return new PageResult<>(items, total, page, size);
+    }
+
+    /**
+     * R-26：用户手动改标题。改完置 {@code title_source='USER'}，自动生成永不覆盖。
+     *
+     * <p>不刷新 {@code updated_at}：改标题不应该把会话顶到列表最前面。
+     */
+    public SessionTitleResp updateTitle(long sessionId, long userId, String rawTitle) {
+        requireOwned(sessionId, userId);
+        String title = rawTitle == null ? "" : rawTitle.trim();
+        if (title.isEmpty()) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "标题不能为空");
+        }
+        if (title.contains("\n") || title.contains("\r")) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "标题不能包含换行");
+        }
+        int length = title.codePointCount(0, title.length());
+        if (length > MAX_TITLE_LEN) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "标题最多 " + MAX_TITLE_LEN + " 个字符");
+        }
+        sessionMapper.update(null, Wrappers.<ChatSession>update()
+                .eq("id", sessionId)
+                .eq("user_id", userId)
+                .eq("deleted", 0)
+                .setSql("updated_at = updated_at")
+                .set("title", title)
+                .set("title_source", "USER"));
+        return new SessionTitleResp(String.valueOf(sessionId), title, "USER");
     }
 
     /**

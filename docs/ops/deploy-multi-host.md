@@ -1,0 +1,193 @@
+# 双机部署与 CD（P12 前置）
+
+> 拓扑：**主机 A = Python + Qdrant**，**主机 B = Java + MySQL + Web**。
+> **titler 由使用方自行维护**（不在本 CD 范围），Java 只通过 `TITLE_BASE_URL` 调它。
+> CI 在 GitHub Actions 构建镜像推到 GHCR，CD 用 SSH 把 compose 同步到两台主机并滚动重启。
+
+## 1. 拓扑与端口
+
+```
+                       ┌──────────────────────────────┐
+  浏览器 ─────────────▶│ 主机 B：Java + MySQL + Web     │
+                       │  web:80 ─▶ java-app:8080      │──┐ gRPC 50051 (TLS)
+                       │  mysql:3306 (仅 127.0.0.1)     │  │
+                       └──────────────────────────────┘  │
+                                     │ HTTP 11434 /v1     │
+                                     ▼                    ▼
+                       ┌──────────────────────┐  ┌──────────────────────────┐
+                       │ titler（外部维护）     │  │ 主机 A：Python + Qdrant   │
+                       │  任意地址:11434       │  │  rag-service:50051        │
+                       └──────────────────────┘  │  qdrant:6333/6334 (本机)  │
+                                                 └──────────────────────────┘
+```
+
+| 主机 | 对外端口 | 允许来源 |
+|---|---|---|
+| B（Java） | 80（或 443，需自行加证书） | 校园网/公网 |
+| B（Java） | 22 | GitHub Actions Runner（建议限 IP 或仅密钥） |
+| B（Java） | 出站 → A:50051、titler:11434 | 由安全组放行 |
+| A（Python） | 50051 | **仅 B 的出口 IP** |
+| A（Python） | 22 | Runner |
+
+> MySQL / Qdrant 只在各自主机 `127.0.0.1` 暴露，不跨机。
+
+## 2. 主机一次性准备
+
+两台都需要：Docker 24+、`docker compose` v2、`rsync`、`curl`、`bash`。
+
+```bash
+# 以 Ubuntu 为例
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-plugin rsync curl
+sudo usermod -aG docker "$USER"     # 重新登录生效
+```
+
+目录约定（CI 会自动 `mkdir -p` 并同步 compose）：
+
+```
+/opt/student-rag/
+  python/   docker-compose.yml  .env  certs/
+  java/     docker-compose.yml  .env  certs/  db/  db-migrate.sh
+```
+
+### 2.1 Python 主机 `.env`
+
+```ini
+# ---- Python 服务 ----
+HMAC_KEY_ID=k1
+HMAC_SECRET=<与 Java 相同>
+LLM_PROVIDER=cloud
+EMBEDDING_PROVIDER=cloud
+EMBEDDING_API_KEY=...
+EMBEDDING_BASE_URL=...
+EMBEDDING_MODEL=qwen3.7-text-embedding
+EMBEDDING_DIMENSION=1024
+# 检索
+RETRIEVAL_TOP_K=5
+# TLS（compose 已把 ./certs 挂到 /app/certs）
+RAG_TLS_ENABLED=true
+```
+
+证书：把 `server.crt`、`server.key`、`ca.crt` 放到 `/opt/student-rag/python/certs/`。
+（证书不入 Git；`deploy/certs/` 只是本地开发用的，别直接拷到生产。）
+
+### 2.2 Java 主机 `.env`
+
+```ini
+# ---- 数据库 ----
+MYSQL_ROOT_PASSWORD=<强口令>
+MYSQL_DATABASE=student_rag
+JAVA_DB_USER=rag_app
+JAVA_DB_PASSWORD=<强口令>
+# ---- 认证 ----
+JWT_SECRET=<至少 32 字节随机>
+JWT_EXPIRE_SECONDS=7200
+HMAC_KEY_ID=k1
+HMAC_SECRET=<与 Python 相同>
+# ---- 依赖地址 ----
+RAG_HOST=<Python 主机内网 IP>
+RAG_TLS_OVERRIDE_AUTHORITY=rag-service    # 证书 SAN 与之匹配；不匹配时置空并改用 IP SAN
+TITLE_BASE_URL=http://<titler 内网 IP>:11434/v1
+# ---- 上传/限流等按需 ----
+UPLOAD_MAX_BYTES=10485760
+CORS_ALLOWED_ORIGINS=https://your-domain.example
+```
+
+证书：只放 `ca.crt` 到 `/opt/student-rag/java/certs/`（Java 作为客户端校验 Python）。
+
+### 2.3 titler（不在本 CD 范围）
+
+titler 由使用方自行维护，CI 不部署、不重启它。Java 侧只需要在 `.env` 里配对地址：
+
+```ini
+TITLE_BASE_URL=http://<titler 地址>:11434/v1     # Ollama 的 OpenAI 兼容前缀是 /v1
+TITLE_MODEL=titler
+TITLE_API_KEY=                                   # 服务未开鉴权就留空
+TITLE_TIMEOUT_MS=5000
+```
+
+titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线构建后自行上线。
+
+## 3. GitHub 配置
+
+### 3.1 Secrets
+
+| Secret | 说明 |
+|---|---|
+| `PYTHON_HOST` / `PYTHON_USER` / `PYTHON_SSH_KEY` | 主机 A；端口可选 `PYTHON_SSH_PORT` |
+| `JAVA_HOST` / `JAVA_USER` / `JAVA_SSH_KEY` | 主机 B；端口可选 `JAVA_SSH_PORT` |
+| `GHCR_PULL_TOKEN` | 主机拉取 GHCR 镜像用的 PAT（`read:packages`） |
+
+`GITHUB_TOKEN` 由 Actions 自带，用于**推送**镜像；`GHCR_PULL_TOKEN` 是给**服务器**拉取用的。
+
+### 3.2 Environments
+
+建议建 `production-python` / `production-java` 两个 Environment，
+在 Environment 里加“Required reviewers”，这样 tag 触发也需要人工点一次批准。
+
+## 4. 部署流程
+
+### 4.1 触发方式
+
+| 方式 | 行为 |
+|---|---|
+| 打 tag `v1.0.0` | 构建 3 个镜像（java/python/web）→ 两台全量部署 |
+| Actions 手动触发 `target=java` | 只部署 Java 主机（java-app + web） |
+| `target=web` | 只部署 Web（与 Java 同机，等价于 java） |
+| 手动触发 `run_migrations=true` | Java 部署后执行 `db-migrate.sh --apply` |
+
+### 4.2 首次部署（重要）
+
+数据库里**已有表**（开发时建的），但 `schema_migration` 表是新的。直接 `--apply` 会重复执行
+`CREATE TABLE` / `ALTER TABLE` 而报错。首次要**基线登记**：
+
+```bash
+ssh <java 主机>
+cd /opt/student-rag/java
+bash db-migrate.sh --baseline     # 只登记，不执行
+bash db-migrate.sh --apply        # 之后再跑，只会执行新增脚本
+```
+
+全新空库则跳过 baseline，直接 `--apply`。
+
+### 4.3 回滚
+
+镜像按 `sha-<完整提交 SHA>` 打标签，回滚只需在主机上指定旧 tag 重启：
+
+```bash
+cd /opt/student-rag/java
+export JAVA_IMAGE=ghcr.io/<owner>/<repo>-java:sha-<旧提交完整SHA>
+export WEB_IMAGE=ghcr.io/<owner>/<repo>-web:sha-<旧提交完整SHA>
+docker compose up -d --no-deps java-app web
+```
+
+数据库迁移**不自动回滚**：写迁移脚本时要保证向后兼容（先加列、再改代码、最后清旧列）。
+
+## 5. 验证清单
+
+| 检查 | 命令/位置 |
+|---|---|
+| 两台容器都在跑 | `docker compose ps`（各自目录） |
+| Java 健康 | `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health` → 200/401 |
+| Web | `curl -I http://127.0.0.1/` |
+| Python 端口 | `docker compose exec rag-service python -c "import socket;socket.create_connection(('127.0.0.1',50051),3)"` |
+| 外部 titler 可达（在 B 上） | `curl -s http://<titler>:11434/api/tags \| grep titler` |
+| 跨机 gRPC | Java 主机执行 `curl -v telnet://<A>:50051`（能连上即可，TLS 由客户端校验） |
+| 端到端 | 浏览器登录 → 提问 → 有流式答案与引用 |
+
+## 6. 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| CD 卡在 rsync | 主机未装 rsync / 22 端口被限 | 安装 rsync；给 Runner 放行 |
+| `docker compose pull` 403 | `GHCR_PULL_TOKEN` 无 `read:packages` 或未登录 | 重新签发 PAT；确认 `docker login ghcr.io` 成功 |
+| Java 启动报 TLS 主机名不匹配 | 证书 SAN 与 `RAG_HOST` 不一致 | 设 `RAG_TLS_OVERRIDE_AUTHORITY` 为证书 SAN，或重签证书 |
+| 问答报 `RAG_UNAVAILABLE` | Python 主机 50051 不通 / 证书错误 | 检查安全组、`certs/` 挂载、Python 日志 |
+| 标题一直是「新会话」 | Java 到 titler 11434 不通 / 超时 | 在 B 上 `curl http://<titler>:11434/api/tags`；确认 `TITLE_BASE_URL` 带 `/v1` |
+| 首次迁移报 `Duplicate column` | 没做 baseline | 先 `--baseline` 再 `--apply` |
+| 页面刷新 404 | nginx 缺 SPA fallback | 已内置 `try_files ... /index.html`，确认用的是仓库里的 nginx 模板 |
+
+## 7. 与本地开发的关系
+
+- 本地仍用 `bash scripts/dev-up.sh`（Qdrant/Python/Java/Web 全在本机，SQLite 式的 `/tmp` 存储已改到 `.dev-data/`）；
+- 生产用本文的 compose + GHCR 镜像；两套环境的差异只在**地址与证书**，代码同一份；
+- 前端开发代理 `/api` 指向 `127.0.0.1:8080`，生产由 nginx 反代到 `java-app:8080`。

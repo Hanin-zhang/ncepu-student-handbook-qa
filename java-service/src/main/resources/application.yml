@@ -95,6 +95,18 @@ mybatis-plus:
 app:
   # R-09/R-19 健康接口返回的版本号；打包时可由 APP_VERSION 覆盖
   version: ${APP_VERSION:0.0.1-SNAPSHOT}
+  # 会话标题生成（P11）：首问后异步跑，逐级降级，绝不阻塞问答
+  title:
+    enabled: ${TITLE_ENABLED:true}
+    base-url: ${TITLE_BASE_URL:http://127.0.0.1:11434}
+    model: ${TITLE_MODEL:titler}
+    api-key: ${TITLE_API_KEY:}
+    concurrency: ${TITLE_CONCURRENCY:2}
+    queue-size: ${TITLE_QUEUE_SIZE:200}
+    timeout-ms: ${TITLE_TIMEOUT_MS:5000}
+    max-chars: ${TITLE_MAX_CHARS:16}
+    # 留空则提示词由 titler 服务端内置；填了会作为 system 消息发送
+    system-prompt: ${TITLE_SYSTEM_PROMPT:}
   hmac:
     key-id: ${HMAC_KEY_ID:}                       # 必填
     secret: ${HMAC_SECRET:}                       # 必填 · Secret

@@ -71,6 +71,7 @@ public class ChatService {
     private final TransactionTemplate transactionTemplate;
     private final AppProperties props;
     private final AuditService auditService;
+    private final com.ncepu.rag.title.TitleService titleService;
 
     public ChatService(
             SessionService sessionService,
@@ -79,7 +80,8 @@ public class ChatService {
             BannedWordService bannedWordService,
             TransactionTemplate transactionTemplate,
             AppProperties props,
-            AuditService auditService) {
+            AuditService auditService,
+            com.ncepu.rag.title.TitleService titleService) {
         this.sessionService = sessionService;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
@@ -87,6 +89,7 @@ public class ChatService {
         this.transactionTemplate = transactionTemplate;
         this.props = props;
         this.auditService = auditService;
+        this.titleService = titleService;
     }
 
     // ------------------------------------------------------------------ prepare
@@ -138,6 +141,10 @@ public class ChatService {
         ChatRequest grpcRequest = buildRequest(user, sessionId, question, effectiveTrace, modelId, snapshot);
 
         boolean titleMissing = session.getTitle() == null || session.getTitle().isBlank();
+        // 新建会话的标题是「新会话」而不是空，判断自动标题要把它也算作缺失；
+        // 用户手改过（title_source=USER）则永不触发。
+        boolean autoTitleNeeded = "AUTO".equalsIgnoreCase(session.getTitleSource())
+                && (titleMissing || "新会话".equals(session.getTitle().trim()));
         long startedNanos = System.nanoTime();
 
         // Lambda 捕获要求 effectively final：trace 可能因“同 trace 不同问题”被换掉，
@@ -150,6 +157,10 @@ public class ChatService {
                 assistantId[0] = insertTurn(user.userId(), sessionId, question, finalTrace, modelId);
                 sessionService.touch(sessionId, question, titleMissing);
             });
+            // 首问落库成功就投递标题生成（异步；不阻塞 SSE，也不影响回答）
+            if (autoTitleNeeded) {
+                titleService.submit(sessionId, question);
+            }
             return new ChatContext(user.userId(), sessionId, assistantId[0], finalTrace,
                     question, modelId, grpcRequest, startedNanos, null);
         } catch (DuplicateKeyException exc) {

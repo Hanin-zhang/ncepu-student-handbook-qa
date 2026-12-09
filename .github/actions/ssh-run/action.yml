@@ -1,0 +1,26 @@
+name: ssh-run
+description: 用 SSH key 在远端执行一段 bash（脚本通过 stdin 传入，避免转义地狱）
+inputs:
+  host: { required: true }
+  user: { required: true }
+  key: { required: true }
+  port: { required: false, default: "22" }
+  script: { required: true }
+runs:
+  using: composite
+  steps:
+    - name: 执行
+      shell: bash
+      env:
+        SSH_KEY: ${{ inputs.key }}
+        HOST: ${{ inputs.host }}
+        USER: ${{ inputs.user }}
+        PORT: ${{ inputs.port }}
+        DEPLOY_SCRIPT: ${{ inputs.script }}
+      run: |
+        set -euo pipefail
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+        chmod 600 ~/.ssh/id_deploy
+        ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+        printf '%s\n' "$DEPLOY_SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER@$HOST" 'bash -s'

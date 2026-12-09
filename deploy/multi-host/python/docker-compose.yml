@@ -1,0 +1,44 @@
+# Python + Qdrant（主机 A）
+# 一次性准备：/opt/student-rag/python/.env（见 docs/ops/deploy-multi-host.md）+ certs/
+name: student-rag-python
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.9.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"   # 只给本机 rag-service 用
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  rag-service:
+    image: ${RAG_IMAGE:?请设置 RAG_IMAGE（CI 注入）}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      RAG_TLS_CERT: /app/certs/server.crt
+      RAG_TLS_KEY: /app/certs/server.key
+      RAG_TLS_CA: /app/certs/ca.crt
+      MODELS_CONFIG_PATH: /app/config/models.yaml
+    ports:
+      - "50051:50051"           # 只允许 Java 主机 IP 访问（安全组/ufw 限制）
+    volumes:
+      - ./certs:/app/certs:ro
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/50051' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  qdrant-data:
