@@ -180,21 +180,30 @@ public class TitleService {
             payload.put("temperature", 0.2);
             payload.put("max_tokens", 24);
 
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(stripTrailingSlash(props.baseUrl()) + "/chat/completions"))
-                    .timeout(Duration.ofMillis(props.timeoutMs()))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8));
-            if (!props.apiKey().isBlank()) {
-                builder.header("Authorization", "Bearer " + props.apiKey());
+            String body = objectMapper.writeValueAsString(payload);
+            HttpResponse<String> response = null;
+            // Ollama 的 OpenAI 兼容前缀是 /v1；有的网关直接挂 /chat/completions。
+            // 先按 /v1 试，404 再退回根路径，配置写成哪种都能用。
+            for (String endpoint : endpointCandidates(props.baseUrl())) {
+                HttpRequest.Builder builder = HttpRequest.newBuilder()
+                        .uri(URI.create(endpoint))
+                        .timeout(Duration.ofMillis(props.timeoutMs()))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+                if (!props.apiKey().isBlank()) {
+                    builder.header("Authorization", "Bearer " + props.apiKey());
+                }
+                HttpResponse<String> attempt = httpClient.send(
+                        builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (attempt.statusCode() == 404 && endpoint.contains("/v1/")) {
+                    continue;
+                }
+                response = attempt;
+                break;
             }
-
-            HttpResponse<String> response = httpClient.send(
-                    builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             long elapsed = (System.nanoTime() - started) / 1_000_000L;
-            if (response.statusCode() / 100 != 2) {
-                recordFailure("HTTP " + response.statusCode());
+            if (response == null || response.statusCode() / 100 != 2) {
+                recordFailure("HTTP " + (response == null ? "no-endpoint" : response.statusCode()));
                 return null;
             }
             String content = extractContent(response.body());
@@ -239,6 +248,15 @@ public class TitleService {
     /** 供测试与运维观察。 */
     public boolean circuitOpen() {
         return !circuitClosed();
+    }
+
+    /** base 已带 /v1 就只用一个；否则 /v1 优先、根路径兜底。 */
+    static List<String> endpointCandidates(String baseUrl) {
+        String base = stripTrailingSlash(baseUrl.trim());
+        if (base.endsWith("/v1")) {
+            return List.of(base + "/chat/completions");
+        }
+        return List.of(base + "/v1/chat/completions", base + "/chat/completions");
     }
 
     private static String stripTrailingSlash(String url) {

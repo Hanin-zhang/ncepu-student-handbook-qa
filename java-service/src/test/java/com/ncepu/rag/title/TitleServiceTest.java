@@ -142,4 +142,13 @@ class TitleServiceTest {
         service.generate(1L, "熔断后的问题");
         assertThat(hits.get()).isEqualTo(afterBreak);
     }
+
+    @Test
+    @DisplayName("端口候选：base 带 /v1 只用一条，不带 /v1 时 /v1 优先、根路径兜底")
+    void endpointCandidatesRespectV1() {
+        assertThat(TitleService.endpointCandidates("http://h:11434/v1/"))
+                .containsExactly("http://h:11434/v1/chat/completions");
+        assertThat(TitleService.endpointCandidates("http://h:11434"))
+                .containsExactly("http://h:11434/v1/chat/completions", "http://h:11434/chat/completions");
+    }
 }

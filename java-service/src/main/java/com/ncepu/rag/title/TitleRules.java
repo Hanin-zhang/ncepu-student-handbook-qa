@@ -167,9 +167,12 @@ public final class TitleRules {
             return null;
         }
         String s = raw.trim()
-                .replaceAll("^[\"'“”‘’《》「」\\s]+", "")
-                .replaceAll("[\"'“”‘’《》「」\\s]+$", "")
+                .replaceAll("^[\"'“”‘’《》「」？?。！!，,、\\s]+", "")
+                .replaceAll("[\"'“”‘’《》「」？?。！!，,、\\s]+$", "")
                 .replaceAll("\\s+", "");
+        if (s.contains("？") || s.contains("?")) {
+            return null;
+        }
         if (s.isEmpty() || s.contains("\n")) {
             return null;
         }
