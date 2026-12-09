@@ -31,7 +31,12 @@ models:
     # 可能在思考之后才出现。这里给足额度与首 token 时间，避免“只有思考、没有正文”。
     max_tokens: 4096
     timeout_first_token: 60
-    extra_body: {}
+    # P10 排查：GLM-5.3-Flash 强制思考，默认要先想 8~16s 才出正文，
+    # 表现为“页面卡住很久、然后整段冒出来”。实测 reasoning_effort=low
+    # 首帧 0.8s（无思考），high 为 1.5s，故默认取 low 保证流式观感。
+    # 注意 zhipu 不支持 thinking.type=disabled（报 1210），只能用 reasoning_effort。
+    extra_body:
+      reasoning_effort: low
 
   - id: deepseek-chat
     provider: deepseek

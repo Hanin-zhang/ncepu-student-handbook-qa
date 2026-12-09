@@ -3,12 +3,26 @@ package com.ncepu.rag.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.dto.SessionCreateReq;
+import com.ncepu.rag.dto.ChatCitationView;
+import com.ncepu.rag.dto.MessageView;
+import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionView;
+import com.ncepu.rag.entity.ChatCitation;
+import com.ncepu.rag.entity.ChatMessage;
+import com.ncepu.rag.entity.ChatRole;
 import com.ncepu.rag.entity.ChatSession;
+import com.ncepu.rag.mapper.ChatCitationMapper;
+import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.mapper.ChatSessionMapper;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 会话创建与归属校验（P09，R-05 / FR-35 / FR-37）。
@@ -30,9 +44,18 @@ public class SessionService {
     private static final String DEFAULT_TITLE = "新会话";
 
     private final ChatSessionMapper sessionMapper;
+    private final ChatMessageMapper messageMapper;
+    private final ChatCitationMapper citationMapper;
+    private final com.ncepu.rag.config.ModelCatalog modelCatalog;
 
-    public SessionService(ChatSessionMapper sessionMapper) {
+    public SessionService(ChatSessionMapper sessionMapper,
+                          ChatMessageMapper messageMapper,
+                          ChatCitationMapper citationMapper,
+                          com.ncepu.rag.config.ModelCatalog modelCatalog) {
         this.sessionMapper = sessionMapper;
+        this.messageMapper = messageMapper;
+        this.citationMapper = citationMapper;
+        this.modelCatalog = modelCatalog;
     }
 
     /** R-05：新建会话，返回字符串形式的 sessionId。 */
@@ -42,7 +65,12 @@ public class SessionService {
         ChatSession row = new ChatSession();
         row.setUserId(userId);
         row.setTitle(normalizeTitle(req.title()));
-        row.setModelId(normalizeModelId(req.modelId()));
+        String modelId = normalizeModelId(req.modelId());
+        // P10：清单加载成功时按白名单校验；清单为空（配置缺失）时退化为不校验
+        if (modelId != null && !modelCatalog.contains(modelId)) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "模型不存在或未启用：" + modelId);
+        }
+        row.setModelId(modelId);
         row.setDeleted(0);
 
         sessionMapper.insert(row);
@@ -50,6 +78,183 @@ public class SessionService {
             throw new ChatException(ErrorCodes.INTERNAL_ERROR, "会话创建失败：未返回主键");
         }
         return new SessionCreatedResp(String.valueOf(row.getId()));
+    }
+
+    /**
+     * R-04：我的会话列表，按最近活跃倒序。
+     *
+     * <p>分页用手工 LIMIT/OFFSET（项目未引入分页插件，与 P07 一致）。
+     * {@code messageCount} 用一次 GROUP BY 批量取，避免每个会话查一次。
+     */
+    public PageResult<SessionView> list(long userId, int page, int size) {
+        validatePage(page, size);
+
+        long total = sessionMapper.selectCount(Wrappers.<ChatSession>query()
+                .eq("user_id", userId)
+                .eq("deleted", 0));
+        if (total == 0) {
+            return new PageResult<>(List.of(), 0, page, size);
+        }
+
+        List<ChatSession> rows = sessionMapper.selectList(Wrappers.<ChatSession>query()
+                .eq("user_id", userId)
+                .eq("deleted", 0)
+                .orderByDesc("updated_at")
+                .orderByDesc("id")
+                .last("LIMIT " + size + " OFFSET " + (long) (page - 1) * size));
+        if (rows == null || rows.isEmpty()) {
+            return new PageResult<>(List.of(), total, page, size);
+        }
+
+        Map<Long, Long> counts = countMessages(rows.stream().map(ChatSession::getId).toList());
+        List<SessionView> items = new ArrayList<>(rows.size());
+        for (ChatSession row : rows) {
+            items.add(new SessionView(
+                    String.valueOf(row.getId()),
+                    row.getTitle(),
+                    row.getModelId(),
+                    row.getUpdatedAt(),
+                    counts.getOrDefault(row.getId(), 0L)));
+        }
+        return new PageResult<>(items, total, page, size);
+    }
+
+    /**
+     * R-06：会话内消息分页（含引用回显）。
+     *
+     * <p>先按 id 倒序取一页，再反转成正序返回：这样「翻到第 2 页」拿到的是更早的消息，
+     * 但页内始终按时间正序展示，前端不用二次排序。
+     */
+    public PageResult<MessageView> messages(long sessionId, long userId, int page, int size) {
+        validatePage(page, size);
+        requireOwned(sessionId, userId);
+
+        long total = messageMapper.selectCount(Wrappers.<ChatMessage>query()
+                .eq("session_id", sessionId));
+        if (total == 0) {
+            return new PageResult<>(List.of(), 0, page, size);
+        }
+
+        List<ChatMessage> rows = messageMapper.selectList(Wrappers.<ChatMessage>query()
+                .eq("session_id", sessionId)
+                .orderByDesc("id")
+                .last("LIMIT " + size + " OFFSET " + (long) (page - 1) * size));
+        if (rows == null || rows.isEmpty()) {
+            return new PageResult<>(List.of(), total, page, size);
+        }
+        // MyBatis 返回可变列表，但测试/未来实现可能给不可变列表：先拷贝再反转
+        rows = new ArrayList<>(rows);
+        Collections.reverse(rows);
+
+        Map<Long, List<ChatCitationView>> citations = loadCitations(
+                rows.stream().filter(r -> ChatRole.ASSISTANT.name().equals(r.getRole()))
+                        .map(ChatMessage::getId).toList());
+
+        List<MessageView> items = new ArrayList<>(rows.size());
+        for (ChatMessage row : rows) {
+            items.add(new MessageView(
+                    String.valueOf(row.getId()),
+                    row.getRole(),
+                    row.getContent(),
+                    row.getStatus(),
+                    row.getRefusalReason(),
+                    row.getModelId(),
+                    row.getLatencyMs(),
+                    row.getCreatedAt(),
+                    citations.getOrDefault(row.getId(), List.of())));
+        }
+        return new PageResult<>(items, total, page, size);
+    }
+
+    /**
+     * R-07：逻辑删除会话（{@code deleted=1}）。
+     *
+     * <p>行保留，历史消息不级联删除：P10 的问答日志/审计仍需要它们。
+     * 重复删除第二次会因 {@code deleted=1} 被判 1004，符合「已删除即不存在」的口径。
+     */
+    public void softDelete(long sessionId, long userId) {
+        requireOwned(sessionId, userId);
+        sessionMapper.update(null, Wrappers.<ChatSession>update()
+                .eq("id", sessionId)
+                .eq("user_id", userId)
+                .eq("deleted", 0)
+                .set("deleted", 1));
+    }
+
+    private Map<Long, Long> countMessages(List<Long> sessionIds) {
+        if (sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Map<String, Object>> rows = messageMapper.selectMaps(Wrappers.<ChatMessage>query()
+                .select("session_id AS sid", "COUNT(*) AS cnt")
+                .in("session_id", sessionIds)
+                .groupBy("session_id"));
+        Map<Long, Long> counts = new HashMap<>();
+        if (rows == null) {
+            return counts;
+        }
+        for (Map<String, Object> row : rows) {
+            Long sid = toLong(pick(row, "sid", "SID", "session_id", "SESSION_ID"));
+            Long cnt = toLong(pick(row, "cnt", "CNT", "count(*)", "COUNT(*)"));
+            if (sid != null && cnt != null) {
+                counts.put(sid, cnt);
+            }
+        }
+        return counts;
+    }
+
+    private Map<Long, List<ChatCitationView>> loadCitations(List<Long> messageIds) {
+        if (messageIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ChatCitation> rows = citationMapper.selectList(Wrappers.<ChatCitation>query()
+                .in("message_id", messageIds)
+                .orderByAsc("rank_no", "id"));
+        Map<Long, List<ChatCitationView>> grouped = new HashMap<>();
+        if (rows == null) {
+            return grouped;
+        }
+        for (ChatCitation row : rows) {
+            grouped.computeIfAbsent(row.getMessageId(), k -> new ArrayList<>())
+                    .add(new ChatCitationView(
+                            row.getDocId(), row.getTitle(), row.getSectionPath(), row.getClause(),
+                            row.getSource(), row.getVersion(), row.getChunkIndex(),
+                            row.getScore() == null ? null : row.getScore().floatValue(),
+                            row.getSnippet(), row.getRankNo()));
+        }
+        return grouped;
+    }
+
+    private void validatePage(int page, int size) {
+        if (page < 1) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "page 必须从 1 开始");
+        }
+        if (size < 1 || size > 100) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "size 必须在 1~100 之间");
+        }
+    }
+
+    private static Object pick(Map<String, Object> row, String... keys) {
+        for (String key : keys) {
+            if (row.containsKey(key)) {
+                return row.get(key);
+            }
+        }
+        return null;
+    }
+
+    private static Long toLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException exc) {
+            return null;
+        }
     }
 
     /**

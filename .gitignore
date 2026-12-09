@@ -29,3 +29,7 @@ deploy/certs/
 
 # 运行时头像目录（P08 本地存储）
 java-service/storage/
+
+# 联调日志
+.dev-logs/
+.qdrant-initialized

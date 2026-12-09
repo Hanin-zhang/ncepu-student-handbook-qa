@@ -1,0 +1,137 @@
+import { ApiResponse, ErrorCode } from './types'
+
+const TOKEN_KEY = 'campus_rag_token'
+
+/** 「记住我」勾选 → localStorage（跨会话）；不勾选 → sessionStorage（关标签即失效）。 */
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string | null, remember = true): void {
+  localStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+  if (!token) return
+  ;(remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token)
+}
+
+/** 统一的业务异常：页面只需 catch 它并展示 message。 */
+export class ApiError extends Error {
+  readonly code: number
+  readonly status: number
+  readonly traceId: string
+  readonly retryAfterSeconds?: number
+
+  constructor(code: number, status: number, message: string, traceId: string, retryAfter?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.code = code
+    this.status = status
+    this.traceId = traceId
+    this.retryAfterSeconds = retryAfter
+  }
+}
+
+type UnauthorizedHandler = () => void
+let onUnauthorized: UnauthorizedHandler = () => {}
+export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
+  onUnauthorized = fn
+}
+
+export function newTraceId(): string {
+  const rand = Math.random().toString(36).slice(2, 10)
+  return `web-${Date.now().toString(36)}-${rand}`
+}
+
+export interface RequestOptions {
+  method?: string
+  query?: Record<string, string | number | boolean | undefined | null>
+  body?: unknown
+  headers?: Record<string, string>
+  /** 上传等场景需要自己组装 FormData */
+  formData?: FormData
+}
+
+function buildUrl(path: string, query?: RequestOptions['query']): string {
+  const url = path.startsWith('http') ? path : path
+  if (!query) return url
+  const params = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && v !== '') params.append(k, String(v))
+  }
+  const qs = params.toString()
+  return qs ? `${url}?${qs}` : url
+}
+
+export function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { 'X-Trace-Id': newTraceId(), ...extra }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
+}
+
+/**
+ * 统一请求：
+ * - 解析 `{code,data,message,traceId}`；非 0 抛 ApiError
+ * - 401 自动走未授权处理（跳令牌页）
+ * - 413（上传超大）没有 JSON body，单独给一句可读文案
+ */
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', query, body, headers, formData } = options
+  const init: RequestInit = {
+    method,
+    headers: authHeaders({
+      ...(formData ? {} : { 'Content-Type': 'application/json' }),
+      ...headers
+    })
+  }
+  if (formData) init.body = formData
+  else if (body !== undefined) init.body = JSON.stringify(body)
+
+  const resp = await fetch(buildUrl(path, query), init)
+
+  if (resp.status === 413) {
+    throw new ApiError(0, 413, '文件超过 10MB 上限（服务端在解析前就拒绝了）', '')
+  }
+
+  let payload: ApiResponse<T> | null = null
+  try {
+    payload = (await resp.json()) as ApiResponse<T>
+  } catch {
+    if (!resp.ok) throw new ApiError(0, resp.status, `请求失败（HTTP ${resp.status}）`, '')
+  }
+
+  if (payload && payload.code !== ErrorCode.OK) {
+    const retryAfter = resp.headers.get('Retry-After')
+    if (payload.code === ErrorCode.UNAUTHORIZED) onUnauthorized()
+    throw new ApiError(
+      payload.code,
+      resp.status,
+      payload.message || '请求失败',
+      payload.traceId,
+      retryAfter ? Number(retryAfter) : undefined
+    )
+  }
+
+  if (!resp.ok) throw new ApiError(0, resp.status, `请求失败（HTTP ${resp.status}）`, '')
+  return payload ? payload.data : (undefined as T)
+}
+
+/** 204 等无响应体的请求。 */
+export async function requestVoid(path: string, options: RequestOptions = {}): Promise<void> {
+  const resp = await fetch(buildUrl(path, options.query), {
+    method: options.method ?? 'GET',
+    headers: authHeaders({ 'Content-Type': 'application/json', ...options.headers })
+  })
+  if (resp.status === 204) return
+  let payload: ApiResponse<unknown> | null = null
+  try {
+    payload = (await resp.json()) as ApiResponse<unknown>
+  } catch {
+    /* 无 body */
+  }
+  if (payload && payload.code !== ErrorCode.OK) {
+    if (payload.code === ErrorCode.UNAUTHORIZED) onUnauthorized()
+    throw new ApiError(payload.code, resp.status, payload.message, payload.traceId)
+  }
+  if (!resp.ok) throw new ApiError(0, resp.status, `请求失败（HTTP ${resp.status}）`, '')
+}

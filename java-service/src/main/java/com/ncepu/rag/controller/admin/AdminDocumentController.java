@@ -2,10 +2,16 @@ package com.ncepu.rag.controller.admin;
 
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
+import com.ncepu.rag.dto.DocumentDetailView;
+import com.ncepu.rag.dto.DocumentView;
+import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.UploadResult;
 import com.ncepu.rag.security.CurrentUser;
+import com.ncepu.rag.service.DocumentQueryService;
 import com.ncepu.rag.service.DocumentService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,9 +34,30 @@ import org.springframework.web.multipart.MultipartFile;
 public class AdminDocumentController {
 
     private final DocumentService documentService;
+    private final DocumentQueryService documentQueryService;
 
-    public AdminDocumentController(DocumentService documentService) {
+    public AdminDocumentController(DocumentService documentService,
+                                   DocumentQueryService documentQueryService) {
         this.documentService = documentService;
+        this.documentQueryService = documentQueryService;
+    }
+
+    /** R-11：文档列表（可按状态过滤）。 */
+    @GetMapping
+    public ApiResponse<PageResult<DocumentView>> list(
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+        return ApiResponse.ok(documentQueryService.list(page, size, status), traceId);
+    }
+
+    /** R-12：详情 + 分块预览（按 chunk_index 升序）。 */
+    @GetMapping("/{id}")
+    public ApiResponse<DocumentDetailView> detail(
+            @PathVariable("id") String id,
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+        return ApiResponse.ok(documentQueryService.detail(id), traceId);
     }
 
     /**

@@ -48,6 +48,12 @@
   </properties>
 
   <dependencies>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
@@ -149,6 +155,30 @@
     </extensions>
 
     <plugins>
+      <!-- P10：模型清单只维护一份（仓库根 config/models.yaml）。
+           A 方案——构建期复制进 classpath，jar 内自带，部署零步骤；
+           B 方案——运行期可用 MODELS_CONFIG_PATH 指向外部同源文件覆盖。 -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>copy-models-config</id>
+            <phase>process-resources</phase>
+            <goals><goal>copy-resources</goal></goals>
+            <configuration>
+              <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${project.basedir}/../config</directory>
+                  <includes><include>models.yaml</include></includes>
+                  <filtering>false</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- 编译期生成：Java 消息类 + gRPC Stub（mvn generate-sources 即可单独验证） -->
       <plugin>
         <groupId>org.xolstice.maven.plugins</groupId>
