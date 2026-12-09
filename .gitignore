@@ -33,3 +33,6 @@ java-service/storage/
 # 联调日志
 .dev-logs/
 .qdrant-initialized
+
+# 本地 Qdrant 数据
+.dev-data/
