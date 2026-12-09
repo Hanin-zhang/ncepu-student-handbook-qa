@@ -64,6 +64,9 @@ public final class TitleRules {
         map.put("什么时间", "时间");
         map.put("多久", "时间");
         map.put("时间", "时间");
+        map.put("怎么连接", "连接方法");
+        map.put("如何连接", "连接方法");
+        map.put("连不上", "无法连接");
         map.put("怎么申请", "申请流程");
         map.put("如何申请", "申请流程");
         map.put("怎么办理", "办理流程");
@@ -105,6 +108,11 @@ public final class TitleRules {
                 intent = e.getValue();
                 break;
             }
+        }
+        // 只有实体、没有意图时，短实体（如「奖学金」「校园卡」）交给 Level2 精炼，
+        // 避免规则层抢答出过于笼统的标题
+        if (intent == null && entity.codePointCount(0, entity.length()) < 4) {
+            return null;
         }
         String title = intent == null ? entity : entity + intent;
         return validate(title, maxChars);
@@ -158,43 +166,34 @@ public final class TitleRules {
     }
 
     /**
-     * Level 2 的结果必须过这里：长度、换行、引号、套话开头、元词。
+     * Level 2 结果的**结构化清洗**（不做内容审查）。
      *
-     * @return 合规标题，或 null（表示不可用，继续降级）
+     * <p>P11 调整：降级的初衷是"请求过大/超时别把队列拖死"，不是替模型挑内容。
+     * 所以这里只做三件事：取第一行、去掉首尾引号与尾部标点、按码点截断。
+     * 出现"根据/关于"、冒号、问号、AI 等字样**不降级**，由提示词去约束。
+     *
+     * @return 清洗后的标题；清洗后为空才返回 null（交给 Level 4）
      */
     public static String validate(String raw, int maxChars) {
         if (raw == null) {
             return null;
         }
-        String s = raw.trim()
-                .replaceAll("^[\"'“”‘’《》「」？?。！!，,、\\s]+", "")
-                .replaceAll("[\"'“”‘’《》「」？?。！!，,、\\s]+$", "")
-                .replaceAll("\\s+", "");
-        if (s.contains("？") || s.contains("?")) {
-            return null;
+        String s = raw.strip();
+        int newline = s.indexOf('\n');
+        if (newline >= 0) {
+            s = s.substring(0, newline).strip();
         }
-        if (s.isEmpty() || s.contains("\n")) {
-            return null;
-        }
-        if (s.startsWith("根据") || s.startsWith("关于") || s.startsWith("以下")
-                || s.startsWith("答案") || s.startsWith("标题") || s.startsWith("问题")) {
-            return null;
-        }
-        String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.contains("助手") || lower.contains("ai") || lower.contains("模型")) {
-            return null;
-        }
-        if (s.contains("：") || s.contains(":")) {
+        s = s.replaceAll("^[\\s\"'“”‘’《》「」\\[\\]（）()【】]+", "")
+                .replaceAll("[\\s\"'“”‘’《》「」\\[\\]（）()【】]+$", "")
+                .replaceAll("[。！？!?，,、；;：:.]+$", "")
+                .strip();
+        if (s.isEmpty()) {
             return null;
         }
         int cp = s.codePointCount(0, s.length());
-        if (cp < 4) {
-            return null;
-        }
         if (cp > maxChars) {
-            int end = s.offsetByCodePoints(0, maxChars);
-            s = s.substring(0, end);
+            s = s.substring(0, s.offsetByCodePoints(0, maxChars)).strip();
         }
-        return s;
+        return s.isEmpty() ? null : s;
     }
 }

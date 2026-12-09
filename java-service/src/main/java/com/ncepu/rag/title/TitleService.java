@@ -175,7 +175,12 @@ public class TitleService {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("model", props.model());
-            payload.put("messages", List.of(Map.of("role", "user", "content", question)));
+            List<Map<String, String>> messages = new java.util.ArrayList<>();
+            if (!props.systemPrompt().isBlank()) {
+                messages.add(Map.of("role", "system", "content", props.systemPrompt()));
+            }
+            messages.add(Map.of("role", "user", "content", question));
+            payload.put("messages", messages);
             payload.put("stream", false);
             payload.put("temperature", 0.2);
             payload.put("max_tokens", 24);

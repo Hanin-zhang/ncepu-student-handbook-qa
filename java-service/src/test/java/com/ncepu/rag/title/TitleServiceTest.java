@@ -56,7 +56,7 @@ class TitleServiceTest {
         when(mapper.update(isNull(), any())).thenReturn(1);
         TitleProperties props = new TitleProperties(true,
                 "http://127.0.0.1:" + server.getAddress().getPort(),
-                "titler", "", 1, 10, 800, 16);
+                "titler", "", 1, 10, 800, 16, "");
         service = new TitleService(props, mapper, new ObjectMapper());
     }
 
@@ -116,9 +116,9 @@ class TitleServiceTest {
     }
 
     @Test
-    @DisplayName("模型返回不合规 → 降级为截断标题")
-    void invalidModelOutputFallsBack() {
-        reply.set("{\"choices\":[{\"message\":{\"content\":\"根据学生手册，这个问题...\"}}]}");
+    @DisplayName("模型返回空内容 → 降级为截断标题（内容本身不再审查）")
+    void emptyModelOutputFallsBack() {
+        reply.set("{\"choices\":[{\"message\":{\"content\":\"   \"}}]}");
         when(mapper.selectById(1L)).thenReturn(session("新会话", "AUTO"));
 
         service.generate(1L, "今天天气怎么样");

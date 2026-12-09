@@ -26,7 +26,8 @@ public record TitleProperties(
         int concurrency,
         int queueSize,
         long timeoutMs,
-        int maxChars) {
+        int maxChars,
+        String systemPrompt) {
 
     public TitleProperties {
         // 不配时默认开启：漏配不应该让功能静默消失
@@ -38,5 +39,7 @@ public record TitleProperties(
         queueSize = queueSize <= 0 ? 200 : queueSize;
         timeoutMs = timeoutMs <= 0 ? 1500 : timeoutMs;
         maxChars = maxChars <= 0 ? 16 : Math.min(maxChars, 32);
+        // 为空则只发 user 消息（提示词由 titler 服务端内置）；填了就先发 system
+        systemPrompt = systemPrompt == null ? "" : systemPrompt.trim();
     }
 }
