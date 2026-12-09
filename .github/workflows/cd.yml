@@ -1,0 +1,230 @@
+name: CD
+
+# 只在打 tag（v*）或手动触发时部署，避免每次 push 都上生产。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "要部署的模块"
+        type: choice
+        options: [all, java, python, web, titler]
+        default: all
+      run_migrations:
+        description: "部署 Java 后执行数据库迁移（--apply）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+# 生产部署不并发：同一时间只允许一个 CD 在跑，且不取消已在进行的部署
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+env:
+  # GHCR 要求镜像名全小写（owner 可能含大写）
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+  REGISTRY: ghcr.io
+
+jobs:
+  # ---------------------------------------------------------------- 构建推送
+  build:
+    name: 构建镜像 ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: java
+            context: .
+            dockerfile: java-service/Dockerfile
+          - name: python
+            context: .
+            dockerfile: python-rag/Dockerfile
+          - name: web
+            context: web
+            dockerfile: web/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算小写镜像前缀
+        id: meta
+        run: echo "prefix=$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成标签
+        id: tags
+        run: |
+          PREFIX="${{ steps.meta.outputs.prefix }}-${{ matrix.name }}"
+          {
+            echo "tags<<EOF"
+            echo "${PREFIX}:sha-${GITHUB_SHA}"
+            echo "${PREFIX}:latest"
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "${PREFIX}:${GITHUB_REF_NAME}"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  # ---------------------------------------------------------------- 通用部署步骤
+  # 通过 SSH + rsync 把 compose 目录同步到主机，再用 CI 产出的镜像重启容器。
+  deploy-python:
+    name: 部署 Python + Qdrant
+    needs: build
+    if: github.event_name == 'push' || contains(fromJSON('["all","python"]'), inputs.target)
+    runs-on: ubuntu-latest
+    environment: production-python
+    steps:
+      - uses: actions/checkout@v4
+      - name: 同步 compose 到主机
+        uses: ./.github/actions/rsync-deploy
+        with:
+          host: ${{ secrets.PYTHON_HOST }}
+          user: ${{ secrets.PYTHON_USER }}
+          key: ${{ secrets.PYTHON_SSH_KEY }}
+          port: ${{ secrets.PYTHON_SSH_PORT || '22' }}
+          source: deploy/multi-host/python/
+          target: /opt/student-rag/python/
+      - name: 拉取并重启
+        uses: ./.github/actions/ssh-run
+        with:
+          host: ${{ secrets.PYTHON_HOST }}
+          user: ${{ secrets.PYTHON_USER }}
+          key: ${{ secrets.PYTHON_SSH_KEY }}
+          port: ${{ secrets.PYTHON_SSH_PORT || '22' }}
+          script: |
+            set -euo pipefail
+            cd /opt/student-rag/python
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            export RAG_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-python:sha-${{ github.sha }}"
+            docker compose pull rag-service
+            docker compose up -d --remove-orphans
+            docker compose exec -T rag-service python -c "import socket; socket.create_connection(('127.0.0.1', 50051), 5)" \
+              && echo "✅ rag-service 50051 可连接"
+
+  deploy-java:
+    name: 部署 Java + MySQL + Web
+    needs: build
+    if: github.event_name == 'push' || contains(fromJSON('["all","java","web"]'), inputs.target)
+    runs-on: ubuntu-latest
+    environment: production-java
+    steps:
+      - uses: actions/checkout@v4
+      - name: 同步 compose 与迁移脚本
+        uses: ./.github/actions/rsync-deploy
+        with:
+          host: ${{ secrets.JAVA_HOST }}
+          user: ${{ secrets.JAVA_USER }}
+          key: ${{ secrets.JAVA_SSH_KEY }}
+          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
+          source: deploy/multi-host/java/
+          target: /opt/student-rag/java/
+      - name: 同步 SQL 与迁移脚本
+        uses: ./.github/actions/rsync-deploy
+        with:
+          host: ${{ secrets.JAVA_HOST }}
+          user: ${{ secrets.JAVA_USER }}
+          key: ${{ secrets.JAVA_SSH_KEY }}
+          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
+          source: java-service/src/main/resources/db/
+          target: /opt/student-rag/java/db/
+      - name: 同步迁移脚本
+        uses: ./.github/actions/rsync-deploy
+        with:
+          host: ${{ secrets.JAVA_HOST }}
+          user: ${{ secrets.JAVA_USER }}
+          key: ${{ secrets.JAVA_SSH_KEY }}
+          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
+          source: scripts/db-migrate.sh
+          target: /opt/student-rag/java/db-migrate.sh
+      - name: 拉取并重启
+        uses: ./.github/actions/ssh-run
+        with:
+          host: ${{ secrets.JAVA_HOST }}
+          user: ${{ secrets.JAVA_USER }}
+          key: ${{ secrets.JAVA_SSH_KEY }}
+          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
+          script: |
+            set -euo pipefail
+            cd /opt/student-rag/java
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
+            export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
+            docker compose pull java-app web
+            docker compose up -d --remove-orphans
+            for i in $(seq 1 30); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health || true)
+              if [[ "$code" == "200" || "$code" == "401" ]]; then echo "✅ Java 就绪（HTTP $code）"; break; fi
+              [[ "$i" == "30" ]] && { echo "❌ Java 未就绪"; docker compose logs --tail=80 java-app; exit 1; }
+              sleep 3
+            done
+            curl -fsS http://127.0.0.1/ -o /dev/null && echo "✅ Web 可访问"
+      - name: 数据库迁移
+        if: ${{ inputs.run_migrations == true }}
+        uses: ./.github/actions/ssh-run
+        with:
+          host: ${{ secrets.JAVA_HOST }}
+          user: ${{ secrets.JAVA_USER }}
+          key: ${{ secrets.JAVA_SSH_KEY }}
+          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
+          script: |
+            set -euo pipefail
+            cd /opt/student-rag/java
+            bash db-migrate.sh --apply
+
+  deploy-titler:
+    name: 部署 titler（Ollama）
+    needs: build
+    if: github.event_name == 'push' || contains(fromJSON('["all","titler"]'), inputs.target)
+    runs-on: ubuntu-latest
+    environment: production-titler
+    steps:
+      - uses: actions/checkout@v4
+      - name: 同步 compose 与 Modelfile
+        uses: ./.github/actions/rsync-deploy
+        with:
+          host: ${{ secrets.TITLER_HOST }}
+          user: ${{ secrets.TITLER_USER }}
+          key: ${{ secrets.TITLER_SSH_KEY }}
+          port: ${{ secrets.TITLER_SSH_PORT || '22' }}
+          source: deploy/multi-host/titler/
+          target: /opt/student-rag/titler/
+      - name: 拉起 Ollama 并确保模型存在
+        uses: ./.github/actions/ssh-run
+        with:
+          host: ${{ secrets.TITLER_HOST }}
+          user: ${{ secrets.TITLER_USER }}
+          key: ${{ secrets.TITLER_SSH_KEY }}
+          port: ${{ secrets.TITLER_SSH_PORT || '22' }}
+          script: |
+            set -euo pipefail
+            cd /opt/student-rag/titler
+            docker compose up -d ollama
+            docker compose run --rm titler-init
+            curl -fsS http://127.0.0.1:11434/api/tags | grep -q '"name":"titler"' \
+              && echo "✅ titler 已就绪" || { echo "❌ titler 未注册"; exit 1; }

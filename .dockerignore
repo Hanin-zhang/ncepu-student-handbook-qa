@@ -1,0 +1,19 @@
+# 构建上下文瘦身 + 防止宿主机产物污染镜像
+.git
+.github
+.dev-data
+.dev-logs
+.vscode
+.workbuddy
+node_modules
+**/node_modules
+**/target
+**/dist
+python-rag/.venv
+**/__pycache__
+**/*.pyc
+docs
+snapshots
+certs
+*.log
+.env

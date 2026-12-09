@@ -1,0 +1,65 @@
+# Java + MySQL + 前端（主机 B）
+# 一次性准备：/opt/student-rag/java/.env 与 certs/ca.crt
+name: student-rag-java
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-student_rag}
+      MYSQL_USER: ${JAVA_DB_USER:?}
+      MYSQL_PASSWORD: ${JAVA_DB_PASSWORD:?}
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  java-app:
+    image: ${JAVA_IMAGE:?请设置 JAVA_IMAGE（CI 注入）}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RAG_HOST: ${RAG_HOST:?Python 主机地址}
+      RAG_PORT: "50051"
+      RAG_TLS_CA_PATH: /app/certs/ca.crt
+      RAG_TLS_OVERRIDE_AUTHORITY: ${RAG_TLS_OVERRIDE_AUTHORITY:-}
+      JAVA_DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-student_rag}?useSSL=false&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      JAVA_DB_USER: ${JAVA_DB_USER}
+      JAVA_DB_PASSWORD: ${JAVA_DB_PASSWORD}
+      TITLE_BASE_URL: ${TITLE_BASE_URL:?titler 主机地址，含 /v1}
+    ports:
+      - "127.0.0.1:8080:8080"   # 由 web 容器反代，不直接对外
+    volumes:
+      - ./certs:/app/certs:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  web:
+    image: ${WEB_IMAGE:?请设置 WEB_IMAGE（CI 注入）}
+    restart: unless-stopped
+    environment:
+      JAVA_API_UPSTREAM: http://java-app:8080
+    ports:
+      - "80:80"
+    depends_on:
+      java-app:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
