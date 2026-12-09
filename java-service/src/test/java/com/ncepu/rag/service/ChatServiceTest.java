@@ -68,7 +68,8 @@ class ChatServiceTest {
         auditService = mock(AuditService.class);
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
-                bannedWordService, TestTransactions.template(), props(), auditService);
+                bannedWordService, TestTransactions.template(), props(), auditService,
+                mock(com.ncepu.rag.title.TitleService.class));
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }

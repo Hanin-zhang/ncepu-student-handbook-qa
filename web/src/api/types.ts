@@ -62,6 +62,13 @@ export interface SessionItem {
   modelId: string | null
   updatedAt: string
   messageCount: number
+  titleSource: 'AUTO' | 'USER' | null
+}
+
+export interface SessionTitleResp {
+  sessionId: string
+  title: string
+  titleSource: 'AUTO' | 'USER'
 }
 
 export interface Citation {

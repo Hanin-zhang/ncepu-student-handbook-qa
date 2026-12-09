@@ -5,6 +5,7 @@ import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
 import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
+import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.entity.ChatCitation;
 import com.ncepu.rag.entity.ChatMessage;
@@ -70,6 +71,7 @@ class SessionServiceTest {
         assertThat(row.getTitle()).isEqualTo("新会话");
         assertThat(row.getModelId()).isNull();
         assertThat(row.getDeleted()).isZero();
+        assertThat(row.getTitleSource()).isEqualTo("AUTO");
     }
 
     @Test
@@ -300,5 +302,38 @@ class SessionServiceTest {
         SessionCreatedResp resp = service.create(7L, new SessionCreateReq(null, "any-model"));
 
         assertThat(resp.sessionId()).isEqualTo("9");
+    }
+
+    // ------------------------------------------------------------------ R-26
+
+    @Test
+    @DisplayName("R-26：改标题置 USER，且不刷新 updated_at")
+    @SuppressWarnings("unchecked")
+    void updateTitleMarksUser() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, "旧标题", LocalDateTime.now()));
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<ChatSession>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+
+        SessionTitleResp resp = service.updateTitle(1L, 7L, "  转专业条件  ");
+
+        assertThat(resp.title()).isEqualTo("转专业条件");
+        assertThat(resp.titleSource()).isEqualTo("USER");
+        verify(mapper).update(isNull(), captor.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ChatSession>) captor.getValue();
+        assertThat(wrapper.getParamNameValuePairs().values()).contains("转专业条件", "USER");
+        assertThat(wrapper.getSqlSet()).contains("updated_at = updated_at");
+    }
+
+    @Test
+    @DisplayName("R-26：空标题 / 超长 / 换行 → 1001")
+    void updateTitleRejectsInvalid() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, "旧标题", LocalDateTime.now()));
+
+        assertThatThrownBy(() -> service.updateTitle(1L, 7L, "   "))
+                .isInstanceOf(ChatException.class).hasMessageContaining("不能为空");
+        assertThatThrownBy(() -> service.updateTitle(1L, 7L, "a".repeat(129)))
+                .isInstanceOf(ChatException.class).hasMessageContaining("最多");
+        assertThatThrownBy(() -> service.updateTitle(1L, 7L, "换行\n标题"))
+                .isInstanceOf(ChatException.class).hasMessageContaining("换行");
     }
 }

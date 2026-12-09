@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import SessionSidebar from '@/components/chat/SessionSidebar.vue'
 import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
 import ModelPicker from '@/components/chat/ModelPicker.vue'
-import { createSession, deleteSession, listMessages, listSessions } from '@/api/chatApi'
+import { createSession, deleteSession, listMessages, listSessions, renameSession } from '@/api/chatApi'
 import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -104,6 +104,23 @@ async function selectSession(id: string) {
     await scrollToBottom()
   } catch (e) {
     banner.value = e instanceof ApiError ? e.message : '消息加载失败'
+  }
+}
+
+/** R-26：手动改标题；本地先更新，失败再回滚。 */
+async function onRenameSession(id: string, title: string) {
+  const target = sessions.value.find((s) => s.sessionId === id)
+  const previous = target?.title
+  if (target) {
+    target.title = title
+    target.titleSource = 'USER'
+  }
+  try {
+    const resp = await renameSession(id, title)
+    if (target) target.title = resp.title
+  } catch (e) {
+    if (target && previous !== undefined) target.title = previous
+    banner.value = e instanceof ApiError ? e.message : '重命名失败'
   }
 }
 
@@ -283,6 +300,7 @@ onMounted(async () => {
       @select="selectSession"
       @create="startNewChat"
       @remove="onRemoveSession"
+      @rename="onRenameSession"
     />
 
     <section class="main">
