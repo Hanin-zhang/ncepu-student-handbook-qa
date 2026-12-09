@@ -9,7 +9,7 @@ on:
       target:
         description: "要部署的模块"
         type: choice
-        options: [all, java, python, web, titler]
+        options: [all, java, python, web]
         default: all
       run_migrations:
         description: "部署 Java 后执行数据库迁移（--apply）"
@@ -196,35 +196,3 @@ jobs:
             set -euo pipefail
             cd /opt/student-rag/java
             bash db-migrate.sh --apply
-
-  deploy-titler:
-    name: 部署 titler（Ollama）
-    needs: build
-    if: github.event_name == 'push' || contains(fromJSON('["all","titler"]'), inputs.target)
-    runs-on: ubuntu-latest
-    environment: production-titler
-    steps:
-      - uses: actions/checkout@v4
-      - name: 同步 compose 与 Modelfile
-        uses: ./.github/actions/rsync-deploy
-        with:
-          host: ${{ secrets.TITLER_HOST }}
-          user: ${{ secrets.TITLER_USER }}
-          key: ${{ secrets.TITLER_SSH_KEY }}
-          port: ${{ secrets.TITLER_SSH_PORT || '22' }}
-          source: deploy/multi-host/titler/
-          target: /opt/student-rag/titler/
-      - name: 拉起 Ollama 并确保模型存在
-        uses: ./.github/actions/ssh-run
-        with:
-          host: ${{ secrets.TITLER_HOST }}
-          user: ${{ secrets.TITLER_USER }}
-          key: ${{ secrets.TITLER_SSH_KEY }}
-          port: ${{ secrets.TITLER_SSH_PORT || '22' }}
-          script: |
-            set -euo pipefail
-            cd /opt/student-rag/titler
-            docker compose up -d ollama
-            docker compose run --rm titler-init
-            curl -fsS http://127.0.0.1:11434/api/tags | grep -q '"name":"titler"' \
-              && echo "✅ titler 已就绪" || { echo "❌ titler 未注册"; exit 1; }

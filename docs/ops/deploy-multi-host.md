@@ -1,38 +1,39 @@
-# 三机部署与 CD（P12 前置）
+# 双机部署与 CD（P12 前置）
 
-> 拓扑：**Python + Qdrant** / **Java + MySQL + Web** / **titler** 分别在三台云服务器。
-> CI 在 GitHub Actions 构建镜像推到 GHCR，CD 用 SSH 把 compose 同步到主机并滚动重启。
+> 拓扑：**主机 A = Python + Qdrant**，**主机 B = Java + MySQL + Web**。
+> **titler 由使用方自行维护**（不在本 CD 范围），Java 只通过 `TITLE_BASE_URL` 调它。
+> CI 在 GitHub Actions 构建镜像推到 GHCR，CD 用 SSH 把 compose 同步到两台主机并滚动重启。
 
 ## 1. 拓扑与端口
 
 ```
-            ┌──────────────────────────┐
-  浏览器 ──▶│ Java 主机 (B)             │
-            │  web:80 ─▶ java-app:8080 │──┐ gRPC 50051 (TLS)
-            │  mysql:3306 (仅 127.0.0.1)│  │
-            └──────────────────────────┘  │
-                                          ▼
-            ┌──────────────────────────┐   ┌──────────────────────────┐
-            │ Python 主机 (A)           │   │ titler 主机 (C)           │
-            │  rag-service:50051       │   │  ollama:11434            │
-            │  qdrant:6333/6334 (本机)  │   │  titler 模型              │
-            └──────────────────────────┘   └──────────────────────────┘
+                       ┌──────────────────────────────┐
+  浏览器 ─────────────▶│ 主机 B：Java + MySQL + Web     │
+                       │  web:80 ─▶ java-app:8080      │──┐ gRPC 50051 (TLS)
+                       │  mysql:3306 (仅 127.0.0.1)     │  │
+                       └──────────────────────────────┘  │
+                                     │ HTTP 11434 /v1     │
+                                     ▼                    ▼
+                       ┌──────────────────────┐  ┌──────────────────────────┐
+                       │ titler（外部维护）     │  │ 主机 A：Python + Qdrant   │
+                       │  任意地址:11434       │  │  rag-service:50051        │
+                       └──────────────────────┘  │  qdrant:6333/6334 (本机)  │
+                                                 └──────────────────────────┘
 ```
 
 | 主机 | 对外端口 | 允许来源 |
 |---|---|---|
 | B（Java） | 80（或 443，需自行加证书） | 校园网/公网 |
 | B（Java） | 22 | GitHub Actions Runner（建议限 IP 或仅密钥） |
+| B（Java） | 出站 → A:50051、titler:11434 | 由安全组放行 |
 | A（Python） | 50051 | **仅 B 的出口 IP** |
 | A（Python） | 22 | Runner |
-| C（titler） | 11434 | **仅 B 的出口 IP** |
-| C（titler） | 22 | Runner |
 
 > MySQL / Qdrant 只在各自主机 `127.0.0.1` 暴露，不跨机。
 
 ## 2. 主机一次性准备
 
-三台都需要：Docker 24+、`docker compose` v2、`rsync`、`curl`、`bash`。
+两台都需要：Docker 24+、`docker compose` v2、`rsync`、`curl`、`bash`。
 
 ```bash
 # 以 Ubuntu 为例
@@ -46,7 +47,6 @@ sudo usermod -aG docker "$USER"     # 重新登录生效
 /opt/student-rag/
   python/   docker-compose.yml  .env  certs/
   java/     docker-compose.yml  .env  certs/  db/  db-migrate.sh
-  titler/   docker-compose.yml  Modelfile
 ```
 
 ### 2.1 Python 主机 `.env`
@@ -94,10 +94,18 @@ CORS_ALLOWED_ORIGINS=https://your-domain.example
 
 证书：只放 `ca.crt` 到 `/opt/student-rag/java/certs/`（Java 作为客户端校验 Python）。
 
-### 2.3 titler 主机
+### 2.3 titler（不在本 CD 范围）
 
-无需 `.env`。`Modelfile` 由 CI 同步；首次部署会自动 `ollama create titler`（约 400MB 下载，
-取决于主机带宽，耐心等）。
+titler 由使用方自行维护，CI 不部署、不重启它。Java 侧只需要在 `.env` 里配对地址：
+
+```ini
+TITLE_BASE_URL=http://<titler 地址>:11434/v1     # Ollama 的 OpenAI 兼容前缀是 /v1
+TITLE_MODEL=titler
+TITLE_API_KEY=                                   # 服务未开鉴权就留空
+TITLE_TIMEOUT_MS=5000
+```
+
+titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线构建后自行上线。
 
 ## 3. GitHub 配置
 
@@ -107,14 +115,13 @@ CORS_ALLOWED_ORIGINS=https://your-domain.example
 |---|---|
 | `PYTHON_HOST` / `PYTHON_USER` / `PYTHON_SSH_KEY` | 主机 A；端口可选 `PYTHON_SSH_PORT` |
 | `JAVA_HOST` / `JAVA_USER` / `JAVA_SSH_KEY` | 主机 B；端口可选 `JAVA_SSH_PORT` |
-| `TITLER_HOST` / `TITLER_USER` / `TITLER_SSH_KEY` | 主机 C；端口可选 `TITLER_SSH_PORT` |
 | `GHCR_PULL_TOKEN` | 主机拉取 GHCR 镜像用的 PAT（`read:packages`） |
 
 `GITHUB_TOKEN` 由 Actions 自带，用于**推送**镜像；`GHCR_PULL_TOKEN` 是给**服务器**拉取用的。
 
 ### 3.2 Environments
 
-建议建 `production-python` / `production-java` / `production-titler` 三个 Environment，
+建议建 `production-python` / `production-java` 两个 Environment，
 在 Environment 里加“Required reviewers”，这样 tag 触发也需要人工点一次批准。
 
 ## 4. 部署流程
@@ -123,8 +130,9 @@ CORS_ALLOWED_ORIGINS=https://your-domain.example
 
 | 方式 | 行为 |
 |---|---|
-| 打 tag `v1.0.0` | 构建 3 个镜像 → 三台全量部署 |
-| Actions 手动触发 `target=java` | 只重建/部署 Java（含 Web） |
+| 打 tag `v1.0.0` | 构建 3 个镜像（java/python/web）→ 两台全量部署 |
+| Actions 手动触发 `target=java` | 只部署 Java 主机（java-app + web） |
+| `target=web` | 只部署 Web（与 Java 同机，等价于 java） |
 | 手动触发 `run_migrations=true` | Java 部署后执行 `db-migrate.sh --apply` |
 
 ### 4.2 首次部署（重要）
@@ -158,11 +166,11 @@ docker compose up -d --no-deps java-app web
 
 | 检查 | 命令/位置 |
 |---|---|
-| 三台容器都在跑 | `docker compose ps`（各自目录） |
+| 两台容器都在跑 | `docker compose ps`（各自目录） |
 | Java 健康 | `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health` → 200/401 |
 | Web | `curl -I http://127.0.0.1/` |
 | Python 端口 | `docker compose exec rag-service python -c "import socket;socket.create_connection(('127.0.0.1',50051),3)"` |
-| titler | `curl -s http://127.0.0.1:11434/api/tags \| grep titler` |
+| 外部 titler 可达（在 B 上） | `curl -s http://<titler>:11434/api/tags \| grep titler` |
 | 跨机 gRPC | Java 主机执行 `curl -v telnet://<A>:50051`（能连上即可，TLS 由客户端校验） |
 | 端到端 | 浏览器登录 → 提问 → 有流式答案与引用 |
 
@@ -174,7 +182,7 @@ docker compose up -d --no-deps java-app web
 | `docker compose pull` 403 | `GHCR_PULL_TOKEN` 无 `read:packages` 或未登录 | 重新签发 PAT；确认 `docker login ghcr.io` 成功 |
 | Java 启动报 TLS 主机名不匹配 | 证书 SAN 与 `RAG_HOST` 不一致 | 设 `RAG_TLS_OVERRIDE_AUTHORITY` 为证书 SAN，或重签证书 |
 | 问答报 `RAG_UNAVAILABLE` | Python 主机 50051 不通 / 证书错误 | 检查安全组、`certs/` 挂载、Python 日志 |
-| 标题一直是「新会话」 | Java 到 titler 11434 不通 | 在 Java 主机 `curl http://<C>:11434/api/tags` |
+| 标题一直是「新会话」 | Java 到 titler 11434 不通 / 超时 | 在 B 上 `curl http://<titler>:11434/api/tags`；确认 `TITLE_BASE_URL` 带 `/v1` |
 | 首次迁移报 `Duplicate column` | 没做 baseline | 先 `--baseline` 再 `--apply` |
 | 页面刷新 404 | nginx 缺 SPA fallback | 已内置 `try_files ... /index.html`，确认用的是仓库里的 nginx 模板 |
 
