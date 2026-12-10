@@ -1,5 +1,5 @@
 name: rsync-deploy
-description: 用 SSH key 把目录同步到远端（自动建目录、记录 known_hosts）
+description: 用 SSH key 把目录/文件同步到远端（自动建目录；剔除用户数据）
 inputs:
   host: { required: true }
   user: { required: true }
@@ -10,40 +10,65 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: 准备 SSH
+    - name: 准备 SSH 并校验参数
       shell: bash
       env:
+        RAW_HOST: ${{ inputs.host }}
+        RAW_USER: ${{ inputs.user }}
+        RAW_PORT: ${{ inputs.port }}
         SSH_KEY: ${{ inputs.key }}
-        HOST: ${{ inputs.host }}
-        PORT: ${{ inputs.port }}
       run: |
         set -euo pipefail
+        # Secret 里粘进换行/空格很常见（"root\n"），ssh 会报 remote username contains invalid characters
+        HOST="$(printf '%s' "$RAW_HOST" | tr -d '[:space:]')"
+        USER_NAME="$(printf '%s' "$RAW_USER" | tr -d '[:space:]')"
+        PORT="$(printf '%s' "$RAW_PORT" | tr -d '[:space:]')"
+        PORT="${PORT:-22}"
+
+        if [[ ! "$USER_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::部署用户名含非法字符（去空白后长度 ${#USER_NAME}）——请检查 Secret 是否多了空格/换行"; exit 1
+        fi
+        if [[ ! "$HOST" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+          echo "::error::主机地址含非法字符（去空白后长度 ${#HOST}）"; exit 1
+        fi
+        if [[ ! "$PORT" =~ ^[0-9]+$ ]]; then
+          echo "::error::端口不是数字：$PORT"; exit 1
+        fi
+        if [[ -z "$SSH_KEY" ]]; then
+          echo "::error::SSH_KEY 为空"; exit 1
+        fi
+
         install -d -m 700 ~/.ssh
         printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
         chmod 600 ~/.ssh/id_deploy
-        ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+        ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+        {
+          echo "DEPLOY_HOST=$HOST"
+          echo "DEPLOY_USER=$USER_NAME"
+          echo "DEPLOY_PORT=$PORT"
+        } >> "$GITHUB_ENV"
+        echo "目标：${USER_NAME}@${HOST}:${PORT}"
 
     - name: 建目标目录
       shell: bash
       env:
-        HOST: ${{ inputs.host }}
-        USER: ${{ inputs.user }}
-        PORT: ${{ inputs.port }}
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER@$HOST" "mkdir -p '$TARGET'"
+        ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" -o BatchMode=yes \
+          "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$TARGET'"
 
     - name: rsync
       shell: bash
       env:
-        HOST: ${{ inputs.host }}
-        USER: ${{ inputs.user }}
-        PORT: ${{ inputs.port }}
         SOURCE: ${{ inputs.source }}
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        rsync -az --delete \
-          -e "ssh -i ~/.ssh/id_deploy -p $PORT -o BatchMode=yes" \
-          "$SOURCE" "$USER@$HOST:$TARGET"
+        DELETE_FLAG=""
+        [[ "$SOURCE" == */ ]] && DELETE_FLAG="--delete"
+        rsync -az $DELETE_FLAG \
+          --exclude='.env' --exclude='certs' --exclude='storage' --exclude='db' \
+          -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT -o BatchMode=yes" \
+          "$SOURCE" "$DEPLOY_USER@$DEPLOY_HOST:$TARGET"

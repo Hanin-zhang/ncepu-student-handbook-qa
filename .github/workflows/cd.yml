@@ -204,7 +204,7 @@ jobs:
           key: ${{ secrets.JAVA_SSH_KEY }}
           port: ${{ secrets.JAVA_SSH_PORT || '22' }}
           source: scripts/db-migrate.sh
-          target: /opt/student-rag/java/db-migrate.sh
+          target: /opt/student-rag/java/
       - name: 拉取并重启
         uses: ./.github/actions/ssh-run
         with:
