@@ -241,7 +241,6 @@ jobs:
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
             export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
-<<<<<<< HEAD
             # 与 Python 侧相同：GHCR 抖动时进度写日志、失败才输出，并重试 3 次
             pull_with_retry() {
               local log; log="$(mktemp)"
@@ -256,9 +255,6 @@ jobs:
               echo "::error::$* 拉取失败（已重试 3 次）"; cat "$log"; rm -f "$log"; return 1
             }
             pull_with_retry java-app web
-=======
-            docker compose pull java-app web
->>>>>>> 2885bf70aaca5b73b0d827b89bf94dfd6b3ab4fb
             # 先起 MySQL，再迁移（脚本会等 3306 就绪；既有库自动基线），最后起应用
             docker compose up -d mysql
             bash db-migrate.sh --apply
