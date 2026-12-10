@@ -33,6 +33,10 @@ CI 只做三件事：构建镜像、把仓库文件同步过去、用 `docker co
 
 可选：`PYTHON_SSH_PORT`、`JAVA_SSH_PORT`（默认 22，不填也行）。
 
+> **重要**：如果这几个 Secret 填在 **Environment secrets**（截图上能看到 Environment=production），
+> 那么 workflow 的 job 必须声明 `environment: production`。仓库当前已按这个配置。
+> 名称不一致时不会报“找不到 secret”，而是取到空字符串，表现为部署 20ms 失败。
+
 ### 1.1 生成部署密钥（本地执行）
 
 ```bash

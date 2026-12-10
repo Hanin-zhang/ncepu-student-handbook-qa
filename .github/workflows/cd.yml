@@ -98,7 +98,8 @@ jobs:
     needs: build
     if: github.event_name == 'push' || contains(fromJSON('["all","python"]'), inputs.target)
     runs-on: ubuntu-latest
-    environment: production-python
+    # 与 GitHub 里的 Environment 名称一致；Secrets 若填在环境级，名字必须对得上
+    environment: production
     steps:
       - uses: actions/checkout@v4
       - name: 校验部署 Secrets
@@ -153,7 +154,7 @@ jobs:
     needs: build
     if: github.event_name == 'push' || contains(fromJSON('["all","java","web"]'), inputs.target)
     runs-on: ubuntu-latest
-    environment: production-java
+    environment: production
     steps:
       - uses: actions/checkout@v4
       - name: 校验部署 Secrets
