@@ -7,11 +7,14 @@ const expanded = ref(false)
 </script>
 
 <template>
-  <div v-if="citations.length" class="cites">
+  <div v-if="citations.length" class="cites" :class="{ open: expanded }">
     <button class="ghost cites-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
-      {{ expanded ? '收起引用' : `引用 ${citations.length} 条` }}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 4h10v16l-5-4-5 4z" />
+      </svg>
+      <span>{{ expanded ? '收起引用' : `引用 ${citations.length} 条` }}</span>
     </button>
-    <ul v-if="expanded" class="cites-list">
+    <ol v-if="expanded" class="cites-list">
       <li v-for="c in citations" :key="`${c.docId}-${c.rank}`">
         <div class="cite-head">
           <span class="cite-rank">{{ c.rank }}</span>
@@ -20,42 +23,79 @@ const expanded = ref(false)
         </div>
         <div class="cite-path">{{ c.sectionPath }}</div>
         <p v-if="c.snippet" class="cite-snippet">{{ c.snippet }}</p>
+        <div class="cite-src">
+          <span v-if="c.source">{{ c.source }}</span>
+          <span v-if="c.version">{{ c.version }}</span>
+        </div>
       </li>
-    </ul>
+    </ol>
   </div>
   <div v-else class="cite-empty">未找到直接依据</div>
 </template>
 
 <style scoped>
+/* 证据链：左侧一条细墨绿竖线，字号与行高都比正文紧一档 */
 .cites {
-  margin-top: var(--s-3);
+  margin-top: var(--s-4);
   padding-left: var(--s-3);
-  border-left: 1px solid var(--rule);
+  border-left: 2px solid color-mix(in srgb, var(--moss) 52%, var(--rule));
 }
 .cites-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 26px;
   margin-left: calc(-1 * var(--s-2));
   padding: 2px 8px;
-  border-color: transparent;
   color: var(--ink-2);
   font-size: var(--fs-12);
 }
+.cites-toggle svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--moss); }
+
 .cites-list {
   list-style: none;
   margin: var(--s-2) 0 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
 }
+.cites-list li { padding: var(--s-3) 0; }
+.cites-list li:first-child { padding-top: var(--s-1); }
+.cites-list li + li { border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+
 .cite-head { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
-.cite-rank { font-family: var(--font-display); font-size: var(--fs-13); color: var(--moss); }
-.cite-title { font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; color: var(--ink); }
-.cite-path { margin-top: 2px; font-size: var(--fs-12); color: var(--ink-2); }
+.cite-rank {
+  font-family: var(--font-display);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--moss);
+}
+.cite-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.cite-path { margin-top: 2px; font-size: var(--fs-12); line-height: 1.6; color: var(--ink-2); }
 .cite-snippet {
   margin: var(--s-2) 0 0;
   font-size: var(--fs-13);
-  line-height: 1.8;
+  line-height: 1.7;
+  color: color-mix(in srgb, var(--ink) 78%, var(--surface));
+}
+.cite-src {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+  font-size: var(--fs-12);
+  color: color-mix(in srgb, var(--ink-2) 80%, var(--surface));
+}
+
+.cite-empty {
+  margin-top: var(--s-3);
+  padding-left: var(--s-3);
+  border-left: 2px solid color-mix(in srgb, var(--rule) 70%, transparent);
+  font-size: var(--fs-12);
   color: var(--ink-2);
 }
-.cite-empty { margin-top: var(--s-2); font-size: var(--fs-12); color: var(--ink-2); }
 </style>

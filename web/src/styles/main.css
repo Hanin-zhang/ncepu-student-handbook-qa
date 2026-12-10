@@ -99,13 +99,13 @@ tbody tr:hover { background: var(--bg-soft); }
    ========================================================================== */
 
 .app-surface {
-  /* 调色板（6 个语义令牌） */
-  --paper: #efeadf;
-  --surface: #f8f5ed;
+  /* 调色板（6 个语义令牌）：纸 < 表面 < 墨，层次靠明度差而不是重色 */
+  --paper: #f5f1e8;
+  --surface: #fbf9f4;
   --ink: #232019;
   --ink-2: #6a6152;
-  --moss: #2e5645;
-  --rule: #d9d0be;
+  --moss: #25503e;
+  --rule: #dcd3c1;
 
   /* 字体 */
   --font-display: 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'STSong', SimSun, serif;
@@ -121,15 +121,15 @@ tbody tr:hover { background: var(--bg-soft); }
   --fs-20: 20px;
   --fs-28: 28px;
 
-  /* 圆角（3 级） */
-  --r-1: 4px;
-  --r-2: 10px;
-  --r-3: 18px;
+  /* 圆角（3 级）：小=按钮/标签/大容器，中=气泡/输入条/卡片，大=弹出层 */
+  --r-1: 3px;
+  --r-2: 8px;
+  --r-3: 14px;
 
-  /* 阴影（3 级） */
-  --e-1: 0 1px 2px rgba(35, 32, 25, 0.06);
-  --e-2: 0 10px 28px -16px rgba(35, 32, 25, 0.28);
-  --e-3: 0 28px 70px -28px rgba(35, 32, 25, 0.38);
+  /* 阴影（3 级）：一级只做表面分层，二级给输入焦点与悬浮卡片，三级给抽屉与弹层 */
+  --e-1: 0 1px 0 rgba(35, 32, 25, 0.05);
+  --e-2: 0 1px 2px rgba(35, 32, 25, 0.05), 0 10px 26px -20px rgba(35, 32, 25, 0.3);
+  --e-3: 0 24px 64px -24px rgba(35, 32, 25, 0.42);
 
   /* 间距（4px 基准） */
   --s-1: 4px;
@@ -245,24 +245,29 @@ tbody tr:hover { background: var(--bg-soft); }
   accent-color: var(--moss);
 }
 
-/* 表格 */
+/* 表格：分割线压淡，表头不填色，靠留白与字重分列 */
 .app-surface .table-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .app-surface table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
 .app-surface th {
   padding: 10px 12px;
   text-align: left;
   font-weight: 500;
+  font-size: var(--fs-12);
   color: var(--ink-2);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--ink) 2%, var(--surface));
   border-bottom: 1px solid var(--rule);
   position: sticky;
   top: 0;
   z-index: 1;
   white-space: nowrap;
 }
-.app-surface td { padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.app-surface td {
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 62%, transparent);
+  vertical-align: top;
+}
 .app-surface tbody tr:last-child td { border-bottom: 0; }
-.app-surface tbody tr:hover { background: color-mix(in srgb, var(--ink) 3%, var(--surface)); }
+.app-surface tbody tr:hover { background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
 .app-surface .td-mono { font-family: var(--font-mono); font-size: var(--fs-12); color: var(--ink-2); }
 .app-surface .td-wrap { max-width: 420px; white-space: pre-wrap; word-break: break-word; }
 
@@ -283,11 +288,11 @@ tbody tr:hover { background: var(--bg-soft); }
 .app-surface .tag.err { color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 22%, var(--surface)); }
 .app-surface .tag.brand { color: var(--moss); background: var(--brand-soft); border-color: color-mix(in srgb, var(--moss) 22%, var(--surface)); }
 
-/* 面板：用底色与细线分块，不用同款阴影 */
+/* 面板：大容器只留极小圆角，靠底色与细线分块，不套阴影 */
 .app-surface .sheet {
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: var(--r-2);
+  border-radius: var(--r-1);
   overflow: hidden;
 }
 .app-surface .sheet + .sheet { margin-top: var(--s-4); }

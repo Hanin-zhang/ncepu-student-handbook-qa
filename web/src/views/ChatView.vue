@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import SessionSidebar from '@/components/chat/SessionSidebar.vue'
 import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
 import ModelPicker from '@/components/chat/ModelPicker.vue'
+import UserMenu from '@/components/UserMenu.vue'
 import { createSession, deleteSession, listMessages, listSessions, renameSession } from '@/api/chatApi'
 import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
@@ -133,11 +134,77 @@ function startNewChat() {
 
 /** 移动端会话抽屉：纯视觉状态，不参与任何业务判断。 */
 const drawerOpen = ref(false)
+/** 桌面端侧栏收起成图标条：纯视觉状态。 */
+const sideCollapsed = ref(false)
+/** 收起/展开时边缘墨痕的阶段：只驱动一层装饰，不参与业务。 */
+const inkPhase = ref<'idle' | 'in' | 'out'>('idle')
+let inkTimer: number | undefined
+
+/** 每次开合重新随机生成墨点、墨丝与墨渍，位置与时机都不重复。 */
+interface InkSpeck { id: number; cx: number; cy: number; r: number; delay: number }
+interface InkStreak { id: number; d: string; w: number; delay: number }
+interface InkBlot { id: number; d: string; delay: number }
+const inkSeed = ref(0)
+const inkSpecks = ref<InkSpeck[]>([])
+const inkStreaks = ref<InkStreak[]>([])
+const inkBlots = ref<InkBlot[]>([])
+
+function buildInk() {
+  const rnd = Math.random
+  const specks: InkSpeck[] = []
+  for (let i = 0; i < 18; i++) {
+    specks.push({
+      id: i,
+      cx: +(4 + rnd() * 78).toFixed(1),
+      cy: +(rnd() * 900).toFixed(1),
+      r: +(0.5 + rnd() * 1.9).toFixed(2),
+      delay: Math.round(90 + rnd() * 280)
+    })
+  }
+  const streaks: InkStreak[] = []
+  for (let i = 0; i < 6; i++) {
+    const x = 6 + rnd() * 60
+    const y = rnd() * 860
+    const len = 14 + rnd() * 34
+    const bend = (rnd() - 0.5) * 10
+    streaks.push({
+      id: i,
+      d: `M${x.toFixed(1)} ${y.toFixed(1)} q${bend.toFixed(1)} ${(len / 2).toFixed(1)} ${(bend * 0.4).toFixed(1)} ${len.toFixed(1)}`,
+      w: +(0.6 + rnd() * 0.9).toFixed(2),
+      delay: Math.round(110 + rnd() * 300)
+    })
+  }
+  const blots: InkBlot[] = []
+  for (let i = 0; i < 3; i++) {
+    const x = 10 + rnd() * 54
+    const y = 60 + rnd() * 780
+    const r = 2.6 + rnd() * 3.4
+    const pts: string[] = []
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2
+      const rr = r * (0.72 + rnd() * 0.5)
+      pts.push(`${(x + Math.cos(a) * rr).toFixed(1)} ${(y + Math.sin(a) * rr).toFixed(1)}`)
+    }
+    blots.push({ id: i, d: `M${pts[0]} L${pts.slice(1).join(' L')} Z`, delay: Math.round(140 + rnd() * 260) })
+  }
+  inkSpecks.value = specks
+  inkStreaks.value = streaks
+  inkBlots.value = blots
+  inkSeed.value += 1
+}
+
 function openDrawer() {
   drawerOpen.value = true
 }
 function closeDrawer() {
   drawerOpen.value = false
+}
+function toggleSide() {
+  sideCollapsed.value = !sideCollapsed.value
+  buildInk()
+  inkPhase.value = sideCollapsed.value ? 'out' : 'in'
+  window.clearTimeout(inkTimer)
+  inkTimer = window.setTimeout(() => (inkPhase.value = 'idle'), 760)
 }
 function onSelectSession(id: string) {
   closeDrawer()
@@ -309,7 +376,23 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="chat app-surface" :class="{ 'is-drawer-open': drawerOpen }">
+  <div
+    class="chat app-surface"
+    :class="{
+      'is-drawer-open': drawerOpen,
+      'is-side-collapsed': sideCollapsed,
+      'ink-in': inkPhase === 'in',
+      'ink-out': inkPhase === 'out'
+    }"
+  >
+    <!-- 水墨滤镜：给分隔线与墨痕做不规则毛边和宣纸纤维感 -->
+    <svg class="ink-defs" width="0" height="0" aria-hidden="true" focusable="false">
+      <filter id="ink-rough" x="-30%" y="-5%" width="160%" height="110%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.85 0.035" numOctaves="2" seed="11" result="fiber" />
+        <feDisplacementMap in="SourceGraphic" in2="fiber" scale="5" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </svg>
+
     <div class="scrim" aria-hidden="true" @click="closeDrawer" />
 
     <div class="side-wrap">
@@ -317,16 +400,41 @@ onMounted(async () => {
         :sessions="sessions"
         :active-id="activeId"
         :loading="sessionsLoading"
+        :collapsed="sideCollapsed"
         @select="onSelectSession"
         @create="onNewChat"
         @remove="onRemoveSession"
         @rename="onRenameSession"
+        @toggle-collapse="toggleSide"
       />
+      <span class="ink-trail" aria-hidden="true">
+        <svg v-if="inkPhase !== 'idle'" :key="inkSeed" class="ink-svg" viewBox="0 0 120 900" preserveAspectRatio="none">
+          <g class="ink-body" filter="url(#ink-rough)">
+            <path class="wash" d="M2 0 C14 150 4 300 12 450 S6 700 10 900 L34 900 C26 700 38 450 28 300 S36 150 30 0 Z" />
+            <path class="stroke" d="M6 0 C16 150 8 300 14 450 S10 700 12 900 L22 900 C18 700 26 450 20 300 S26 150 20 0 Z" />
+            <path class="dry" d="M13 0 C21 150 13 300 19 450 S15 700 17 900" />
+          </g>
+          <g class="ink-specks">
+            <circle v-for="s in inkSpecks" :key="`c${s.id}`" :cx="s.cx" :cy="s.cy" :r="s.r" :style="{ animationDelay: `${s.delay}ms` }" />
+            <path v-for="s in inkStreaks" :key="`s${s.id}`" class="streak" :d="s.d" :stroke-width="s.w" :style="{ animationDelay: `${s.delay}ms` }" />
+            <path v-for="b in inkBlots" :key="`b${b.id}`" class="blot" :d="b.d" :style="{ animationDelay: `${b.delay}ms` }" />
+          </g>
+        </svg>
+      </span>
       <button class="drawer-close" aria-label="关闭会话列表" @click="closeDrawer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
           <path d="M6 6l12 12M18 6L6 18" />
         </svg>
       </button>
+      <div class="side-foot">
+        <UserMenu
+          :name="auth.user?.displayName || auth.user?.username || '未登录'"
+          :is-admin="auth.isAdmin"
+          :compact="sideCollapsed"
+          @admin="router.push('/admin/documents')"
+          @logout="auth.logout().then(() => router.replace('/login'))"
+        />
+      </div>
     </div>
 
     <section class="main">
@@ -342,22 +450,21 @@ onMounted(async () => {
           </svg>
         </button>
         <div class="topbar-title">{{ activeSession?.title || '新对话' }}</div>
-        <div class="topbar-right">
-          <span class="user">{{ auth.user?.displayName || auth.user?.username }}</span>
-          <button v-if="auth.isAdmin" class="ghost" @click="router.push('/admin/documents')">管理后台</button>
-          <button class="ghost" @click="auth.logout().then(() => router.replace('/login'))">退出</button>
-        </div>
       </header>
 
       <div v-if="banner" class="banner">{{ banner }}</div>
       <div v-if="notice" class="notice">{{ notice }}</div>
 
       <div ref="listRef" class="messages">
+        <!-- 欢迎区整体放在入场动效容器外：动效会产生层叠上下文，logo 的正片叠底就融不进纸色 -->
+        <div v-if="!messages.length" class="welcome">
+          <img class="welcome-logo" src="/logo.png" alt="" aria-hidden="true" />
+          <h2 class="welcome-title">
+            <img src="/title-calligraphy.png" alt="你好，我是学生手册助手" />
+          </h2>
+          <p>可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
+        </div>
         <div class="thread" data-reveal>
-          <div v-if="!messages.length" class="welcome">
-            <h2>你好，我是学生手册助手</h2>
-            <p>可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
-          </div>
           <MessageItem
             v-for="m in messages"
             :key="m.id"
@@ -379,17 +486,28 @@ onMounted(async () => {
             @keydown="onKeydown"
           />
           <div class="composer-bar">
-            <ModelPicker
-              :models="models.list.models"
-              :current="currentModel"
-              :disabled="streaming"
-              @select="onModelSelect"
-            />
-            <div class="composer-right">
+            <div class="composer-left">
               <span v-if="inputError" class="input-error" role="alert">{{ inputError }}</span>
               <span class="count">{{ [...draft].length }}/{{ MAX_LEN }}</span>
-              <button v-if="streaming" class="ghost stop" @click="stop">停止生成</button>
-              <button v-else class="primary" :disabled="!canSend" @click="send">发送</button>
+            </div>
+            <div class="composer-right">
+              <ModelPicker
+                :models="models.list.models"
+                :current="currentModel"
+                :disabled="streaming"
+                @select="onModelSelect"
+              />
+              <button v-if="streaming" class="icon-btn stop" aria-label="停止生成" title="停止生成" @click="stop">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                </svg>
+              </button>
+              <button v-else class="icon-btn send" aria-label="发送" title="发送" :disabled="!canSend" @click="send">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19V6" />
+                  <path d="M6 12l6-6 6 6" />
+                </svg>
+              </button>
             </div>
           </div>
         </div>
@@ -400,30 +518,140 @@ onMounted(async () => {
 
 <style scoped>
 .chat { display: flex; height: 100%; overflow: hidden; background: var(--paper); }
+.ink-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
 
-/* 会话侧栏：桌面常驻，窄屏抽屉 */
+/* 会话侧栏：桌面常驻（可收成图标条），窄屏抽屉。整体比主区低一档 */
 .side-wrap {
   position: relative;
   flex: 0 0 264px;
   width: 264px;
   min-height: 0;
-  border-right: 1px solid var(--rule);
-  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  transition: flex-basis 250ms ease-out, width 250ms ease-out;
 }
+.chat.is-side-collapsed .side-wrap { flex-basis: 56px; width: 56px; }
+
+/* 右边缘水墨分隔线：1px 清晰墨线 + 两侧渗墨晕染，hover 稍加深 */
+.side-wrap::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -9px;
+  width: 18px;
+  pointer-events: none;
+  opacity: 0.8;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--moss) 7%, transparent) 30%,
+    color-mix(in srgb, var(--moss) 16%, transparent) 48%,
+    color-mix(in srgb, var(--moss) 7%, transparent) 70%,
+    transparent 100%
+  );
+  filter: url(#ink-rough);
+  transition: opacity 200ms ease;
+}
+.side-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+  pointer-events: none;
+  opacity: 0.8;
+  background: color-mix(in srgb, var(--moss) 26%, transparent);
+  /* 飞白：笔锋略干的几处轻微断墨 */
+  mask-image: repeating-linear-gradient(
+    180deg,
+    #000 0 26px,
+    rgba(0, 0, 0, 0.55) 26px 29px,
+    #000 29px 58px,
+    rgba(0, 0, 0, 0.72) 58px 61px,
+    #000 61px 97px
+  );
+  transition: opacity 200ms ease;
+}
+.side-wrap:hover::before,
+.side-wrap:hover::after { opacity: 1; }
+
+/* 墨痕残影：只贴在侧栏边缘外侧，不压文字、不拦点击 */
+.ink-trail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 132px;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: left center;
+}
+.ink-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+/* 浓淡三层：淡墨铺底、浓墨主干、飞白细线 */
+.ink-body .wash { fill: #1c1b18; opacity: 0.06; }
+.ink-body .stroke { fill: #1c1b18; opacity: 0.12; }
+.ink-body .dry {
+  fill: none;
+  stroke: #1c1b18;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-dasharray: 26 18 44 12 60 22;
+  opacity: 0.11;
+}
+.ink-specks circle,
+.ink-specks .blot { fill: #1c1b18; opacity: 0; }
+.ink-specks .streak { fill: none; stroke: #1c1b18; stroke-linecap: round; opacity: 0; }
+
+.chat.ink-in .ink-trail { animation: ink-in 460ms 90ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.chat.ink-out .ink-trail { animation: ink-out 460ms 90ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.chat.ink-in .ink-specks > * { animation: speck-in 400ms ease-out both; }
+.chat.ink-out .ink-specks > * { animation: speck-out 400ms ease-out both; }
+/* 展开：笔痕顺着边缘从左向右扫开 */
+@keyframes ink-in {
+  0% { opacity: 0; transform: translateX(-30px) scaleX(0.4); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(14px) scaleX(1.15); }
+}
+/* 收起：沿原路径回流、淡出 */
+@keyframes ink-out {
+  0% { opacity: 0; transform: translateX(20px) scaleX(1.15); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(-28px) scaleX(0.4); }
+}
+@keyframes speck-in {
+  0% { opacity: 0; transform: translate(-12px, 8px); }
+  45% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(6px, -6px); }
+}
+@keyframes speck-out {
+  0% { opacity: 0; transform: translate(12px, -8px); }
+  45% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(-8px, 6px); }
+}
+
+.side-wrap :deep(.side) { flex: 1; min-height: 0; }
+.side-foot {
+  flex: 0 0 auto;
+  padding: var(--s-2);
+  border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+}
+.chat.is-side-collapsed .side-foot { padding: var(--s-2) 0; }
 .drawer-close { display: none; }
 .scrim { display: none; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-/* 顶栏 */
+/* 顶栏：只留一行弱对比的会话名，不抢焦点 */
 .topbar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--s-3);
-  height: 56px;
+  gap: var(--s-2);
+  height: 48px;
   padding: 0 var(--s-6);
-  border-bottom: 1px solid var(--rule);
 }
 .menu-toggle { display: none; align-items: center; justify-content: center; padding: 0; }
 .menu-toggle svg { width: 20px; height: 20px; }
@@ -431,18 +659,16 @@ onMounted(async () => {
   flex: 1;
   min-width: 0;
   font-size: var(--fs-13);
-  color: var(--ink-2);
+  color: color-mix(in srgb, var(--ink-2) 85%, var(--paper));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.topbar-right { display: flex; align-items: center; gap: var(--s-2); }
-.user { font-size: var(--fs-13); color: var(--ink-2); }
 
 .banner,
 .notice {
   flex: 0 0 auto;
-  margin: var(--s-3) var(--s-6) 0;
+  margin: 0 var(--s-6);
   padding: var(--s-2) var(--s-3);
   border: 1px solid;
   border-radius: var(--r-1);
@@ -451,46 +677,62 @@ onMounted(async () => {
 .banner { border-color: color-mix(in srgb, var(--danger) 32%, var(--rule)); background: var(--danger-soft); color: var(--danger); }
 .notice { border-color: color-mix(in srgb, var(--moss) 26%, var(--rule)); background: var(--brand-soft); color: var(--moss); }
 
-/* 消息区 */
-.messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-6) var(--s-6) var(--s-2); }
+/* 消息区：主内容周围留更多空气 */
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-6) var(--s-6) var(--s-4); }
 .thread { width: 100%; max-width: 760px; margin: 0 auto; }
 
-.welcome { max-width: 30em; margin: 13vh auto var(--s-8); text-align: center; }
-.welcome h2 {
-  margin: 0 0 var(--s-2);
-  font-family: var(--font-display);
-  font-size: var(--fs-28);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+.welcome { max-width: 34em; margin: 11vh auto var(--s-8); text-align: center; }
+.welcome-logo {
+  display: block;
+  width: 104px;
+  height: auto;
+  margin: 0 auto var(--s-3);
+  mix-blend-mode: multiply;
 }
-.welcome p { margin: 0; font-size: var(--fs-15); line-height: 1.85; color: var(--ink-2); }
+/* 毛笔标题：整行居中，宽度自适应，不改原有位置 */
+.welcome-title { margin: 0 0 var(--s-3); line-height: 0; }
+.welcome-title img {
+  display: block;
+  width: min(430px, 86%);
+  height: auto;
+  margin: 0 auto;
+}
+.welcome p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-13);
+  letter-spacing: 0.08em;
+  line-height: 1.95;
+  color: color-mix(in srgb, var(--ink-2) 86%, var(--paper));
+}
 
-/* 输入条：本页唯一焦点 */
-.composer-wrap { flex: 0 0 auto; padding: var(--s-3) var(--s-6) var(--s-6); }
+/* 输入区：本页焦点。默认是略深的输入井，聚焦才浮起来 */
+.composer-wrap { flex: 0 0 auto; padding: var(--s-2) var(--s-6) var(--s-6); }
 .composer {
   max-width: 760px;
   margin: 0 auto;
   padding: var(--s-3) var(--s-3) var(--s-2);
-  background: var(--surface);
-  border: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
   border-radius: var(--r-2);
-  box-shadow: var(--e-2);
 }
+.composer:hover { background: color-mix(in srgb, var(--ink) 2.5%, var(--paper)); }
 .composer:focus-within {
+  background: var(--surface);
   border-color: var(--moss);
-  box-shadow: var(--e-2), 0 0 0 3px color-mix(in srgb, var(--moss) 14%, transparent);
+  box-shadow: var(--e-2);
 }
 .composer .composer-input {
   display: block;
   width: 100%;
-  min-height: 72px;
+  min-height: 68px;
   max-height: 220px;
-  padding: var(--s-1) var(--s-2);
+  padding: 0 var(--s-1);
   border: 0;
   background: transparent;
   box-shadow: none;
   font-size: var(--fs-15);
-  line-height: 1.7;
+  line-height: 1.75;
   resize: none;
 }
 .composer .composer-input:focus { border: 0; box-shadow: none; }
@@ -499,16 +741,42 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
-  margin-top: var(--s-1);
+  margin-top: var(--s-2);
 }
-.composer-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-3); min-width: 0; }
+.composer-left { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+.composer-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); min-width: 0; }
 .input-error { color: var(--danger); font-size: var(--fs-12); }
-.count { color: var(--ink-2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-.stop { color: var(--danger); }
+.count { color: color-mix(in srgb, var(--ink-2) 80%, var(--paper)); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+
+/* 发送/停止：和输入区融合的小图标按钮，可发送时才用主色 */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--ink) 7%, var(--surface));
+  color: var(--ink-2);
+}
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, var(--surface));
+  border-color: transparent;
+  color: var(--ink);
+}
+.icon-btn.send:not(:disabled) { background: var(--moss); color: #fff; }
+.icon-btn.send:not(:disabled):hover { background: color-mix(in srgb, var(--moss) 86%, #000); color: #fff; }
+.icon-btn.stop { color: var(--danger); background: var(--danger-soft); }
 
 @media (max-width: 1023px) {
   .chat { height: 100dvh; }
-  .side-wrap {
+  .side-wrap,
+  .chat.is-side-collapsed .side-wrap {
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 40;
@@ -519,6 +787,9 @@ onMounted(async () => {
     box-shadow: var(--e-3);
   }
   .chat.is-drawer-open .side-wrap { transform: none; }
+  .ink-trail { display: none; }
+  /* 抽屉里给关闭按钮让位 */
+  .side-wrap :deep(.head) { padding-right: 44px; }
 
   .scrim {
     display: block;
@@ -537,12 +808,12 @@ onMounted(async () => {
     align-items: center;
     justify-content: center;
     position: absolute;
-    top: 10px;
-    right: 10px;
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    min-height: 40px;
+    top: 8px;
+    right: 8px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
   }
   .drawer-close svg { width: 18px; height: 18px; }
@@ -557,17 +828,20 @@ onMounted(async () => {
 }
 
 @media (max-width: 767px) {
-  .topbar { gap: var(--s-2); padding: 0 var(--s-4); }
-  .user { display: none; }
+  .topbar { height: 44px; padding: 0 var(--s-3); }
   .banner,
-  .notice { margin: var(--s-2) var(--s-4) 0; }
-  .messages { padding: var(--s-4) var(--s-4) var(--s-1); }
-  .welcome { margin-top: 10vh; }
-  .welcome h2 { font-size: var(--fs-20); }
-  .composer-wrap { padding: var(--s-2) var(--s-4) 0; padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
+  .notice { margin: 0 var(--s-4); }
+  .messages { padding: var(--s-4) var(--s-4) var(--s-2); }
+  .welcome { margin-top: 8vh; }
+  .welcome-logo { width: 84px; }
+  .welcome-title img { width: min(300px, 88%); }
+  .composer-wrap { padding: var(--s-2) var(--s-3) 0; padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
+  .composer { padding: var(--s-2); }
   .composer .composer-input { font-size: var(--fs-16); }
   .composer-bar { flex-wrap: wrap; row-gap: var(--s-2); }
-  .composer-right { flex: 1 1 100%; flex-wrap: wrap; }
+  .composer-left { flex: 1 1 auto; }
+  .composer-right { flex: 0 0 auto; }
+  .icon-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

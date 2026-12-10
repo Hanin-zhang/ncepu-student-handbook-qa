@@ -27,23 +27,25 @@ function pick(id: string) {
 
 <template>
   <div ref="root" class="picker">
-    <button class="trigger" :disabled="disabled" :aria-expanded="open" @click="open = !open">
-      <span class="dot" aria-hidden="true" />
+    <button class="trigger" :disabled="disabled" :aria-expanded="open" aria-haspopup="listbox" @click="open = !open">
       <span class="label">{{ currentLabel }}</span>
-      <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <svg class="caret" :class="{ open }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <path d="M6 9l6 6 6-6" />
       </svg>
     </button>
-    <ul v-if="open" class="menu">
-      <li v-for="m in models" :key="m.id" :class="{ active: m.id === current }" @click="pick(m.id)">
-        <div class="menu-name">
-          <span>{{ m.displayName }}</span>
-          <span v-if="m.id === current" class="check" aria-hidden="true">✓</span>
-        </div>
-        <div class="menu-meta">
-          <span>{{ m.provider || 'provider 未标注' }}</span>
-          <span>{{ m.id }}</span>
-        </div>
+    <ul v-if="open" class="menu" role="listbox">
+      <li
+        v-for="m in models"
+        :key="m.id"
+        role="option"
+        :aria-selected="m.id === current"
+        :class="{ active: m.id === current }"
+        @click="pick(m.id)"
+      >
+        <span class="menu-name">{{ m.displayName }}</span>
+        <svg v-if="m.id === current" class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </svg>
       </li>
       <li v-if="!models.length" class="menu-empty">暂无可用模型</li>
     </ul>
@@ -55,46 +57,61 @@ function pick(id: string) {
 .trigger {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-2);
-  padding: 4px 8px;
+  gap: var(--s-1);
+  min-height: 30px;
+  padding: 2px 8px;
   border-color: transparent;
   background: transparent;
   color: var(--ink-2);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
 }
 .trigger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   border-color: transparent;
   color: var(--ink);
 }
-.dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--moss); }
-.caret { width: 12px; height: 12px; opacity: 0.6; }
+.label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.caret { width: 12px; height: 12px; flex: 0 0 12px; opacity: 0.55; transition: transform 160ms ease; }
+.caret.open { transform: rotate(180deg); }
 
 .menu {
   position: absolute;
   bottom: calc(100% + var(--s-2));
-  left: 0;
+  right: 0;
   z-index: 20;
-  min-width: 240px;
+  min-width: 190px;
   margin: 0;
   padding: var(--s-1);
   list-style: none;
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: var(--r-2);
-  box-shadow: var(--e-2);
+  border-radius: var(--r-3);
+  box-shadow: var(--e-3);
 }
-.menu li { padding: var(--s-2); border-radius: var(--r-1); cursor: pointer; }
-.menu li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.menu li.active { background: var(--brand-soft); }
-.menu-name {
+.menu li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-2);
+  gap: var(--s-3);
+  min-height: 34px;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-1);
   font-size: var(--fs-13);
+  color: var(--ink-2);
+  cursor: pointer;
 }
-.check { color: var(--moss); }
-.menu-meta { display: flex; flex-direction: column; font-size: var(--fs-12); color: var(--ink-2); }
+.menu li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.menu li.active { color: var(--ink); font-weight: 600; }
+.menu-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.check { width: 14px; height: 14px; flex: 0 0 14px; color: var(--moss); }
 .menu-empty { cursor: default; color: var(--ink-2); font-size: var(--fs-12); }
+
+@media (max-width: 767px) {
+  .trigger { min-height: 40px; }
+  .menu li { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret { transition: none; }
+}
 </style>

@@ -1,19 +1,40 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
-import { relativeTime } from '@/utils/format'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SessionItem } from '@/api/types'
 
-defineProps<{ sessions: SessionItem[]; activeId: string | null; loading: boolean }>()
+const props = defineProps<{
+  sessions: SessionItem[]
+  activeId: string | null
+  loading: boolean
+  /** 纯视觉：侧栏收成图标条 */
+  collapsed?: boolean
+}>()
 const emit = defineEmits<{
   (e: 'select', id: string): void
   (e: 'create'): void
   (e: 'remove', id: string): void
   (e: 'rename', id: string, title: string): void
+  (e: 'toggle-collapse'): void
 }>()
 
+const root = ref<HTMLElement | null>(null)
 const editingId = ref<string | null>(null)
 const draft = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
+
+/** 会话搜索：只在前端按标题过滤，不发请求。 */
+const searchOpen = ref(false)
+const keyword = ref('')
+const searchRef = ref<HTMLInputElement | null>(null)
+
+/** 置顶：纯前端标记，不落库、不调接口（刷新后恢复）。 */
+const pinned = ref<string[]>([])
+
+/** 三点菜单：固定定位，避免被列表滚动容器裁掉。 */
+const menuFor = ref<string | null>(null)
+const menuPos = ref({ top: 0, left: 0 })
+const MENU_W = 152
+const MENU_H = 138
 
 async function startRename(s: SessionItem) {
   editingId.value = s.sessionId
@@ -34,146 +55,562 @@ function commitRename() {
 function cancelRename() {
   editingId.value = null
 }
+
+async function openSearch() {
+  searchOpen.value = true
+  await nextTick()
+  searchRef.value?.focus()
+}
+
+function closeSearch() {
+  searchOpen.value = false
+  keyword.value = ''
+}
+
+function onSearchTool() {
+  if (searchOpen.value) {
+    closeSearch()
+    return
+  }
+  if (props.collapsed) emit('toggle-collapse')
+  openSearch()
+}
+
+function toggleMenu(id: string, e: MouseEvent) {
+  if (menuFor.value === id) {
+    menuFor.value = null
+    return
+  }
+  const btn = e.currentTarget as HTMLElement
+  const r = btn.getBoundingClientRect()
+  let left = r.right - MENU_W + 10
+  left = Math.max(8, Math.min(left, window.innerWidth - MENU_W - 8))
+  let top = r.bottom + 4
+  if (top + MENU_H > window.innerHeight - 8) top = Math.max(8, r.top - MENU_H - 4)
+  menuPos.value = { top, left }
+  menuFor.value = id
+}
+
+function findSession(id: string | null): SessionItem | undefined {
+  return id ? props.sessions.find((s) => s.sessionId === id) : undefined
+}
+
+function isPinned(id: string): boolean {
+  return pinned.value.includes(id)
+}
+
+function onMenuRename() {
+  const s = findSession(menuFor.value)
+  menuFor.value = null
+  if (s) startRename(s)
+}
+
+function onMenuPin() {
+  const id = menuFor.value
+  menuFor.value = null
+  if (!id) return
+  pinned.value = isPinned(id) ? pinned.value.filter((x) => x !== id) : [...pinned.value, id]
+}
+
+function onMenuRemove() {
+  const id = menuFor.value
+  menuFor.value = null
+  if (id) emit('remove', id)
+}
+
+function onDocPointer(e: MouseEvent) {
+  if (root.value && !root.value.contains(e.target as Node)) menuFor.value = null
+}
+function onDocKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') menuFor.value = null
+}
+onMounted(() => {
+  document.addEventListener('mousedown', onDocPointer)
+  document.addEventListener('keydown', onDocKey)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocPointer)
+  document.removeEventListener('keydown', onDocKey)
+})
+
+/** 标题悬浮滚动：只有溢出时才滚，位移量按实测宽度算。 */
+function onTitleEnter(e: MouseEvent) {
+  const box = e.currentTarget as HTMLElement
+  const inner = box.firstElementChild as HTMLElement | null
+  if (!inner) return
+  const over = inner.scrollWidth - box.clientWidth
+  if (over <= 2) return
+  inner.style.setProperty('--shift', `${-over}px`)
+  inner.style.setProperty('--dur', `${Math.max(3, over / 26)}s`)
+  inner.classList.add('is-scrolling')
+}
+function onTitleLeave(e: MouseEvent) {
+  const inner = (e.currentTarget as HTMLElement).firstElementChild
+  inner?.classList.remove('is-scrolling')
+}
+
+/** 时间分组：今天 / 昨天 / 7 天内 / 更早；置顶单列一组。 */
+const GROUPS = [
+  { key: 'today', label: '今天' },
+  { key: 'yesterday', label: '昨天' },
+  { key: 'week', label: '7 天内' },
+  { key: 'older', label: '更早' }
+] as const
+
+function bucketOf(iso: string | null | undefined): string {
+  const t = iso ? new Date(iso).getTime() : Number.NaN
+  if (Number.isNaN(t)) return 'older'
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const day = 86400000
+  if (t >= today) return 'today'
+  if (t >= today - day) return 'yesterday'
+  if (t >= today - 7 * day) return 'week'
+  return 'older'
+}
+
+const groups = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  const list = kw
+    ? props.sessions.filter((s) => (s.title || '新会话').toLowerCase().includes(kw))
+    : props.sessions
+  const out: { key: string; label: string; items: SessionItem[] }[] = []
+  const top = list.filter((s) => isPinned(s.sessionId))
+  if (top.length) out.push({ key: 'pinned', label: '置顶', items: top })
+  for (const g of GROUPS) {
+    const items = list.filter((s) => !isPinned(s.sessionId) && bucketOf(s.updatedAt) === g.key)
+    if (items.length) out.push({ key: g.key, label: g.label, items })
+  }
+  return out
+})
 </script>
 
 <template>
-  <aside class="side">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">册</span>
-      <span class="brand-text">
-        <span class="brand-name">华电手册</span>
-        <span class="brand-sub">学生手册问答</span>
-      </span>
+  <aside ref="root" class="side" :class="{ collapsed }">
+    <header class="head">
+      <div class="brand">
+        <img class="brand-logo" src="/logo-mark.png" alt="" aria-hidden="true" />
+        <span class="brand-text">
+          <span class="brand-name">华电手册</span>
+          <span class="brand-sub">学生手册问答</span>
+        </span>
+      </div>
+      <div class="tools">
+        <button
+          class="ghost tool"
+          :aria-label="searchOpen ? '关闭搜索' : '搜索会话'"
+          :aria-expanded="searchOpen"
+          @click="onSearchTool"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6" />
+            <path d="M20 20l-4.2-4.2" />
+          </svg>
+        </button>
+        <button
+          class="ghost tool tool-collapse"
+          :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="!collapsed"
+          @click="emit('toggle-collapse')"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="5" width="16" height="14" rx="2" />
+            <path d="M10 5v14" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div v-if="searchOpen" class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="6" />
+        <path d="M20 20l-4.2-4.2" />
+      </svg>
+      <input
+        ref="searchRef"
+        v-model="keyword"
+        class="search-input"
+        type="search"
+        placeholder="搜索会话标题"
+        aria-label="搜索会话标题"
+        @keydown.esc.prevent="closeSearch"
+      />
     </div>
 
-    <button class="primary new-btn" @click="emit('create')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-        <path d="M12 5v14M5 12h14" />
+    <button class="new-btn" :title="collapsed ? '新对话' : undefined" @click="emit('create')">
+      <svg class="brush-plus" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M4 11.9c2.9-.8 5.8-1 8.6-.9 2.9.1 5.5.1 7.4-.4-.9 1.4-3 2.2-5.8 2.2-3.5 0-7.1-.2-10.2-.9z" />
+        <path d="M12.6 3.6c.9 2.9 1 5.8.9 8.6-.1 3-.3 5.6-.8 8.2-.8-2.2-1.1-4.9-1.1-7.9 0-3.2.3-6.3 1-8.9z" />
       </svg>
-      <span>新对话</span>
+      <span class="lbl">新对话</span>
     </button>
 
     <div v-if="loading" class="side-tip">加载中…</div>
     <div v-else-if="!sessions.length" class="side-tip">还没有会话，提问会自动创建。</div>
+    <div v-else-if="!groups.length" class="side-tip">没有匹配的会话</div>
 
-    <ul v-else class="list">
-      <li
-        v-for="s in sessions"
-        :key="s.sessionId"
-        :class="{ active: s.sessionId === activeId }"
-        @click="emit('select', s.sessionId)"
-      >
-        <input
-          v-if="editingId === s.sessionId"
-          ref="inputRef"
-          v-model="draft"
-          class="title-input"
-          maxlength="128"
-          @click.stop
-          @keydown.enter.prevent="commitRename"
-          @keydown.esc.prevent="cancelRename"
-          @blur="commitRename"
-        />
-        <div v-else class="title" title="双击重命名" @dblclick.stop="startRename(s)">
-          {{ s.title || '新会话' }}
-        </div>
-        <div class="sub">
-          <span>{{ relativeTime(s.updatedAt) }}</span>
-          <span v-if="s.messageCount">{{ s.messageCount }} 条</span>
-        </div>
-        <button class="ghost del" title="删除会话" aria-label="删除会话" @click.stop="emit('remove', s.sessionId)">✕</button>
-      </li>
-    </ul>
+    <div v-else class="list">
+      <section v-for="g in groups" :key="g.key" class="group">
+        <h3 class="group-title">{{ g.label }}</h3>
+        <ul>
+          <li
+            v-for="s in g.items"
+            :key="s.sessionId"
+            :class="{ active: s.sessionId === activeId, pinned: isPinned(s.sessionId) }"
+            @click="emit('select', s.sessionId)"
+          >
+            <svg v-if="isPinned(s.sessionId)" class="pin-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 4h6l-1 6 3 3H7l3-3z" />
+              <path d="M12 13v7" />
+            </svg>
+            <input
+              v-if="editingId === s.sessionId"
+              ref="inputRef"
+              v-model="draft"
+              class="title-input"
+              maxlength="128"
+              @click.stop
+              @keydown.enter.prevent="commitRename"
+              @keydown.esc.prevent="cancelRename"
+              @blur="commitRename"
+            />
+            <div
+              v-else
+              class="title"
+              :title="s.title || '新会话'"
+              @dblclick.stop="startRename(s)"
+              @mouseenter="onTitleEnter"
+              @mouseleave="onTitleLeave"
+            >
+              <span class="title-inner">{{ s.title || '新会话' }}</span>
+            </div>
+            <button
+              class="ghost more"
+              aria-label="会话操作"
+              :aria-expanded="menuFor === s.sessionId"
+              @click.stop="toggleMenu(s.sessionId, $event)"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="6" cy="12" r="1.5" />
+                <circle cx="12" cy="12" r="1.5" />
+                <circle cx="18" cy="12" r="1.5" />
+              </svg>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <div
+      v-if="menuFor"
+      class="sess-menu"
+      role="menu"
+      :style="{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }"
+    >
+      <button class="ghost" role="menuitem" @click="onMenuRename">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20l1-4L16 5l3 3L8 19z" />
+          <path d="M14 7l3 3" />
+        </svg>
+        <span>重命名</span>
+      </button>
+      <button class="ghost" role="menuitem" @click="onMenuPin">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 4h6l-1 6 3 3H7l3-3z" />
+          <path d="M12 13v7" />
+        </svg>
+        <span>{{ isPinned(menuFor) ? '取消置顶' : '置顶' }}</span>
+      </button>
+      <span class="menu-sep" role="separator" />
+      <button class="ghost danger-text" role="menuitem" @click="onMenuRemove">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 7h14" />
+          <path d="M10 7V5h4v2" />
+          <path d="M7 7l1 12h8l1-12" />
+        </svg>
+        <span>删除</span>
+      </button>
+    </div>
   </aside>
 </template>
 
 <style scoped>
-.side { height: 100%; display: flex; flex-direction: column; padding: var(--s-3); }
+.side {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-3) var(--s-2) var(--s-2);
+}
 
-.brand { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-1) var(--s-3); }
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--moss) 38%, var(--rule));
-  border-radius: var(--r-1);
-  color: var(--moss);
-  font-family: var(--font-display);
-  font-size: var(--fs-16);
+/* 顶部：品牌弱化，工具按钮靠右 */
+.head { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-1) var(--s-3); }
+.brand { display: flex; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  object-fit: contain;
 }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
-.brand-name { font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; letter-spacing: 0.02em; }
-.brand-sub { font-size: var(--fs-12); color: var(--ink-2); }
+.brand-name {
+  font-family: var(--font-display);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+.brand-sub { font-size: var(--fs-12); letter-spacing: 0.04em; color: var(--ink-2); white-space: nowrap; }
 
-.new-btn {
+.tools { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.side .tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  color: var(--ink-2);
+}
+.tool svg { width: 16px; height: 16px; }
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 var(--s-1) var(--s-2);
+  padding: 0 var(--s-2);
+  min-height: 32px;
+  border: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+  border-radius: var(--r-1);
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  color: var(--ink-2);
+}
+.search svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.side .search-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-13);
+}
+.side .search-input:focus { outline: none; box-shadow: none; }
+
+/* 新对话：淡宣纸面 + 细墨绿边 + 内高光；hover 是墨绿晕染，active 轻微内缩 */
+.side .new-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--s-2);
-  width: 100%;
-  margin-bottom: var(--s-3);
+  width: calc(100% - var(--s-2));
+  margin: 0 var(--s-1) var(--s-3);
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--moss) 32%, var(--rule));
+  border-radius: var(--r-2);
+  background: linear-gradient(180deg, #fdfcf8 0%, var(--surface) 58%, color-mix(in srgb, var(--ink) 2.5%, var(--surface)) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 16px -14px color-mix(in srgb, var(--moss) 60%, transparent);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--fs-15);
+  letter-spacing: 0.14em;
 }
-.new-btn svg { width: 16px; height: 16px; }
+.side .new-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fdfcf8 0%, var(--surface) 58%, color-mix(in srgb, var(--ink) 2.5%, var(--surface)) 100%);
+  border-color: color-mix(in srgb, var(--moss) 32%, var(--rule));
+  color: var(--ink);
+}
+.side .new-btn::before,
+.side .new-btn::after {
+  content: '';
+  position: absolute;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+.side .new-btn::before {
+  inset: 0;
+  background: radial-gradient(
+    130% 150% at 28% 0%,
+    color-mix(in srgb, var(--moss) 15%, transparent) 0%,
+    color-mix(in srgb, var(--moss) 7%, transparent) 52%,
+    transparent 100%
+  );
+}
+.side .new-btn::after {
+  inset: -1px;
+  border: 1px solid color-mix(in srgb, var(--moss) 62%, transparent);
+  box-shadow: 0 12px 24px -16px color-mix(in srgb, var(--moss) 75%, transparent);
+}
+.side .new-btn:hover:not(:disabled)::before,
+.side .new-btn:hover:not(:disabled)::after,
+.side .new-btn:focus-visible::before,
+.side .new-btn:focus-visible::after { opacity: 1; }
+.side .new-btn:active:not(:disabled) { transform: scale(0.985); }
+.new-btn .lbl { position: relative; transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1); }
+.new-btn:hover:not(:disabled) .lbl { transform: translateX(3px); }
+.brush-plus { position: relative; width: 18px; height: 18px; flex: 0 0 18px; color: var(--moss); }
 
-.side-tip { padding: var(--s-2) var(--s-1); font-size: var(--fs-12); color: var(--ink-2); }
+.side-tip { padding: var(--s-2) var(--s-2); font-size: var(--fs-12); color: var(--ink-2); }
 
-.list {
-  list-style: none;
+.list { flex: 1; min-height: 0; overflow-y: auto; }
+.group + .group { margin-top: var(--s-3); }
+.group-title {
   margin: 0;
-  padding: 0;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  padding: 0 var(--s-3) var(--s-1);
+  font-family: var(--font-display);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: color-mix(in srgb, var(--ink-2) 80%, var(--paper));
 }
-.list li {
+.group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.group li {
   position: relative;
-  padding: var(--s-2) var(--s-8) var(--s-2) var(--s-3);
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 34px;
+  padding: 0 var(--s-2) 0 var(--s-3);
   border-radius: var(--r-1);
   cursor: pointer;
 }
-.list li::before {
+.group li::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 10px;
-  bottom: 10px;
+  top: 8px;
+  bottom: 8px;
   width: 2px;
-  border-radius: 1px;
   background: transparent;
 }
-.list li:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.list li.active::before { background: var(--moss); }
-.list li.active .title { font-weight: 600; color: var(--ink); }
+.group li:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.group li.active::before { background: var(--moss); }
+.group li.active .title { font-weight: 600; color: var(--ink); }
 
-.title { font-size: var(--fs-13); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pin-mark { width: 12px; height: 12px; flex: 0 0 12px; color: var(--moss); opacity: 0.85; }
+
+.title { flex: 1; min-width: 0; overflow: hidden; font-size: var(--fs-13); color: var(--ink-2); }
+/* 未悬浮：正常省略号；悬浮且溢出：整行缓慢横向滚动 */
+.title-inner { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-inner.is-scrolling {
+  display: inline-block;
+  overflow: visible;
+  animation: title-scroll var(--dur, 6s) linear 0.5s infinite alternate;
+}
+@keyframes title-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--shift, -40px)); }
+}
 .title-input { width: 100%; font-size: var(--fs-13); }
-.sub { display: flex; gap: var(--s-2); margin-top: 2px; font-size: var(--fs-12); color: var(--ink-2); }
 
-.del {
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+.side .more {
+  flex: 0 0 24px;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
   padding: 0;
+  border-radius: var(--r-1);
+  color: var(--ink-2);
   opacity: 0;
 }
-.list li:hover .del,
-.list li:focus-within .del { opacity: 1; }
+.side .more svg { width: 14px; height: 14px; }
+.group li:hover .more,
+.group li:focus-within .more,
+.side .more[aria-expanded='true'] { opacity: 1; }
+
+/* 三点菜单：宣纸淡底 + 细墨绿分割线 */
+.sess-menu {
+  position: fixed;
+  z-index: 60;
+  width: 152px;
+  padding: var(--s-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--moss) 20%, var(--rule));
+  border-radius: var(--r-3);
+  box-shadow: var(--e-3);
+  animation: menu-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.side .sess-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--s-2);
+  font-size: var(--fs-13);
+  text-align: left;
+}
+.sess-menu svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.side .sess-menu .danger-text { color: var(--danger); }
+.side .sess-menu .danger-text:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+.menu-sep {
+  height: 1px;
+  margin: 3px var(--s-2);
+  background: color-mix(in srgb, var(--moss) 16%, transparent);
+}
 
 @media (hover: none) {
-  .del { opacity: 1; }
+  .side .more { opacity: 1; }
 }
+
+/* 收起态：只剩图标条 */
+.side.collapsed { padding: var(--s-3) 0 var(--s-2); align-items: center; }
+.side.collapsed .head { flex-direction: column; gap: var(--s-2); padding: 0 0 var(--s-3); }
+.side.collapsed .brand { flex: none; justify-content: center; }
+.side.collapsed .brand-text { display: none; }
+.side.collapsed .tools { flex-direction: column; }
+.side.collapsed .search,
+.side.collapsed .list,
+.side.collapsed .side-tip,
+.side.collapsed .lbl { display: none; }
+.side.collapsed .new-btn { width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; margin: 0; }
+
+@media (max-width: 1023px) {
+  /* 抽屉形态始终展开，收起按钮让位给抽屉关闭按钮 */
+  .tool-collapse { display: none; }
+  .side.collapsed { padding: var(--s-3) var(--s-2) var(--s-2); align-items: stretch; }
+  .side.collapsed .head { flex-direction: row; padding: 0 var(--s-1) var(--s-3); }
+  .side.collapsed .brand { flex: 1; justify-content: flex-start; }
+  .side.collapsed .brand-text { display: flex; }
+  .side.collapsed .tools { flex-direction: row; }
+  .side.collapsed .search { display: flex; }
+  .side.collapsed .list { display: block; }
+  .side.collapsed .side-tip { display: block; }
+  .side.collapsed .lbl { display: inline; }
+  .side.collapsed .new-btn { width: calc(100% - var(--s-2)); min-width: 0; height: auto; min-height: 38px; padding: 6px 12px; margin: 0 var(--s-1) var(--s-3); }
+}
+
 @media (max-width: 767px) {
-  .list li { padding-top: var(--s-3); padding-bottom: var(--s-3); padding-right: var(--s-12); }
-  .del { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .group li { min-height: 44px; padding-right: var(--s-2); }
+  .side .more { flex-basis: 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .side .tool { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .search { min-height: 44px; }
+  .side .search-input { min-height: 42px; font-size: var(--fs-16); }
+  .sess-menu button { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-inner.is-scrolling { animation: none; }
+  .side .sess-menu { animation: none; }
+  .new-btn .lbl,
+  .side .new-btn::before,
+  .side .new-btn::after { transition: none; }
 }
 </style>

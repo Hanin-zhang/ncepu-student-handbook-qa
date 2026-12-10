@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import UserMenu from '@/components/UserMenu.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -108,6 +109,10 @@ async function onLogout() {
           <span class="nav-label">去问答页</span>
         </RouterLink>
       </div>
+
+      <div class="sider-me">
+        <UserMenu :name="displayName" :compact="collapsed" @logout="onLogout" />
+      </div>
     </aside>
 
     <div class="main">
@@ -118,10 +123,6 @@ async function onLogout() {
           </svg>
         </button>
         <span class="crumb">管理后台</span>
-        <div class="topbar-right">
-          <span class="user">{{ displayName }}</span>
-          <button class="ghost" @click="onLogout">退出</button>
-        </div>
       </header>
       <main class="content" data-reveal>
         <RouterView />
@@ -138,8 +139,8 @@ async function onLogout() {
   flex: 0 0 216px;
   display: flex;
   flex-direction: column;
-  background: var(--paper);
-  border-right: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  border-right: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
 }
 .shell.collapsed .sider { width: 64px; flex-basis: 64px; }
 
@@ -186,7 +187,9 @@ nav a.active .ic { color: var(--moss); }
 .shell.collapsed nav a { justify-content: center; padding: 0; }
 .shell.collapsed .nav-label { display: none; }
 
-.sider-foot { display: flex; flex-direction: column; gap: 2px; padding: var(--s-2); border-top: 1px solid var(--rule); }
+.sider-foot { display: flex; flex-direction: column; gap: 2px; padding: var(--s-2); border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.sider-me { padding: var(--s-2); border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.shell.collapsed .sider-me { padding: var(--s-2) 0; }
 .foot-btn {
   display: flex;
   align-items: center;
@@ -211,18 +214,20 @@ nav a.active .ic { color: var(--moss); }
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  height: 56px;
+  height: 48px;
   padding: 0 var(--s-6);
-  border-bottom: 1px solid var(--rule);
 }
 .menu-toggle { display: none; align-items: center; justify-content: center; padding: 0; }
 .menu-toggle svg { width: 20px; height: 20px; }
 .crumb { display: none; font-size: var(--fs-13); color: var(--ink-2); }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
-.user { font-size: var(--fs-13); color: var(--ink-2); }
 .content { flex: 1; min-height: 0; overflow-y: auto; }
 
 .scrim { display: none; }
+
+/* 桌面端顶栏没有内容（用户信息在侧栏底部），只在窄屏留菜单按钮 */
+@media (min-width: 1024px) {
+  .topbar { display: none; }
+}
 
 @media (max-width: 1023px) {
   .shell { height: 100dvh; }
@@ -269,7 +274,7 @@ nav a.active .ic { color: var(--moss); }
 }
 
 @media (max-width: 767px) {
-  .user { display: none; }
+  .topbar { padding: 0 var(--s-4); }
 }
 
 @media (prefers-reduced-motion: reduce) {

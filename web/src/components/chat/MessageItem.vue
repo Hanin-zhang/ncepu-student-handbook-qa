@@ -33,7 +33,13 @@ const REFUSAL_LABEL: Record<string, string> = {
 
 <template>
   <div class="msg" :class="message.role === 'USER' ? 'mine' : 'theirs'">
-    <div v-if="message.role === 'ASSISTANT'" class="avatar assistant" aria-hidden="true">册</div>
+    <img
+      v-if="message.role === 'ASSISTANT'"
+      class="avatar assistant"
+      src="/logo-mark.png"
+      alt=""
+      aria-hidden="true"
+    />
 
     <div class="bubble">
       <template v-if="message.role === 'ASSISTANT' && message.status === 'REFUSED'">
@@ -77,26 +83,33 @@ const REFUSAL_LABEL: Record<string, string> = {
 .msg.mine .avatar { order: -1; }
 
 .avatar {
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   border: 1px solid var(--rule);
-  border-radius: 50%;
+  border-radius: var(--r-1);
   font-family: var(--font-display);
   font-size: var(--fs-13);
   line-height: 1;
 }
-.avatar.assistant { color: var(--moss); background: var(--brand-soft); border-color: color-mix(in srgb, var(--moss) 20%, var(--rule)); }
+.avatar.assistant {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: none;
+  border-color: transparent;
+}
 .avatar.me { color: var(--ink-2); background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
 
 .bubble { min-width: 0; max-width: min(720px, 100%); }
-.msg.theirs .bubble { padding-top: 2px; }
+.msg.theirs .bubble { max-width: 100%; padding-top: 2px; }
 .msg.mine .bubble {
   max-width: min(560px, 100%);
   padding: 10px 14px;
-  background: color-mix(in srgb, var(--moss) 8%, var(--surface));
+  background: color-mix(in srgb, var(--moss) 7%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--moss) 14%, var(--rule));
   border-radius: var(--r-2) var(--r-2) var(--r-2) var(--r-1);
 }
