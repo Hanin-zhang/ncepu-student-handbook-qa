@@ -1,3 +1,6 @@
+# ⚠️ 本地开发用：只起 MySQL，方便本机跑 java-service。
+# 生产/双机部署请用 deploy/multi-host/java/docker-compose.yml（内含 mysql + java-app + web/nginx）。
+#
 # P01 骨架：Java 侧依赖的 MySQL。
 #
 # 说明：

@@ -1,3 +1,6 @@
+# ⚠️ 本地开发用：只起 Qdrant，方便本机跑 python-rag。
+# 生产/双机部署请用 deploy/multi-host/python/docker-compose.yml（内含 qdrant + rag-service）。
+#
 # P01 骨架：Python 侧依赖的 Qdrant。
 #
 # 说明：
