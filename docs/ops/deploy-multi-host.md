@@ -41,7 +41,7 @@ sudo apt-get update && sudo apt-get install -y docker.io docker-compose-plugin r
 sudo usermod -aG docker "$USER"     # 重新登录生效
 ```
 
-目录约定（CI 会自动 `mkdir -p` 并同步 compose）：
+目录约定（**必须手工创建**；CI 只往里同步文件，目录不存在会直接失败）：
 
 ```
 /opt/student-rag/

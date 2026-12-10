@@ -1,5 +1,5 @@
 name: rsync-deploy
-description: 用 SSH key 把目录/文件同步到远端（自动建目录；剔除用户数据）
+description: 用 SSH key 把目录/文件同步到远端（只增改，不删除；目标目录必须事先存在）
 inputs:
   host: { required: true }
   user: { required: true }
@@ -50,14 +50,20 @@ runs:
         } >> "$GITHUB_ENV"
         echo "目标：${USER_NAME}@${HOST}:${PORT}"
 
-    - name: 建目标目录
+    - name: 检查目标目录（不自动创建）
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" -o BatchMode=yes \
-          "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$TARGET'"
+        # 故意不 mkdir：配置目录由人工准备，CI 只负责往里放文件。
+        # 自动创建 + --delete 曾经把服务器上的 .env 删过一次，这里不再给机会。
+        if ! ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" -o BatchMode=yes \
+             "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$TARGET'"; then
+          echo "::error::目标目录不存在：$TARGET"
+          echo "::error::请先在服务器上创建该目录，并在其中放好 .env 与证书（见 docs/ops/single-host-trial.md）"
+          exit 1
+        fi
 
     - name: rsync
       shell: bash
@@ -66,9 +72,8 @@ runs:
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        DELETE_FLAG=""
-        [[ "$SOURCE" == */ ]] && DELETE_FLAG="--delete"
-        rsync -az $DELETE_FLAG \
+        # 只同步、不删除：--delete 会把目标目录里源目录没有的东西（.env、certs、storage）清掉
+        rsync -az \
           --exclude='.env' --exclude='certs' --exclude='storage' --exclude='db' \
           -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT -o BatchMode=yes" \
           "$SOURCE" "$DEPLOY_USER@$DEPLOY_HOST:$TARGET"

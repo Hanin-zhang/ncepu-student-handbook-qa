@@ -142,6 +142,7 @@ jobs:
           script: |
             set -euo pipefail
             cd /opt/student-rag/python
+            [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/python/.env（CI 不生成配置）"; exit 1; }
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             export RAG_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-python:sha-${{ github.sha }}"
             docker compose pull rag-service
@@ -215,6 +216,7 @@ jobs:
           script: |
             set -euo pipefail
             cd /opt/student-rag/java
+            [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/java/.env（CI 不生成配置）"; exit 1; }
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
             export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
