@@ -29,6 +29,10 @@ sudo usermod -aG docker "$USER"
 newgrp docker          # 或退出重新登录
 
 # 2) 目录
+<<<<<<< HEAD
+# 必须手工创建：CI 只同步文件，目录不存在会直接失败（不再自动 mkdir）
+=======
+>>>>>>> 2885bf70aaca5b73b0d827b89bf94dfd6b3ab4fb
 sudo mkdir -p /opt/student-rag/{python,java}/{certs,storage}
 sudo chown -R "$USER":"$USER" /opt/student-rag
 # 容器内是非 root（python=10002 / java=10001），挂载目录要可写
