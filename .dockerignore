@@ -10,6 +10,8 @@ node_modules
 **/target
 **/dist
 python-rag/.venv
+# proto 桩代码在镜像构建时由 proto/ 现场生成，不把宿主机产物带进上下文
+python-rag/app/grpc_gen/*.py
 **/__pycache__
 **/*.pyc
 docs

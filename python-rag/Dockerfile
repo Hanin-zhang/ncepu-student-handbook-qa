@@ -1,5 +1,6 @@
 # Python RAG 服务镜像
 # 构建上下文 = 仓库根（需要 config/models.yaml 与 proto/）
+# 注意：proto 桩代码被 .gitignore 排除、不入库，必须在镜像内现场生成。
 FROM python:3.11-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai
 WORKDIR /app
@@ -13,6 +14,17 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY python-rag/app /app/app
 COPY config /app/config
+
+# proto 桩代码（rag_service_pb2*.py）不在 git 里，必须在构建时由 proto/ 现场生成。
+# 目录结构、参数与 python-rag/Makefile 的 proto 目标保持一致；用同一个
+# requirements.txt 里的 grpcio-tools 生成，protoc 版本天然与本地一致（25.1）。
+COPY proto /tmp/proto
+RUN mkdir -p /app/app/grpc_gen \
+    && python -m grpc_tools.protoc -I/tmp/proto \
+         --python_out=/app/app/grpc_gen \
+         --grpc_python_out=/app/app/grpc_gen \
+         /tmp/proto/rag_service.proto \
+    && rm -rf /tmp/proto
 
 # 非 root
 RUN useradd -r -u 10002 -m raguser && chown -R raguser:raguser /app
