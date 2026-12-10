@@ -40,31 +40,48 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <h1 class="page-title">问答日志</h1>
-      <span class="page-sub">一条记录 = 一次回答；ERROR 含用户主动中止</span>
+      <span class="page-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6M12 7.6v.4" />
+        </svg>
+        一条记录 = 一次回答；ERROR 含用户主动中止
+      </span>
     </div>
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
 
     <div class="filters">
-      <select v-model="filters.refused" @change="applyFilters">
-        <option value="">全部</option>
-        <option value="true">仅拒答</option>
-        <option value="false">仅未拒答</option>
-      </select>
-      <input v-model="filters.userId" placeholder="用户 ID" aria-label="用户 ID" />
-      <div class="range">
-        <input v-model="filters.from" type="date" aria-label="起始日期" />
-        <span class="muted">至</span>
-        <input v-model="filters.to" type="date" aria-label="结束日期" />
+      <div class="filter-conds">
+        <select v-model="filters.refused" aria-label="按拒答筛选" @change="applyFilters">
+          <option value="">全部</option>
+          <option value="true">仅拒答</option>
+          <option value="false">仅未拒答</option>
+        </select>
+        <input v-model="filters.userId" placeholder="用户 ID" aria-label="用户 ID" />
+        <div class="range">
+          <input v-model="filters.from" type="date" aria-label="起始日期" />
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12h15M14 7l5 5-5 5" />
+          </svg>
+          <input v-model="filters.to" type="date" aria-label="结束日期" />
+        </div>
       </div>
-      <button class="primary" @click="applyFilters">查询</button>
-      <button @click="filters.refused = ''; filters.userId = ''; filters.from = ''; filters.to = ''; applyFilters()">重置</button>
+      <span class="filter-sep" aria-hidden="true" />
+      <div class="filter-actions">
+        <button class="primary" @click="applyFilters">查询</button>
+        <button @click="filters.refused = ''; filters.userId = ''; filters.from = ''; filters.to = ''; applyFilters()">重置</button>
+      </div>
     </div>
 
     <section class="sheet">
-      <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有日志" />
+      <EmptyState
+        v-if="!paged.items.value.length && !paged.loading.value"
+        text="没有匹配的日志"
+        hint="换个筛选条件或时间范围再试"
+      />
       <div v-else class="table-scroll">
-        <table class="records">
+        <table class="records compact">
           <thead>
             <tr><th>时间</th><th>用户</th><th>问题</th><th>状态</th><th>拒答</th><th>耗时</th><th>trace</th></tr>
           </thead>
@@ -74,16 +91,30 @@ onMounted(load)
               <td data-label="用户" class="nowrap">{{ l.username ?? `uid:${l.userId}` }}</td>
               <td data-label="问题" class="td-wrap">{{ l.question ?? '（提问缺失）' }}</td>
               <td data-label="状态"><span class="tag" :class="STATUS_TAG[l.status] ?? ''">{{ l.status }}</span></td>
-              <td data-label="拒答">{{ l.refused ? '是' : '否' }}</td>
-              <td data-label="耗时" class="nowrap">{{ l.latencyMs != null ? `${l.latencyMs} ms` : '-' }}</td>
-              <td data-label="trace" class="td-mono">{{ l.traceId }}</td>
+              <td data-label="拒答">
+                <span v-if="l.refused">是</span>
+                <span v-else class="dash">否</span>
+              </td>
+              <td data-label="耗时" class="nowrap">
+                <span v-if="l.latencyMs != null">{{ l.latencyMs }} ms</span>
+                <span v-else class="dash">–</span>
+              </td>
+              <td data-label="trace" class="td-mono">
+                <span v-if="l.traceId">{{ l.traceId }}</span>
+                <span v-else class="dash">–</span>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="sheet-foot">
-        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-          @change="(p) => { paged.page.value = p; load() }" />
+        <PaginationBar
+          :total="paged.total.value"
+          :page="paged.page.value"
+          :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }"
+          @size-change="(s) => { paged.setSize(s); load() }"
+        />
       </div>
     </section>
   </div>

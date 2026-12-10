@@ -293,7 +293,6 @@ tbody tr:hover { background: var(--bg-soft); }
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: var(--r-1);
-  overflow: hidden;
 }
 .app-surface .sheet + .sheet { margin-top: var(--s-4); }
 .app-surface .sheet-head {
@@ -304,8 +303,14 @@ tbody tr:hover { background: var(--bg-soft); }
   padding: var(--s-3) var(--s-4);
   border-bottom: 1px solid var(--rule);
 }
-.app-surface .sheet-foot { padding: var(--s-3) var(--s-4); }
-.app-surface .sheet-foot:has(.pager) { border-top: 1px solid var(--rule); }
+/* 分页条吸在表格容器底部，长列表不用滚到底才看得到 */
+.app-surface .sheet-foot { padding: var(--s-3) var(--s-4); background: var(--surface); }
+.app-surface .sheet-foot:has(.pager) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top: 1px solid var(--rule);
+}
 .app-surface .sheet-foot:not(:has(.pager)) { display: none; }
 .app-surface .card {
   background: var(--surface);
@@ -347,6 +352,45 @@ tbody tr:hover { background: var(--bg-soft); }
   gap: var(--s-2);
   margin-bottom: var(--s-4);
 }
+/* 筛选栏：条件一组、操作按钮一组，中间一条淡墨分割线 */
+.app-surface .filter-conds,
+.app-surface .filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.app-surface .filter-sep {
+  width: 1px;
+  align-self: stretch;
+  min-height: 20px;
+  margin: 0 var(--s-2);
+  background: color-mix(in srgb, var(--rule) 70%, transparent);
+}
+.app-surface .range { display: inline-flex; align-items: center; gap: var(--s-2); }
+.app-surface .range svg { width: 14px; height: 14px; flex: 0 0 14px; color: var(--ink-2); }
+
+/* 页头说明：带图标的提示签，约束性说明不再是一行容易被忽略的灰字 */
+.app-surface .page-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--rule) 80%, transparent);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+.app-surface .page-note svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--moss); }
+
+/* 日志类表格用紧凑行高，单屏多放几行 */
+.app-surface table.compact td { padding: 6px 12px; }
+.app-surface table.compact th { padding: 8px 12px; }
+/* 空值占位再淡一档，不和真实数据抢视线 */
+.app-surface .dash { color: color-mix(in srgb, var(--ink-2) 50%, transparent); }
+.app-surface .col-actions { width: 1%; white-space: nowrap; }
 .app-surface .field {
   display: flex;
   flex-direction: column;
@@ -377,6 +421,9 @@ tbody tr:hover { background: var(--bg-soft); }
 @media (max-width: 767px) {
   .app-surface .page { padding: var(--s-4) var(--s-4) var(--s-8); }
   .app-surface .page-head { flex-direction: column; align-items: flex-start; gap: var(--s-1); }
+  .app-surface .filter-sep { display: none; }
+  .app-surface .filter-conds,
+  .app-surface .filter-actions { width: 100%; }
   .app-surface button { min-height: 44px; min-width: 44px; }
   .app-surface input,
   .app-surface select,

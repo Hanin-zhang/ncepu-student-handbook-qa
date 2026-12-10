@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { ApiError, request } from '@/api/client'
 import type { AggregateHealth, SelfHealth } from '@/api/types'
 
@@ -33,12 +34,23 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <h1 class="page-title">系统健康</h1>
-      <span class="page-sub">依赖不可用时仍返回 200，状态为 DEGRADED</span>
+      <span class="page-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6M12 7.6v.4" />
+        </svg>
+        依赖不可用时仍返回 200，状态为 DEGRADED
+      </span>
     </div>
 
     <div class="filters">
-      <label class="check"><input v-model="deep" type="checkbox" @change="load" /> 深度探测（deep）</label>
-      <button @click="load" :disabled="loading">{{ loading ? '刷新中…' : '刷新' }}</button>
+      <div class="filter-conds">
+        <label class="check"><input v-model="deep" type="checkbox" @change="load" /> 深度探测（deep）</label>
+      </div>
+      <span class="filter-sep" aria-hidden="true" />
+      <div class="filter-actions">
+        <button @click="load" :disabled="loading">{{ loading ? '刷新中…' : '刷新' }}</button>
+      </div>
     </div>
 
     <div v-if="error" class="err">{{ error }}</div>
@@ -83,9 +95,11 @@ onMounted(load)
       <div class="sheet-head">
         <strong>依赖明细</strong>
       </div>
-      <div v-if="!health?.dependencies.length" class="dep-empty">
-        Python 侧尚未上报依赖（HealthCheck 未实现探活），Qdrant / LLM 细粒度状态暂不可见。
-      </div>
+      <EmptyState
+        v-if="!health?.dependencies.length"
+        text="暂无依赖明细"
+        hint="Python 侧尚未上报依赖（HealthCheck 未实现探活），Qdrant / LLM 细粒度状态暂不可见"
+      />
       <div v-else class="table-scroll">
         <table class="records">
           <thead><tr><th>依赖</th><th>状态</th><th>详情</th><th>耗时</th></tr></thead>

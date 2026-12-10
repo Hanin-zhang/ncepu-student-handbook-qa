@@ -44,7 +44,7 @@ async function onLogout() {
 
     <aside class="sider">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">册</span>
+        <img class="brand-logo" src="/logo-mark.png" alt="" aria-hidden="true" />
         <span class="brand-text">
           <span class="brand-name">华电手册</span>
           <span class="brand-sub">管理后台</span>
@@ -145,17 +145,11 @@ async function onLogout() {
 .shell.collapsed .sider { width: 64px; flex-basis: 64px; }
 
 .brand { display: flex; align-items: center; gap: var(--s-3); min-height: 64px; padding: var(--s-3) var(--s-4); }
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--moss) 38%, var(--rule));
-  border-radius: var(--r-1);
-  color: var(--moss);
-  font-family: var(--font-display);
-  font-size: var(--fs-16);
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  object-fit: contain;
 }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-name { font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }

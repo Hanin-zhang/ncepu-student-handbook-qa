@@ -103,7 +103,13 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <h1 class="page-title">违禁词</h1>
-      <span class="page-sub">停用与删除同样立即生效，优先用停用以保留记录</span>
+      <span class="page-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6M12 7.6v.4" />
+        </svg>
+        停用与删除同样立即生效，优先用停用以保留记录
+      </span>
     </div>
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
@@ -132,20 +138,32 @@ onMounted(load)
     </section>
 
     <div class="filters">
-      <select v-model="enabledFilter" @change="paged.resetPage(); load()">
-        <option value="">全部</option>
-        <option value="true">仅启用</option>
-        <option value="false">仅停用</option>
-      </select>
-      <button @click="load">刷新</button>
+      <div class="filter-conds">
+        <select v-model="enabledFilter" aria-label="按启用状态筛选" @change="paged.resetPage(); load()">
+          <option value="">全部</option>
+          <option value="true">仅启用</option>
+          <option value="false">仅停用</option>
+        </select>
+      </div>
+      <span class="filter-sep" aria-hidden="true" />
+      <div class="filter-actions">
+        <button @click="load">刷新</button>
+      </div>
     </div>
 
     <section class="sheet">
-      <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有词条" />
+      <EmptyState
+        v-if="!paged.items.value.length && !paged.loading.value"
+        text="还没有词条"
+        hint="用上方的表单新增第一条；也可以先切到「全部」看看是不是被筛选条件挡住了"
+      />
       <div v-else class="table-scroll">
         <table class="records">
           <thead>
-            <tr><th>ID</th><th>词条</th><th>作用域</th><th>匹配</th><th>状态</th><th>更新时间</th><th></th></tr>
+            <tr>
+              <th>ID</th><th>词条</th><th>作用域</th><th>匹配</th><th>状态</th><th>更新时间</th>
+              <th class="col-actions">操作</th>
+            </tr>
           </thead>
           <tbody>
             <tr v-for="w in paged.items.value" :key="w.id">
@@ -155,7 +173,7 @@ onMounted(load)
               <td data-label="匹配" class="muted">{{ w.matchType }}</td>
               <td data-label="状态"><span class="tag" :class="w.enabled ? 'ok' : 'warn'">{{ w.enabled ? '启用' : '停用' }}</span></td>
               <td data-label="更新时间" class="nowrap">{{ formatTime(w.updatedAt) }}</td>
-              <td data-label="操作" class="nowrap">
+              <td data-label="操作" class="nowrap col-actions">
                 <button class="ghost" @click="startEdit(w)">编辑</button>
                 <button class="ghost" @click="toggle(w)">{{ w.enabled ? '停用' : '启用' }}</button>
                 <button class="ghost danger" @click="remove(w)">删除</button>
@@ -165,8 +183,13 @@ onMounted(load)
         </table>
       </div>
       <div class="sheet-foot">
-        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-          @change="(p) => { paged.page.value = p; load() }" />
+        <PaginationBar
+          :total="paged.total.value"
+          :page="paged.page.value"
+          :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }"
+          @size-change="(s) => { paged.setSize(s); load() }"
+        />
       </div>
     </section>
   </div>

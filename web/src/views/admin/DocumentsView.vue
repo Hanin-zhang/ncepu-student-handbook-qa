@@ -115,7 +115,13 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <h1 class="page-title">文档管理</h1>
-      <span class="page-sub">一期不做删除；列表按创建时间倒序</span>
+      <span class="page-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6M12 7.6v.4" />
+        </svg>
+        一期不做删除；列表按创建时间倒序
+      </span>
     </div>
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
@@ -146,20 +152,30 @@ onMounted(load)
     </section>
 
     <div class="filters">
-      <select v-model="status" @change="onStatusChange">
-        <option value="">全部状态</option>
-        <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-      </select>
-      <button @click="load">刷新</button>
+      <div class="filter-conds">
+        <select v-model="status" aria-label="按状态筛选" @change="onStatusChange">
+          <option value="">全部状态</option>
+          <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+        </select>
+      </div>
+      <span class="filter-sep" aria-hidden="true" />
+      <div class="filter-actions">
+        <button @click="load">刷新</button>
+      </div>
     </div>
 
     <section class="sheet">
-      <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有文档" hint="先上传一份 .md" />
+      <EmptyState
+        v-if="!paged.items.value.length && !paged.loading.value"
+        text="还没有文档"
+        hint="用上方的上传区传一份 .md / .txt 试试"
+      />
       <div v-else class="table-scroll">
         <table class="records">
           <thead>
             <tr>
-              <th>文件名</th><th>标题</th><th>版本</th><th>状态</th><th>分块</th><th>大小</th><th>创建时间</th><th></th>
+              <th>文件名</th><th>标题</th><th>版本</th><th>状态</th><th>分块</th><th>大小</th><th>创建时间</th>
+              <th class="col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -174,14 +190,21 @@ onMounted(load)
               <td data-label="分块">{{ d.chunkCount }}</td>
               <td data-label="大小" class="nowrap">{{ formatBytes(d.sizeBytes) }}</td>
               <td data-label="创建时间" class="nowrap">{{ formatTime(d.createdAt) }}</td>
-              <td data-label="操作" class="nowrap"><button class="ghost" @click="openDetail(d.docId)">详情</button></td>
+              <td data-label="操作" class="nowrap col-actions">
+                <button class="ghost" @click="openDetail(d.docId)">详情</button>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="sheet-foot">
-        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-          @change="(p) => { paged.page.value = p; load() }" />
+        <PaginationBar
+          :total="paged.total.value"
+          :page="paged.page.value"
+          :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }"
+          @size-change="(s) => { paged.setSize(s); load() }"
+        />
       </div>
     </section>
 
