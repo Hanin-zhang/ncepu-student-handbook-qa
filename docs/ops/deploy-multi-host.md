@@ -121,8 +121,12 @@ titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线�
 
 ### 3.2 Environments
 
-建议建 `production-python` / `production-java` 两个 Environment，
-在 Environment 里加“Required reviewers”，这样 tag 触发也需要人工点一次批准。
+建议建**一个** `production` Environment（两个 job 都引用它），在里面加“Required reviewers”，
+这样 tag 触发也需要人工点一次批准。
+
+> ⚠️ 环境级 Secret 只在**声明了同名 Environment** 的 job 里可见。
+> 如果 Secrets 填在 `production` 下，workflow 就必须写 `environment: production`；
+> 写成 `production-java` 会全部取不到值（表现为 `SSH_KEY`/`HOST` 为空、20ms 失败）。
 
 ## 4. 部署流程
 

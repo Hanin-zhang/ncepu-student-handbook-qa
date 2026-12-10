@@ -37,10 +37,13 @@ services:
       JAVA_DB_USER: ${JAVA_DB_USER}
       JAVA_DB_PASSWORD: ${JAVA_DB_PASSWORD}
       TITLE_BASE_URL: ${TITLE_BASE_URL:?titler 主机地址，含 /v1}
+      # 头像存本地时落在挂载卷里，否则重建容器会丢
+      AVATAR_LOCAL_DIR: /app/storage/avatars
     ports:
       - "127.0.0.1:8080:8080"   # 由 web 容器反代，不直接对外
     volumes:
       - ./certs:/app/certs:ro
+      - ./storage:/app/storage
     depends_on:
       mysql:
         condition: service_healthy

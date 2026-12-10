@@ -98,9 +98,31 @@ jobs:
     needs: build
     if: github.event_name == 'push' || contains(fromJSON('["all","python"]'), inputs.target)
     runs-on: ubuntu-latest
-    environment: production-python
+    # 与 GitHub 里的 Environment 名称一致；Secrets 若填在环境级，名字必须对得上
+    environment: production
     steps:
       - uses: actions/checkout@v4
+      - name: 校验部署 Secrets
+        env:
+          HOST: ${{ secrets.PYTHON_HOST }}
+          USER_NAME: ${{ secrets.PYTHON_USER }}
+          SSH_KEY: ${{ secrets.PYTHON_SSH_KEY }}
+          GHCR: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          set -euo pipefail
+          miss=0
+          check() {
+            if [ -z "${1:-}" ]; then echo "::error::$2 为空"; miss=1
+            else echo "$2 已配置（长度 ${#1}）"; fi
+          }
+          check "$HOST" HOST
+          check "$USER_NAME" USER
+          check "$SSH_KEY" SSH_KEY
+          check "$GHCR" GHCR_PULL_TOKEN
+          if [ "$miss" != "0" ]; then
+            echo "::error::请确认 Secrets 填在【当前仓库 ${{ github.repository }}】的 Settings → Secrets and variables → **Actions** 标签页（不是 Codespaces / Dependabot，也不是 fork）"
+            exit 1
+          fi
       - name: 同步 compose 到主机
         uses: ./.github/actions/rsync-deploy
         with:
@@ -132,9 +154,30 @@ jobs:
     needs: build
     if: github.event_name == 'push' || contains(fromJSON('["all","java","web"]'), inputs.target)
     runs-on: ubuntu-latest
-    environment: production-java
+    environment: production
     steps:
       - uses: actions/checkout@v4
+      - name: 校验部署 Secrets
+        env:
+          HOST: ${{ secrets.JAVA_HOST }}
+          USER_NAME: ${{ secrets.JAVA_USER }}
+          SSH_KEY: ${{ secrets.JAVA_SSH_KEY }}
+          GHCR: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          set -euo pipefail
+          miss=0
+          check() {
+            if [ -z "${1:-}" ]; then echo "::error::$2 为空"; miss=1
+            else echo "$2 已配置（长度 ${#1}）"; fi
+          }
+          check "$HOST" HOST
+          check "$USER_NAME" USER
+          check "$SSH_KEY" SSH_KEY
+          check "$GHCR" GHCR_PULL_TOKEN
+          if [ "$miss" != "0" ]; then
+            echo "::error::请确认 Secrets 填在【当前仓库 ${{ github.repository }}】的 Settings → Secrets and variables → **Actions** 标签页（不是 Codespaces / Dependabot，也不是 fork）"
+            exit 1
+          fi
       - name: 同步 compose 与迁移脚本
         uses: ./.github/actions/rsync-deploy
         with:
@@ -176,6 +219,9 @@ jobs:
             export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
             export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
             docker compose pull java-app web
+            # 先起 MySQL，再迁移（脚本会等 3306 就绪；既有库自动基线），最后起应用
+            docker compose up -d mysql
+            bash db-migrate.sh --apply
             docker compose up -d --remove-orphans
             for i in $(seq 1 30); do
               code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health || true)
