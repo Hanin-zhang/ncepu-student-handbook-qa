@@ -1,18 +1,18 @@
 # 单机试跑手册（两台主服务先放一台机器）
 
-> 目标：用**一台腾讯云服务器**把 Python+Qdrant 与 Java+MySQL+Web 全跑起来，验证 CD 与整链路。
-> titler 仍在阿里云，Java 通过公网调它。
+> 目标：用**一台腾讯云服务器**把 Python+Qdrant 与 Java+MySQL+Web 全跑起来，验证 CD 与整链路。  
+> titler 仍在阿里云，Java 通过公网调它。  
 > 双机正式部署见 `deploy-multi-host.md`；本文只讲单机试跑。
 
 ## 0. 与双机的差异（先看这个）
 
-| 项 | 单机试跑 | 双机生产 |
-|---|---|---|
-| 主机 | A/B 用同一台 | 两台 |
-| `PYTHON_HOST` / `JAVA_HOST` | **填同一个 IP** | 各自 IP |
-| `RAG_HOST` | `127.0.0.1` | A 的内网/公网 IP |
-| `RAG_BIND_ADDR` | `127.0.0.1`（50051 不对外） | `0.0.0.0` + 安全组限 Java IP |
-| 证书 SAN | `DNS:rag-service, IP:127.0.0.1` | 再加 A 的内网 IP |
+| 项                           | 单机试跑                            | 双机生产                     |
+| --------------------------- | ------------------------------- | ------------------------ |
+| 主机                          | A/B 用同一台                        | 两台                       |
+| `PYTHON_HOST` / `JAVA_HOST` | **填同一个 IP**                     | 各自 IP                    |
+| `RAG_HOST`                  | `127.0.0.1`                     | A 的内网/公网 IP              |
+| `RAG_BIND_ADDR`             | `127.0.0.1`（50051 不对外）          | `0.0.0.0` + 安全组限 Java IP |
+| 证书 SAN                      | `DNS:rag-service, IP:127.0.0.1` | 再加 A 的内网 IP              |
 
 单机跑通后切双机，只改三处：`RAG_HOST`、`RAG_BIND_ADDR`、GitHub 里两个 HOST。
 
@@ -29,8 +29,11 @@ sudo usermod -aG docker "$USER"
 newgrp docker          # 或退出重新登录
 
 # 2) 目录
-sudo mkdir -p /opt/student-rag/{python,java}/certs
+sudo mkdir -p /opt/student-rag/{python,java}/{certs,storage}
 sudo chown -R "$USER":"$USER" /opt/student-rag
+# 容器内是非 root（python=10002 / java=10001），挂载目录要可写
+sudo chown -R 10002:10002 /opt/student-rag/python/storage
+sudo chown -R 10001:10001 /opt/student-rag/java/storage
 
 # 3) 自检
 docker version --format '{{.Server.Version}}'
@@ -103,7 +106,14 @@ GRPC_TLS_KEY_PATH=/app/certs/server.key
 
 # ---- 单机试跑：50051 只绑本机 ----
 RAG_BIND_ADDR=127.0.0.1
+
+# ---- 文档原文件（容器内路径，必须落在挂载卷上）----
+DOC_STORAGE_DIR=/app/storage/documents
 ```
+
+> 如果你的 `.env` 是从本地直接拷的，`QDRANT_URL` 要改成 `http://qdrant:6333`：
+> 容器里的 `127.0.0.1` 指的是 rag-service 自己，不是 Qdrant。
+> compose 里已经强制覆盖成 `http://qdrant:6333`，但 `.env` 写成对的更不容易误导。
 
 > `QDRANT_URL` 由 compose 固定为 `http://qdrant:6333`，不用写。
 
@@ -143,6 +153,8 @@ TITLE_TIMEOUT_MS=6000
 UPLOAD_MAX_BYTES=10485760
 UPLOAD_ALLOWED_EXT=md,txt
 CORS_ALLOWED_ORIGINS=http://<SERVER_IP>
+AVATAR_STORAGE=local
+AVATAR_LOCAL_DIR=/app/storage/avatars
 
 # ---- 首次启动建管理员 ----
 P08_ADMIN_USERNAME=admin
@@ -155,15 +167,37 @@ P08_ADMIN_PASSWORD=<强口令>
 openssl rand -hex 32     # HMAC_SECRET / JWT_SECRET 各生成一次
 ```
 
+## 3.3 直接复用本地 `.env` 时要改哪些
+
+密钥类（`LLM_API_KEY`、`EMBEDDING_API_KEY`、`SMTP_PASSWORD` 等）可以原样带过去；
+下面这些**必须改**，否则容器起不来或数据丢失：
+
+| 变量 | 本地值（示例） | 服务器/容器里应改为 | 原因 |
+|---|---|---|---|
+| `QDRANT_URL` | `http://127.0.0.1:6333` | `http://qdrant:6333` | 容器内 127.0.0.1 是它自己 |
+| `DOC_STORAGE_DIR` | `/Users/.../python-rag/storage/documents` | `/app/storage/documents` | 宿主机路径在容器里不存在 |
+| `GRPC_TLS_CERT_PATH` | `/Users/.../deploy/certs/server.crt` | `/app/certs/server.crt` | 证书挂载在 `/app/certs` |
+| `GRPC_TLS_KEY_PATH` | `/Users/.../deploy/certs/server.key` | `/app/certs/server.key` | 同上 |
+| `RAG_TLS_CA_PATH`（Java） | `/Users/.../deploy/certs/ca.crt` | `/app/certs/ca.crt` | 同上 |
+| `AVATAR_LOCAL_DIR`（Java） | `storage/avatars` | `/app/storage/avatars` | 头像要落到卷里 |
+| `JWT_DXXCOD`（Java） | `dev-only-...` | 改名为 `JWT_SECRET=<32+ 字节>` | 键名错了启动即失败 |
+| `HMAC_SECRET` | `dev-only-...` | `openssl rand -hex 32` | 开发密钥不能上线 |
+| `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173` | `http://<服务器公网IP>` | 生产前端地址不同 |
+| `RAG_HOST`（Java） | `127.0.0.1` | 单机保持 `127.0.0.1`；双机改 A 的 IP | — |
+| `TITLE_BASE_URL` | `http://123.56.106.44:11434/v1` | 保持（titler 在阿里云） | — |
+| `JAVA_DB_URL`（Java） | `jdbc:mysql://127.0.0.1:3306/...` | `jdbc:mysql://mysql:3306/...` | compose 已覆盖，仍建议改对 |
+
+`MODELS_CONFIG_PATH=config/models.yaml` 可以不动：镜像里就是 `/app/config/models.yaml`，相对路径能命中。
+
 ## 4. GitHub Secrets（单机就这么填）
 
-| Secret | 值 |
-|---|---|
-| `PYTHON_HOST` | `<SERVER_IP>` |
-| `JAVA_HOST` | **同一个** `<SERVER_IP>` |
-| `PYTHON_USER` / `JAVA_USER` | 同一个登录用户（如 `ubuntu`） |
-| `PYTHON_SSH_KEY` / `JAVA_SSH_KEY` | 同一把部署私钥的内容 |
-| `GHCR_PULL_TOKEN` | PAT（`read:packages`） |
+| Secret                            | 值                     |
+| --------------------------------- | --------------------- |
+| `PYTHON_HOST`                     | `<SERVER_IP>`         |
+| `JAVA_HOST`                       | **同一个** `<SERVER_IP>` |
+| `PYTHON_USER` / `JAVA_USER`       | 同一个登录用户（如 `ubuntu`）   |
+| `PYTHON_SSH_KEY` / `JAVA_SSH_KEY` | 同一把部署私钥的内容            |
+| `GHCR_PULL_TOKEN`                 | PAT（`read:packages`）  |
 
 > 两个 job 会先后在同一台机器上执行，各自操作 `/opt/student-rag/python` 与 `/opt/student-rag/java`，互不影响。
 
@@ -181,7 +215,7 @@ Actions → CD → Run workflow
        问一句“转专业需要什么条件”，确认有流式回答与引用
 ```
 
-> 如果数据库是从本地导出的（已有表），先 `bash db-migrate.sh --baseline` 再 `--apply`；
+> 如果数据库是从本地导出的（已有表），先 `bash db-migrate.sh --baseline` 再 `--apply`；  
 > 全新空库直接 `--apply`。
 
 ## 6. 部署后自检（服务器上执行）
@@ -210,23 +244,23 @@ curl -s http://<阿里云 IP>:11434/api/tags | head -c 200
 
 ## 7. 单机常见问题
 
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| Java 报 `Cannot connect to rag-service` / `UNAVAILABLE` | 50051 绑了 127.0.0.1 但 `RAG_HOST` 写成公网 IP | 单机必须写 `127.0.0.1` |
-| TLS 握手失败 `No subject alternative names` | 证书 SAN 没有 `127.0.0.1`，或 `RAG_TLS_OVERRIDE_AUTHORITY` 没设 | 按 §2 重签；设 `rag-service` |
-| Python 启动报缺 `GRPC_TLS_CERT_PATH` | 用了 `RAG_TLS_*` 键名 | 改成 `GRPC_TLS_*` |
-| Java 启动报缺 `JWT_SECRET` | `.env` 里写成 `JWT_DXXCOD` | 改键名（这是仓库模板里的历史笔误） |
-| `bind: address already in use` 80 | 机器上有 nginx/apache | `sudo systemctl stop nginx` 或改端口 |
-| 浏览器打开 502 | java-app 未就绪 / web 反代没起来 | `docker compose logs web java-app` |
-| 登录后问答 401 | token 过期或 `JWT_SECRET` 重启后变了 | 固定 `JWT_SECRET`，别每次随机 |
+| 现象                                                     | 原因                                                      | 处理                                 |
+| ------------------------------------------------------ | ------------------------------------------------------- | ---------------------------------- |
+| Java 报 `Cannot connect to rag-service` / `UNAVAILABLE` | 50051 绑了 127.0.0.1 但 `RAG_HOST` 写成公网 IP                 | 单机必须写 `127.0.0.1`                  |
+| TLS 握手失败 `No subject alternative names`                | 证书 SAN 没有 `127.0.0.1`，或 `RAG_TLS_OVERRIDE_AUTHORITY` 没设 | 按 §2 重签；设 `rag-service`            |
+| Python 启动报缺 `GRPC_TLS_CERT_PATH`                       | 用了 `RAG_TLS_*` 键名                                       | 改成 `GRPC_TLS_*`                    |
+| Java 启动报缺 `JWT_SECRET`                                 | `.env` 里写成 `JWT_DXXCOD`                                 | 改键名（这是仓库模板里的历史笔误）                  |
+| `bind: address already in use` 80                      | 机器上有 nginx/apache                                       | `sudo systemctl stop nginx` 或改端口   |
+| 浏览器打开 502                                              | java-app 未就绪 / web 反代没起来                                | `docker compose logs web java-app` |
+| 登录后问答 401                                              | token 过期或 `JWT_SECRET` 重启后变了                            | 固定 `JWT_SECRET`，别每次随机              |
 
 ## 8. 从单机切回双机
 
-| 改什么 | 单机值 → 双机值 |
-|---|---|
-| `python/.env` 的 `RAG_BIND_ADDR` | `127.0.0.1` → `0.0.0.0` |
-| `java/.env` 的 `RAG_HOST` | `127.0.0.1` → A 的内网 IP |
-| 安全组 | A 的 50051 放行 B 的出口 IP |
-| GitHub | `PYTHON_HOST` 改成 A 的 IP，`JAVA_HOST` 保持 B |
+| 改什么                             | 单机值 → 双机值                                |
+| ------------------------------- | ---------------------------------------- |
+| `python/.env` 的 `RAG_BIND_ADDR` | `127.0.0.1` → `0.0.0.0`                  |
+| `java/.env` 的 `RAG_HOST`        | `127.0.0.1` → A 的内网 IP                   |
+| 安全组                             | A 的 50051 放行 B 的出口 IP                    |
+| GitHub                          | `PYTHON_HOST` 改成 A 的 IP，`JAVA_HOST` 保持 B |
 
 证书不用重签（SAN 里加 A 的 IP 更严谨，但不加也能用 `overrideAuthority=rag-service`）。

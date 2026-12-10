@@ -27,12 +27,15 @@ services:
       GRPC_TLS_CERT_PATH: /app/certs/server.crt
       GRPC_TLS_KEY_PATH: /app/certs/server.key
       MODELS_CONFIG_PATH: /app/config/models.yaml
+      # 上传的原文件落这里；必须挂卷，否则重建容器就丢
+      DOC_STORAGE_DIR: /app/storage/documents
     ports:
       # 单机试跑用 127.0.0.1（配合 .env 里 RAG_BIND_ADDR=127.0.0.1）；
       # 双机时设 RAG_BIND_ADDR=0.0.0.0，并在安全组只放行 Java 主机 IP
       - "${RAG_BIND_ADDR:-0.0.0.0}:50051:50051"
     volumes:
       - ./certs:/app/certs:ro
+      - ./storage:/app/storage
     depends_on:
       qdrant:
         condition: service_healthy
