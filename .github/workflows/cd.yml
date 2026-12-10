@@ -101,6 +101,27 @@ jobs:
     environment: production-python
     steps:
       - uses: actions/checkout@v4
+      - name: 校验部署 Secrets
+        env:
+          HOST: ${{ secrets.PYTHON_HOST }}
+          USER_NAME: ${{ secrets.PYTHON_USER }}
+          SSH_KEY: ${{ secrets.PYTHON_SSH_KEY }}
+          GHCR: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          set -euo pipefail
+          miss=0
+          check() {
+            if [ -z "${1:-}" ]; then echo "::error::$2 为空"; miss=1
+            else echo "$2 已配置（长度 ${#1}）"; fi
+          }
+          check "$HOST" HOST
+          check "$USER_NAME" USER
+          check "$SSH_KEY" SSH_KEY
+          check "$GHCR" GHCR_PULL_TOKEN
+          if [ "$miss" != "0" ]; then
+            echo "::error::请确认 Secrets 填在【当前仓库 ${{ github.repository }}】的 Settings → Secrets and variables → **Actions** 标签页（不是 Codespaces / Dependabot，也不是 fork）"
+            exit 1
+          fi
       - name: 同步 compose 到主机
         uses: ./.github/actions/rsync-deploy
         with:
@@ -135,6 +156,27 @@ jobs:
     environment: production-java
     steps:
       - uses: actions/checkout@v4
+      - name: 校验部署 Secrets
+        env:
+          HOST: ${{ secrets.JAVA_HOST }}
+          USER_NAME: ${{ secrets.JAVA_USER }}
+          SSH_KEY: ${{ secrets.JAVA_SSH_KEY }}
+          GHCR: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          set -euo pipefail
+          miss=0
+          check() {
+            if [ -z "${1:-}" ]; then echo "::error::$2 为空"; miss=1
+            else echo "$2 已配置（长度 ${#1}）"; fi
+          }
+          check "$HOST" HOST
+          check "$USER_NAME" USER
+          check "$SSH_KEY" SSH_KEY
+          check "$GHCR" GHCR_PULL_TOKEN
+          if [ "$miss" != "0" ]; then
+            echo "::error::请确认 Secrets 填在【当前仓库 ${{ github.repository }}】的 Settings → Secrets and variables → **Actions** 标签页（不是 Codespaces / Dependabot，也不是 fork）"
+            exit 1
+          fi
       - name: 同步 compose 与迁移脚本
         uses: ./.github/actions/rsync-deploy
         with:
