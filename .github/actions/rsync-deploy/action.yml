@@ -58,12 +58,25 @@ runs:
         set -euo pipefail
         # 故意不 mkdir：配置目录由人工准备，CI 只负责往里放文件。
         # 自动创建 + --delete 曾经把服务器上的 .env 删过一次，这里不再给机会。
-        if ! ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" -o BatchMode=yes \
-             "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$TARGET'"; then
-          echo "::error::目标目录不存在：$TARGET"
-          echo "::error::请先在服务器上创建该目录，并在其中放好 .env 与证书（见 docs/ops/single-host-trial.md）"
+        SSH="ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT -o BatchMode=yes -o ConnectTimeout=15"
+        # 先单独验证 SSH 是否真的连上。原写法把「连不上」也当成「目录不存在」，
+        # 会误导排查（明明本机 ls 有、CI 却说没有，往往是连到了另一台机器/另一个用户）。
+        if ! $SSH "$DEPLOY_USER@$DEPLOY_HOST" true; then
+          echo "::error::SSH 连接失败：$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PORT"
+          echo "::error::请核对 Secrets：HOST/USER/KEY/PORT 是否指向同一台机器、私钥是否正确（JAVA_* 与 PYTHON_* 是两套）"
           exit 1
         fi
+        echo "✅ SSH 连通，远端身份："
+        $SSH "$DEPLOY_USER@$DEPLOY_HOST" 'echo "  登录用户=$(whoami)  主机名=$(hostname)"'
+        # 连通后再判断目录；失败时打印父目录/目标目录的真实状态，避免盲猜
+        if ! $SSH "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$TARGET'"; then
+          echo "::error::目标目录不存在：$TARGET"
+          echo "::error::远端目录状态（在 SSH 连上的这台机器上查看）："
+          $SSH "$DEPLOY_USER@$DEPLOY_HOST" "echo '  父目录：'; ls -ld '$(dirname "$TARGET")' 2>&1 || true; echo '  目标目录：'; ls -ld '$TARGET' 2>&1 || true" || true
+          echo "::error::请先在【上面的主机】创建该目录：mkdir -p '$TARGET'；.env 与证书也在这台机器上准备好"
+          exit 1
+        fi
+        echo "✅ 目标目录存在：$TARGET"
 
     - name: rsync
       shell: bash
