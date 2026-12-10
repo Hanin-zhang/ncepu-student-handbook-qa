@@ -10,7 +10,7 @@ defineProps<{ text: string; hint?: string }>()
 </template>
 
 <style scoped>
-.empty { padding: 36px 0; text-align: center; }
-.empty-text { color: var(--text-2); }
-.empty-hint { font-size: 12px; margin-top: 4px; }
+.empty { padding: var(--s-8) var(--s-4); text-align: center; }
+.empty-text { color: var(--ink-2); font-size: var(--fs-13); }
+.empty-hint { margin-top: var(--s-1); font-size: var(--fs-12); }
 </style>

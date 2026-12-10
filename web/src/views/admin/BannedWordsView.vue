@@ -108,22 +108,30 @@ onMounted(load)
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
 
-    <div class="card form-card">
-      <div class="toolbar">
-        <input v-model="form.word" placeholder="词条（1~128 字）" style="width: 240px" />
-        <select v-model="form.scope">
-          <option v-for="s in SCOPES" :key="s" :value="s">{{ s }}</option>
-        </select>
+    <section class="sheet editor">
+      <div class="editor-grid">
+        <label class="field word-field">
+          <span>词条</span>
+          <input v-model="form.word" placeholder="1~128 字" />
+        </label>
+        <label class="field">
+          <span>作用域</span>
+          <select v-model="form.scope">
+            <option v-for="s in SCOPES" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </label>
         <label class="check"><input v-model="form.enabled" type="checkbox" /> 启用</label>
-        <button class="primary" :disabled="saving" @click="save">
-          {{ editing ? `保存修改 #${editing.id}` : '新增' }}
-        </button>
-        <button v-if="editing" class="ghost" @click="startCreate">取消编辑</button>
+        <div class="editor-actions">
+          <button class="primary" :disabled="saving" @click="save">
+            {{ editing ? `保存修改 #${editing.id}` : '新增' }}
+          </button>
+          <button v-if="editing" class="ghost" @click="startCreate">取消编辑</button>
+        </div>
       </div>
       <div v-if="formError" class="form-error">{{ formError }}</div>
-    </div>
+    </section>
 
-    <div class="toolbar">
+    <div class="filters">
       <select v-model="enabledFilter" @change="paged.resetPage(); load()">
         <option value="">全部</option>
         <option value="true">仅启用</option>
@@ -132,36 +140,59 @@ onMounted(load)
       <button @click="load">刷新</button>
     </div>
 
-    <div class="card">
+    <section class="sheet">
       <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有词条" />
-      <table v-else>
-        <thead>
-          <tr><th>ID</th><th>词条</th><th>作用域</th><th>匹配</th><th>状态</th><th>更新时间</th><th></th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="w in paged.items.value" :key="w.id">
-            <td class="td-mono">{{ w.id }}</td>
-            <td>{{ w.word }}</td>
-            <td><span class="tag">{{ w.scope }}</span></td>
-            <td class="muted">{{ w.matchType }}</td>
-            <td><span class="tag" :class="w.enabled ? 'ok' : 'warn'">{{ w.enabled ? '启用' : '停用' }}</span></td>
-            <td class="nowrap">{{ formatTime(w.updatedAt) }}</td>
-            <td class="nowrap">
-              <button class="ghost" @click="startEdit(w)">编辑</button>
-              <button class="ghost" @click="toggle(w)">{{ w.enabled ? '停用' : '启用' }}</button>
-              <button class="ghost danger" @click="remove(w)">删除</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-        @change="(p) => { paged.page.value = p; load() }" />
-    </div>
+      <div v-else class="table-scroll">
+        <table class="records">
+          <thead>
+            <tr><th>ID</th><th>词条</th><th>作用域</th><th>匹配</th><th>状态</th><th>更新时间</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="w in paged.items.value" :key="w.id">
+              <td data-label="ID" class="td-mono">{{ w.id }}</td>
+              <td data-label="词条">{{ w.word }}</td>
+              <td data-label="作用域"><span class="tag">{{ w.scope }}</span></td>
+              <td data-label="匹配" class="muted">{{ w.matchType }}</td>
+              <td data-label="状态"><span class="tag" :class="w.enabled ? 'ok' : 'warn'">{{ w.enabled ? '启用' : '停用' }}</span></td>
+              <td data-label="更新时间" class="nowrap">{{ formatTime(w.updatedAt) }}</td>
+              <td data-label="操作" class="nowrap">
+                <button class="ghost" @click="startEdit(w)">编辑</button>
+                <button class="ghost" @click="toggle(w)">{{ w.enabled ? '停用' : '启用' }}</button>
+                <button class="ghost danger" @click="remove(w)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="sheet-foot">
+        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }" />
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.form-card { margin-bottom: 12px; }
-.check { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-2); }
-.form-error { color: var(--danger); font-size: 13px; margin-top: 6px; }
+.editor { padding: var(--s-4); }
+.editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 200px) auto auto;
+  align-items: end;
+  justify-content: start;
+  gap: var(--s-3);
+}
+.word-field { min-width: 0; }
+.check { padding-bottom: 8px; }
+.editor-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.form-error { margin-top: var(--s-2); color: var(--danger); font-size: var(--fs-13); }
+
+@media (max-width: 1023px) {
+  .editor-grid { grid-template-columns: 1fr 1fr; }
+  .word-field { grid-column: 1 / -1; }
+}
+@media (max-width: 767px) {
+  .editor-grid { grid-template-columns: 1fr; align-items: stretch; }
+  .word-field { grid-column: auto; }
+  .check { padding-bottom: 0; min-height: 44px; }
+}
 </style>

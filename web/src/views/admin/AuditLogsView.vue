@@ -49,38 +49,48 @@ onMounted(load)
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
 
-    <div class="toolbar">
+    <div class="filters">
       <select v-model="filters.action" @change="applyFilters">
         <option value="">全部动作</option>
         <option v-for="a in ACTIONS" :key="a" :value="a">{{ a }}</option>
       </select>
-      <input v-model="filters.userId" placeholder="操作人 ID" style="width: 120px" />
-      <input v-model="filters.from" type="date" />
-      <span class="muted">至</span>
-      <input v-model="filters.to" type="date" />
+      <input v-model="filters.userId" placeholder="操作人 ID" aria-label="操作人 ID" />
+      <div class="range">
+        <input v-model="filters.from" type="date" aria-label="起始日期" />
+        <span class="muted">至</span>
+        <input v-model="filters.to" type="date" aria-label="结束日期" />
+      </div>
       <button class="primary" @click="applyFilters">查询</button>
     </div>
 
-    <div class="card">
+    <section class="sheet">
       <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有审计记录" />
-      <table v-else>
-        <thead>
-          <tr><th>时间</th><th>动作</th><th>结果</th><th>操作人</th><th>资源</th><th>detail</th><th>trace</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="a in paged.items.value" :key="a.id">
-            <td class="nowrap">{{ formatTime(a.createdAt) }}</td>
-            <td><span class="tag">{{ a.action }}</span></td>
-            <td><span class="tag" :class="a.result === 'SUCCESS' ? 'ok' : 'err'">{{ a.result }}</span></td>
-            <td>{{ a.operatorId ?? '-' }}</td>
-            <td class="td-mono">{{ a.resourceType ? `${a.resourceType}#${a.resourceId ?? ''}` : '-' }}</td>
-            <td class="td-wrap td-mono">{{ detailText(a.detail) }}</td>
-            <td class="td-mono">{{ a.traceId ?? '-' }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-        @change="(p) => { paged.page.value = p; load() }" />
-    </div>
+      <div v-else class="table-scroll">
+        <table class="records">
+          <thead>
+            <tr><th>时间</th><th>动作</th><th>结果</th><th>操作人</th><th>资源</th><th>detail</th><th>trace</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="a in paged.items.value" :key="a.id">
+              <td data-label="时间" class="nowrap">{{ formatTime(a.createdAt) }}</td>
+              <td data-label="动作"><span class="tag">{{ a.action }}</span></td>
+              <td data-label="结果"><span class="tag" :class="a.result === 'SUCCESS' ? 'ok' : 'err'">{{ a.result }}</span></td>
+              <td data-label="操作人">{{ a.operatorId ?? '-' }}</td>
+              <td data-label="资源" class="td-mono">{{ a.resourceType ? `${a.resourceType}#${a.resourceId ?? ''}` : '-' }}</td>
+              <td data-label="detail" class="td-wrap td-mono">{{ detailText(a.detail) }}</td>
+              <td data-label="trace" class="td-mono">{{ a.traceId ?? '-' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="sheet-foot">
+        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }" />
+      </div>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.range { display: inline-flex; align-items: center; gap: var(--s-2); }
+</style>

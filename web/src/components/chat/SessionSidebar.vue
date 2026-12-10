@@ -38,10 +38,23 @@ function cancelRename() {
 
 <template>
   <aside class="side">
-    <button class="primary new-btn" @click="emit('create')">＋ 新对话</button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">册</span>
+      <span class="brand-text">
+        <span class="brand-name">华电手册</span>
+        <span class="brand-sub">学生手册问答</span>
+      </span>
+    </div>
 
-    <div v-if="loading" class="muted side-tip">加载中…</div>
-    <div v-else-if="!sessions.length" class="muted side-tip">还没有会话，提问会自动创建。</div>
+    <button class="primary new-btn" @click="emit('create')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14" />
+      </svg>
+      <span>新对话</span>
+    </button>
+
+    <div v-if="loading" class="side-tip">加载中…</div>
+    <div v-else-if="!sessions.length" class="side-tip">还没有会话，提问会自动创建。</div>
 
     <ul v-else class="list">
       <li
@@ -64,27 +77,103 @@ function cancelRename() {
         <div v-else class="title" title="双击重命名" @dblclick.stop="startRename(s)">
           {{ s.title || '新会话' }}
         </div>
-        <div class="sub muted">
+        <div class="sub">
           <span>{{ relativeTime(s.updatedAt) }}</span>
-          <span v-if="s.messageCount">· {{ s.messageCount }} 条</span>
+          <span v-if="s.messageCount">{{ s.messageCount }} 条</span>
         </div>
-        <button class="ghost del" title="删除会话" @click.stop="emit('remove', s.sessionId)">✕</button>
+        <button class="ghost del" title="删除会话" aria-label="删除会话" @click.stop="emit('remove', s.sessionId)">✕</button>
       </li>
     </ul>
   </aside>
 </template>
 
 <style scoped>
-.side { width: 240px; background: var(--bg-sider); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px; }
-.new-btn { width: 100%; margin-bottom: 10px; }
-.side-tip { font-size: 12px; padding: 8px 4px; }
-.list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.list li { position: relative; padding: 8px 28px 8px 10px; border-radius: var(--radius-sm); cursor: pointer; }
-.list li:hover { background: rgba(0, 0, 0, 0.04); }
-.list li.active { background: #fff; box-shadow: var(--shadow); }
-.title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.title-input { width: 100%; font-size: 13px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--brand); }
-.sub { font-size: 11px; display: flex; gap: 4px; }
-.del { position: absolute; right: 4px; top: 6px; padding: 2px 6px; font-size: 12px; opacity: 0; }
-.list li:hover .del { opacity: 1; }
+.side { height: 100%; display: flex; flex-direction: column; padding: var(--s-3); }
+
+.brand { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-1) var(--s-3); }
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--moss) 38%, var(--rule));
+  border-radius: var(--r-1);
+  color: var(--moss);
+  font-family: var(--font-display);
+  font-size: var(--fs-16);
+}
+.brand-text { display: flex; flex-direction: column; min-width: 0; }
+.brand-name { font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; letter-spacing: 0.02em; }
+.brand-sub { font-size: var(--fs-12); color: var(--ink-2); }
+
+.new-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  width: 100%;
+  margin-bottom: var(--s-3);
+}
+.new-btn svg { width: 16px; height: 16px; }
+
+.side-tip { padding: var(--s-2) var(--s-1); font-size: var(--fs-12); color: var(--ink-2); }
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.list li {
+  position: relative;
+  padding: var(--s-2) var(--s-8) var(--s-2) var(--s-3);
+  border-radius: var(--r-1);
+  cursor: pointer;
+}
+.list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+.list li:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.list li.active::before { background: var(--moss); }
+.list li.active .title { font-weight: 600; color: var(--ink); }
+
+.title { font-size: var(--fs-13); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title-input { width: 100%; font-size: var(--fs-13); }
+.sub { display: flex; gap: var(--s-2); margin-top: 2px; font-size: var(--fs-12); color: var(--ink-2); }
+
+.del {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  opacity: 0;
+}
+.list li:hover .del,
+.list li:focus-within .del { opacity: 1; }
+
+@media (hover: none) {
+  .del { opacity: 1; }
+}
+@media (max-width: 767px) {
+  .list li { padding-top: var(--s-3); padding-bottom: var(--s-3); padding-right: var(--s-12); }
+  .del { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
 </style>

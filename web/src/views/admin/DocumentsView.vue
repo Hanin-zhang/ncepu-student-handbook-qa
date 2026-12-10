@@ -120,11 +120,22 @@ onMounted(load)
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
 
-    <div class="card upload-card">
-      <div class="toolbar">
-        <input v-model="form.title" placeholder="标题（可选，默认去扩展名文件名）" />
-        <input v-model="form.version" placeholder="版本（可选，默认 v1）" style="width: 160px" />
-        <input v-model="form.source" placeholder="来源（可选）" style="width: 180px" />
+    <section class="sheet upload">
+      <div class="upload-fields">
+        <label class="field">
+          <span>标题</span>
+          <input v-model="form.title" placeholder="可选，默认去扩展名文件名" />
+        </label>
+        <label class="field">
+          <span>版本</span>
+          <input v-model="form.version" placeholder="可选，默认 v1" />
+        </label>
+        <label class="field">
+          <span>来源</span>
+          <input v-model="form.source" placeholder="可选" />
+        </label>
+      </div>
+      <div class="upload-action">
         <button class="primary" :disabled="uploading" @click="pickFile">
           {{ uploading ? '上传中…' : '选择文件上传（.md / .txt，≤10MB）' }}
         </button>
@@ -132,9 +143,9 @@ onMounted(load)
       </div>
       <div v-if="uploadMsg" class="upload-ok">{{ uploadMsg }}</div>
       <div v-if="uploadErr" class="upload-err">{{ uploadErr }}</div>
-    </div>
+    </section>
 
-    <div class="toolbar">
+    <div class="filters">
       <select v-model="status" @change="onStatusChange">
         <option value="">全部状态</option>
         <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
@@ -142,87 +153,136 @@ onMounted(load)
       <button @click="load">刷新</button>
     </div>
 
-    <div class="card">
+    <section class="sheet">
       <EmptyState v-if="!paged.items.value.length && !paged.loading.value" text="没有文档" hint="先上传一份 .md" />
-      <table v-else>
-        <thead>
-          <tr>
-            <th>文件名</th><th>标题</th><th>版本</th><th>状态</th><th>分块</th><th>大小</th><th>创建时间</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="d in paged.items.value" :key="d.docId">
-            <td>{{ d.fileName }}</td>
-            <td>{{ d.title }}</td>
-            <td>{{ d.version }}</td>
-            <td>
-              <span class="tag" :class="STATUS_TAG[d.status] ?? ''">{{ d.status }}</span>
-              <div v-if="d.errorMessage" class="muted td-wrap">{{ d.errorMessage }}</div>
-            </td>
-            <td>{{ d.chunkCount }}</td>
-            <td class="nowrap">{{ formatBytes(d.sizeBytes) }}</td>
-            <td class="nowrap">{{ formatTime(d.createdAt) }}</td>
-            <td class="nowrap"><button class="ghost" @click="openDetail(d.docId)">详情</button></td>
-          </tr>
-        </tbody>
-      </table>
-      <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
-        @change="(p) => { paged.page.value = p; load() }" />
-    </div>
-
-    <div v-if="detail || detailLoading || detailErr" class="drawer-mask" @click.self="detail = null">
-      <div class="drawer">
-        <div class="drawer-head">
-          <strong>文档详情</strong>
-          <button class="ghost" @click="detail = null">关闭</button>
-        </div>
-        <div v-if="detailLoading" class="muted">加载中…</div>
-        <div v-else-if="detailErr" class="upload-err">{{ detailErr }}</div>
-        <div v-else-if="detail">
-          <div class="meta-grid">
-            <div><span class="muted">文件</span>{{ detail.fileName }}</div>
-            <div><span class="muted">标题</span>{{ detail.title }}</div>
-            <div><span class="muted">版本</span>{{ detail.version }}</div>
-            <div><span class="muted">来源</span>{{ detail.source }}</div>
-            <div><span class="muted">状态</span>{{ detail.status }}</div>
-            <div><span class="muted">分块数</span>{{ detail.chunkCount }}</div>
-            <div><span class="muted">大小</span>{{ formatBytes(detail.sizeBytes) }}</div>
-            <div><span class="muted">上传人</span>{{ detail.uploaderId }}</div>
-          </div>
-          <div class="muted sha">sha256: {{ detail.sha256 }}</div>
-
-          <h3 class="sub-title">
-            分块预览（{{ detail.chunks.length }} / chunkCount={{ detail.chunkCount }}）
-          </h3>
-          <div v-if="detail.chunks.length !== detail.chunkCount" class="upload-err">
-            分块条数与 chunkCount 不一致，属数据问题，请反馈后端。
-          </div>
-          <table>
-            <thead><tr><th>#</th><th>章节路径</th><th>条款</th><th>token</th></tr></thead>
-            <tbody>
-              <tr v-for="c in detail.chunks" :key="c.chunkIndex">
-                <td>{{ c.chunkIndex }}</td>
-                <td class="td-wrap">{{ c.sectionPath }}</td>
-                <td>{{ c.clause || '-' }}</td>
-                <td>{{ c.tokenCount ?? '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <div v-else class="table-scroll">
+        <table class="records">
+          <thead>
+            <tr>
+              <th>文件名</th><th>标题</th><th>版本</th><th>状态</th><th>分块</th><th>大小</th><th>创建时间</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="d in paged.items.value" :key="d.docId">
+              <td data-label="文件名">{{ d.fileName }}</td>
+              <td data-label="标题">{{ d.title }}</td>
+              <td data-label="版本">{{ d.version }}</td>
+              <td data-label="状态">
+                <span class="tag" :class="STATUS_TAG[d.status] ?? ''">{{ d.status }}</span>
+                <div v-if="d.errorMessage" class="muted td-wrap">{{ d.errorMessage }}</div>
+              </td>
+              <td data-label="分块">{{ d.chunkCount }}</td>
+              <td data-label="大小" class="nowrap">{{ formatBytes(d.sizeBytes) }}</td>
+              <td data-label="创建时间" class="nowrap">{{ formatTime(d.createdAt) }}</td>
+              <td data-label="操作" class="nowrap"><button class="ghost" @click="openDetail(d.docId)">详情</button></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
+      <div class="sheet-foot">
+        <PaginationBar :total="paged.total.value" :page="paged.page.value" :size="paged.size.value"
+          @change="(p) => { paged.page.value = p; load() }" />
+      </div>
+    </section>
+
+    <div v-if="detail || detailLoading || detailErr" class="overlay" @click.self="detail = null">
+      <aside class="panel" role="dialog" aria-modal="true" aria-label="文档详情">
+        <header class="panel-head">
+          <h2>文档详情</h2>
+          <button class="ghost" @click="detail = null">关闭</button>
+        </header>
+
+        <div class="panel-body">
+          <div v-if="detailLoading" class="muted">加载中…</div>
+          <div v-else-if="detailErr" class="upload-err">{{ detailErr }}</div>
+          <template v-else-if="detail">
+            <dl class="meta">
+              <div><dt>文件</dt><dd>{{ detail.fileName }}</dd></div>
+              <div><dt>标题</dt><dd>{{ detail.title }}</dd></div>
+              <div><dt>版本</dt><dd>{{ detail.version }}</dd></div>
+              <div><dt>来源</dt><dd>{{ detail.source }}</dd></div>
+              <div><dt>状态</dt><dd>{{ detail.status }}</dd></div>
+              <div><dt>分块数</dt><dd>{{ detail.chunkCount }}</dd></div>
+              <div><dt>大小</dt><dd>{{ formatBytes(detail.sizeBytes) }}</dd></div>
+              <div><dt>上传人</dt><dd>{{ detail.uploaderId }}</dd></div>
+            </dl>
+            <p class="sha">sha256: {{ detail.sha256 }}</p>
+
+            <h3 class="sub-title">
+              分块预览（{{ detail.chunks.length }} / chunkCount={{ detail.chunkCount }}）
+            </h3>
+            <div v-if="detail.chunks.length !== detail.chunkCount" class="upload-err">
+              分块条数与 chunkCount 不一致，属数据问题，请反馈后端。
+            </div>
+            <div class="table-scroll chunks">
+              <table class="records">
+                <thead><tr><th>#</th><th>章节路径</th><th>条款</th><th>token</th></tr></thead>
+                <tbody>
+                  <tr v-for="c in detail.chunks" :key="c.chunkIndex">
+                    <td data-label="序号">{{ c.chunkIndex }}</td>
+                    <td data-label="章节路径" class="td-wrap">{{ c.sectionPath }}</td>
+                    <td data-label="条款">{{ c.clause || '-' }}</td>
+                    <td data-label="token">{{ c.tokenCount ?? '-' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </div>
+      </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.upload-card { margin-bottom: 12px; }
-.upload-ok { color: var(--ok); font-size: 13px; margin-top: 6px; }
-.upload-err { color: var(--danger); font-size: 13px; margin-top: 6px; }
-.drawer-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); display: flex; justify-content: flex-end; z-index: 50; }
-.drawer { width: 560px; background: #fff; height: 100%; overflow-y: auto; padding: 16px 18px; box-shadow: var(--shadow); }
-.drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 13px; }
-.meta-grid span { display: inline-block; width: 56px; color: var(--text-3); }
-.sha { font-size: 11px; margin-top: 8px; word-break: break-all; }
-.sub-title { font-size: 14px; margin: 16px 0 8px; }
+.upload { padding: var(--s-4); }
+.upload-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s-3);
+}
+.upload-action { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.upload-ok { margin-top: var(--s-2); color: var(--ok); font-size: var(--fs-13); }
+.upload-err { margin-top: var(--s-2); color: var(--danger); font-size: var(--fs-13); }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(35, 32, 25, 0.34);
+}
+.panel {
+  width: min(560px, 100vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--rule);
+  box-shadow: var(--e-3);
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--rule);
+}
+.panel-head h2 { margin: 0; font-family: var(--font-display); font-size: var(--fs-18); font-weight: 600; }
+.panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4); }
+
+.meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-4); margin: 0; font-size: var(--fs-13); }
+.meta dt { color: var(--ink-2); font-size: var(--fs-12); }
+.meta dd { margin: 0; word-break: break-word; }
+.sha { margin: var(--s-3) 0 0; font-family: var(--font-mono); font-size: var(--fs-12); color: var(--ink-2); word-break: break-all; }
+
+.sub-title { margin: var(--s-4) 0 var(--s-2); font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; }
+.chunks { border: 1px solid var(--rule); border-radius: var(--r-1); margin-top: var(--s-2); }
+
+@media (max-width: 767px) {
+  .meta { grid-template-columns: 1fr; }
+  .panel { width: 100vw; border-left: 0; }
+}
 </style>

@@ -131,6 +131,23 @@ function startNewChat() {
   inputError.value = null
 }
 
+/** 移动端会话抽屉：纯视觉状态，不参与任何业务判断。 */
+const drawerOpen = ref(false)
+function openDrawer() {
+  drawerOpen.value = true
+}
+function closeDrawer() {
+  drawerOpen.value = false
+}
+function onSelectSession(id: string) {
+  closeDrawer()
+  selectSession(id)
+}
+function onNewChat() {
+  closeDrawer()
+  startNewChat()
+}
+
 /** 模型是会话级：切换模型 = 以该模型新建会话（空会话直接替换，避免堆积）。 */
 async function onModelSelect(id: string) {
   if (streaming.value) return
@@ -292,22 +309,41 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="chat">
-    <SessionSidebar
-      :sessions="sessions"
-      :active-id="activeId"
-      :loading="sessionsLoading"
-      @select="selectSession"
-      @create="startNewChat"
-      @remove="onRemoveSession"
-      @rename="onRenameSession"
-    />
+  <div class="chat app-surface" :class="{ 'is-drawer-open': drawerOpen }">
+    <div class="scrim" aria-hidden="true" @click="closeDrawer" />
+
+    <div class="side-wrap">
+      <SessionSidebar
+        :sessions="sessions"
+        :active-id="activeId"
+        :loading="sessionsLoading"
+        @select="onSelectSession"
+        @create="onNewChat"
+        @remove="onRemoveSession"
+        @rename="onRenameSession"
+      />
+      <button class="drawer-close" aria-label="关闭会话列表" @click="closeDrawer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </div>
 
     <section class="main">
       <header class="topbar">
+        <button
+          class="menu-toggle"
+          aria-label="打开会话列表"
+          :aria-expanded="drawerOpen"
+          @click="openDrawer"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
         <div class="topbar-title">{{ activeSession?.title || '新对话' }}</div>
         <div class="topbar-right">
-          <span class="muted">{{ auth.user?.displayName || auth.user?.username }}</span>
+          <span class="user">{{ auth.user?.displayName || auth.user?.username }}</span>
           <button v-if="auth.isAdmin" class="ghost" @click="router.push('/admin/documents')">管理后台</button>
           <button class="ghost" @click="auth.logout().then(() => router.replace('/login'))">退出</button>
         </div>
@@ -317,24 +353,28 @@ onMounted(async () => {
       <div v-if="notice" class="notice">{{ notice }}</div>
 
       <div ref="listRef" class="messages">
-        <div v-if="!messages.length" class="welcome">
-          <h2>你好，我是学生手册助手</h2>
-          <p class="muted">可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
+        <div class="thread" data-reveal>
+          <div v-if="!messages.length" class="welcome">
+            <h2>你好，我是学生手册助手</h2>
+            <p>可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
+          </div>
+          <MessageItem
+            v-for="m in messages"
+            :key="m.id"
+            :message="m"
+            :thinking-seconds="thinkingSeconds"
+            :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
+          />
         </div>
-        <MessageItem
-          v-for="m in messages"
-          :key="m.id"
-          :message="m"
-          :thinking-seconds="thinkingSeconds"
-          :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
-        />
       </div>
 
       <div class="composer-wrap">
         <div class="composer">
           <textarea
             v-model="draft"
+            class="composer-input"
             rows="3"
+            aria-label="输入问题"
             :placeholder="`输入问题，回车发送（上限 ${MAX_LEN} 字）`"
             @keydown="onKeydown"
           />
@@ -346,9 +386,9 @@ onMounted(async () => {
               @select="onModelSelect"
             />
             <div class="composer-right">
-              <span v-if="inputError" class="input-error">{{ inputError }}</span>
-              <span class="muted count">{{ [...draft].length }}/{{ MAX_LEN }}</span>
-              <button v-if="streaming" @click="stop">停止生成</button>
+              <span v-if="inputError" class="input-error" role="alert">{{ inputError }}</span>
+              <span class="count">{{ [...draft].length }}/{{ MAX_LEN }}</span>
+              <button v-if="streaming" class="ghost stop" @click="stop">停止生成</button>
               <button v-else class="primary" :disabled="!canSend" @click="send">发送</button>
             </div>
           </div>
@@ -359,21 +399,179 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.chat { display: flex; height: 100%; }
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.topbar { height: 48px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
-.topbar-title { font-weight: 600; }
-.topbar-right { display: flex; align-items: center; gap: 10px; }
-.banner { margin: 10px 20px 0; padding: 8px 12px; border: 1px solid #f5c2bd; background: var(--danger-soft); color: var(--danger); border-radius: var(--radius-sm); }
-.notice { margin: 10px 20px 0; padding: 8px 12px; border: 1px solid #c9d8fb; background: var(--brand-soft); color: var(--brand); border-radius: var(--radius-sm); }
-.messages { flex: 1; overflow-y: auto; padding: 24px 20px 8px; }
-.welcome { text-align: center; margin-top: 12vh; }
-.welcome h2 { margin: 0 0 6px; font-size: 22px; }
-.composer-wrap { padding: 12px 20px 20px; }
-.composer { border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; box-shadow: var(--shadow); }
-.composer textarea { width: 100%; border: none; outline: none; resize: none; padding: 4px 2px; font-size: 14px; }
-.composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-.composer-right { display: flex; align-items: center; gap: 10px; }
-.input-error { color: var(--danger); font-size: 12px; }
-.count { font-size: 12px; }
+.chat { display: flex; height: 100%; overflow: hidden; background: var(--paper); }
+
+/* 会话侧栏：桌面常驻，窄屏抽屉 */
+.side-wrap {
+  position: relative;
+  flex: 0 0 264px;
+  width: 264px;
+  min-height: 0;
+  border-right: 1px solid var(--rule);
+  background: var(--paper);
+}
+.drawer-close { display: none; }
+.scrim { display: none; }
+
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+/* 顶栏 */
+.topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 56px;
+  padding: 0 var(--s-6);
+  border-bottom: 1px solid var(--rule);
+}
+.menu-toggle { display: none; align-items: center; justify-content: center; padding: 0; }
+.menu-toggle svg { width: 20px; height: 20px; }
+.topbar-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar-right { display: flex; align-items: center; gap: var(--s-2); }
+.user { font-size: var(--fs-13); color: var(--ink-2); }
+
+.banner,
+.notice {
+  flex: 0 0 auto;
+  margin: var(--s-3) var(--s-6) 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid;
+  border-radius: var(--r-1);
+  font-size: var(--fs-13);
+}
+.banner { border-color: color-mix(in srgb, var(--danger) 32%, var(--rule)); background: var(--danger-soft); color: var(--danger); }
+.notice { border-color: color-mix(in srgb, var(--moss) 26%, var(--rule)); background: var(--brand-soft); color: var(--moss); }
+
+/* 消息区 */
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-6) var(--s-6) var(--s-2); }
+.thread { width: 100%; max-width: 760px; margin: 0 auto; }
+
+.welcome { max-width: 30em; margin: 13vh auto var(--s-8); text-align: center; }
+.welcome h2 {
+  margin: 0 0 var(--s-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-28);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.welcome p { margin: 0; font-size: var(--fs-15); line-height: 1.85; color: var(--ink-2); }
+
+/* 输入条：本页唯一焦点 */
+.composer-wrap { flex: 0 0 auto; padding: var(--s-3) var(--s-6) var(--s-6); }
+.composer {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--s-3) var(--s-3) var(--s-2);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-2);
+  box-shadow: var(--e-2);
+}
+.composer:focus-within {
+  border-color: var(--moss);
+  box-shadow: var(--e-2), 0 0 0 3px color-mix(in srgb, var(--moss) 14%, transparent);
+}
+.composer .composer-input {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  max-height: 220px;
+  padding: var(--s-1) var(--s-2);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-15);
+  line-height: 1.7;
+  resize: none;
+}
+.composer .composer-input:focus { border: 0; box-shadow: none; }
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-top: var(--s-1);
+}
+.composer-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-3); min-width: 0; }
+.input-error { color: var(--danger); font-size: var(--fs-12); }
+.count { color: var(--ink-2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.stop { color: var(--danger); }
+
+@media (max-width: 1023px) {
+  .chat { height: 100dvh; }
+  .side-wrap {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(300px, 86vw);
+    flex: none;
+    transform: translateX(-100%);
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: var(--e-3);
+  }
+  .chat.is-drawer-open .side-wrap { transform: none; }
+
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(35, 32, 25, 0.34);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease;
+  }
+  .chat.is-drawer-open .scrim { opacity: 1; pointer-events: auto; }
+
+  .drawer-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+  .drawer-close svg { width: 18px; height: 18px; }
+
+  .menu-toggle {
+    display: inline-flex;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 767px) {
+  .topbar { gap: var(--s-2); padding: 0 var(--s-4); }
+  .user { display: none; }
+  .banner,
+  .notice { margin: var(--s-2) var(--s-4) 0; }
+  .messages { padding: var(--s-4) var(--s-4) var(--s-1); }
+  .welcome { margin-top: 10vh; }
+  .welcome h2 { font-size: var(--fs-20); }
+  .composer-wrap { padding: var(--s-2) var(--s-4) 0; padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
+  .composer .composer-input { font-size: var(--fs-16); }
+  .composer-bar { flex-wrap: wrap; row-gap: var(--s-2); }
+  .composer-right { flex: 1 1 100%; flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-wrap,
+  .scrim { transition: none; }
+}
 </style>
