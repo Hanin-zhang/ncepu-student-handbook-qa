@@ -33,6 +33,14 @@ const REFUSAL_LABEL: Record<string, string> = {
 
 <template>
   <div class="msg" :class="message.role === 'USER' ? 'mine' : 'theirs'">
+    <img
+      v-if="message.role === 'ASSISTANT'"
+      class="avatar assistant"
+      src="/logo-mark.png"
+      alt=""
+      aria-hidden="true"
+    />
+
     <div class="bubble">
       <template v-if="message.role === 'ASSISTANT' && message.status === 'REFUSED'">
         <div class="refusal">
@@ -49,7 +57,7 @@ const REFUSAL_LABEL: Record<string, string> = {
         </div>
         <div v-else-if="message.status === 'STREAMING' || message.status === 'PENDING'" class="muted dots">
           <span class="dot" /><span class="dot" /><span class="dot" />
-          <span>思考中{{ thinkingSeconds ? ` · ${thinkingSeconds}s` : '…' }}</span>
+          <span>思考中{{ thinkingSeconds ? ` ${thinkingSeconds}s` : '…' }}</span>
         </div>
         <div v-else-if="message.status === 'ABORTED'" class="muted">（已停止生成）</div>
       </template>
@@ -63,39 +71,126 @@ const REFUSAL_LABEL: Record<string, string> = {
 
       <div v-if="message.role === 'ASSISTANT' && message.latencyMs" class="muted meta">耗时 {{ message.latencyMs }} ms</div>
     </div>
+
+    <div v-if="message.role === 'USER'" class="avatar me" aria-hidden="true">我</div>
   </div>
 </template>
 
 <style scoped>
-.markdown :deep(p) { margin: 0 0 8px; }
+.msg { display: flex; gap: var(--s-3); margin-bottom: var(--s-6); align-items: flex-start; }
+.msg.mine { justify-content: flex-end; align-items: flex-end; }
+/* 用户头像固定在气泡左下角，与气泡底部对齐 */
+.msg.mine .avatar { order: -1; }
+
+.avatar {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-1);
+  font-family: var(--font-display);
+  font-size: var(--fs-13);
+  line-height: 1;
+}
+.avatar.assistant {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: none;
+  border-color: transparent;
+}
+.avatar.me { color: var(--ink-2); background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
+
+.bubble { min-width: 0; max-width: min(720px, 100%); }
+.msg.theirs .bubble { max-width: 100%; padding-top: 2px; }
+.msg.mine .bubble {
+  max-width: min(560px, 100%);
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--moss) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--moss) 14%, var(--rule));
+  border-radius: var(--r-2) var(--r-2) var(--r-2) var(--r-1);
+}
+
+.text {
+  font-size: var(--fs-16);
+  line-height: 1.85;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.markdown :deep(p) { margin: 0 0 12px; }
 .markdown :deep(p:last-child) { margin-bottom: 0; }
-.markdown :deep(ul), .markdown :deep(ol) { margin: 4px 0 8px; padding-left: 22px; }
+.markdown :deep(ul),
+.markdown :deep(ol) { margin: 4px 0 12px; padding-left: 22px; }
 .markdown :deep(li) { margin: 2px 0; }
 .markdown :deep(strong) { font-weight: 600; }
-.markdown :deep(code) { background: var(--bg-soft); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
-.markdown :deep(h2), .markdown :deep(h3), .markdown :deep(h4) { margin: 10px 0 6px; font-size: 15px; }
-.cursor {
-  display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
-  background: var(--brand); border-radius: 1px; animation: blink 1s steps(2, start) infinite;
+.markdown :deep(code) {
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  font-size: var(--fs-12);
 }
-.dots { display: flex; align-items: center; gap: 4px; font-size: 13px; }
-.dots .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); animation: bounce 1.2s infinite; }
+.markdown :deep(h2),
+.markdown :deep(h3),
+.markdown :deep(h4) {
+  margin: 16px 0 8px;
+  font-family: var(--font-display);
+  font-size: var(--fs-18);
+  font-weight: 600;
+}
+
+.cursor {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--moss);
+  border-radius: 1px;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+.dots { display: flex; align-items: center; gap: var(--s-1); font-size: var(--fs-13); }
+.dots .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-2); animation: bounce 1.2s infinite; }
 .dots .dot:nth-child(2) { animation-delay: 0.15s; }
 .dots .dot:nth-child(3) { animation-delay: 0.3s; }
+
 @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes bounce { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-3px); opacity: 1; } }
-.msg { display: flex; margin-bottom: 16px; }
-.msg.mine { justify-content: flex-end; }
-.bubble { max-width: 760px; }
-.msg.mine .bubble {
-  background: var(--brand-soft); border: 1px solid #dbe5fd; border-radius: 12px 12px 2px 12px; padding: 10px 14px;
+
+.refusal {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, var(--rule));
+  border-left-width: 3px;
+  border-radius: var(--r-1);
+  background: var(--warn-soft);
 }
-.msg.theirs .bubble { padding: 2px 0; }
-.text { white-space: pre-wrap; word-break: break-word; }
-.dots { font-size: 13px; }
-.refusal { border: 1px solid #f2d9a8; background: var(--warn-soft); border-radius: var(--radius); padding: 10px 14px; }
-.refusal-head { margin-bottom: 6px; }
-.refusal-text { color: var(--text-2); }
-.msg-error { margin-top: 8px; display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 13px; }
-.meta { font-size: 12px; margin-top: 6px; }
+.refusal-head { margin-bottom: var(--s-1); }
+.refusal-text { color: var(--ink-2); line-height: 1.8; }
+
+.msg-error {
+  margin-top: var(--s-2);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  color: var(--danger);
+  font-size: var(--fs-13);
+}
+.meta { margin-top: var(--s-2); font-size: var(--fs-12); }
+
+@media (max-width: 767px) {
+  .msg { gap: var(--s-2); margin-bottom: var(--s-4); }
+  .bubble,
+  .msg.mine .bubble { max-width: 100%; }
+  .text { font-size: var(--fs-16); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor,
+  .dots .dot { animation: none; }
+}
 </style>
