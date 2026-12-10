@@ -145,10 +145,31 @@ jobs:
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/python/.env（CI 不生成配置）"; exit 1; }
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             export RAG_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-python:sha-${{ github.sha }}"
-            docker compose pull rag-service
+            # GHCR 在国内网络下连接易被重置：同一层反复从 ~1MB 重下、进度疯狂刷屏。
+            # 把进度写进临时日志（成功不刷屏、失败才输出），并重试 3 次；
+            # Docker 会复用已落盘的层，所以重试是从断点继续而不是每次从头下。
+            pull_with_retry() {
+              local log; log="$(mktemp)"
+              for i in 1 2 3; do
+                echo "▶ 拉取 $*（第 $i/3 次）"
+                if docker compose pull "$@" >"$log" 2>&1; then
+                  echo "✅ $* 拉取完成"; rm -f "$log"; return 0
+                fi
+                echo "⚠️ 第 $i 次失败，末尾日志："; tail -n 15 "$log"
+                sleep 5
+              done
+              echo "::error::$* 拉取失败（已重试 3 次）"; cat "$log"; rm -f "$log"; return 1
+            }
+            pull_with_retry rag-service
             docker compose up -d --remove-orphans
-            docker compose exec -T rag-service python -c "import socket; socket.create_connection(('127.0.0.1', 50051), 5)" \
-              && echo "✅ rag-service 50051 可连接"
+            # 容器需要几秒才监听端口，就绪检查同样加重试，避免偶发连不上就判失败
+            for i in $(seq 1 20); do
+              if docker compose exec -T rag-service python -c "import socket; socket.create_connection(('127.0.0.1', 50051), 3)" 2>/dev/null; then
+                echo "✅ rag-service 50051 可连接"; break
+              fi
+              [[ "$i" == "20" ]] && { echo "::error::rag-service 50051 未就绪"; docker compose logs --tail=80 rag-service; exit 1; }
+              sleep 3
+            done
 
   deploy-java:
     name: 部署 Java + MySQL + Web
@@ -220,7 +241,20 @@ jobs:
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
             export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
-            docker compose pull java-app web
+            # 与 Python 侧相同：GHCR 抖动时进度写日志、失败才输出，并重试 3 次
+            pull_with_retry() {
+              local log; log="$(mktemp)"
+              for i in 1 2 3; do
+                echo "▶ 拉取 $*（第 $i/3 次）"
+                if docker compose pull "$@" >"$log" 2>&1; then
+                  echo "✅ $* 拉取完成"; rm -f "$log"; return 0
+                fi
+                echo "⚠️ 第 $i 次失败，末尾日志："; tail -n 15 "$log"
+                sleep 5
+              done
+              echo "::error::$* 拉取失败（已重试 3 次）"; cat "$log"; rm -f "$log"; return 1
+            }
+            pull_with_retry java-app web
             # 先起 MySQL，再迁移（脚本会等 3306 就绪；既有库自动基线），最后起应用
             docker compose up -d mysql
             bash db-migrate.sh --apply
