@@ -176,6 +176,9 @@ jobs:
             export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-java:sha-${{ github.sha }}"
             export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')-web:sha-${{ github.sha }}"
             docker compose pull java-app web
+            # 先起 MySQL，再迁移（脚本会等 3306 就绪；既有库自动基线），最后起应用
+            docker compose up -d mysql
+            bash db-migrate.sh --apply
             docker compose up -d --remove-orphans
             for i in $(seq 1 30); do
               code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health || true)

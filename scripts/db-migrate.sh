@@ -10,7 +10,13 @@
 #   · 用 schema_migration 表记录已执行文件，重复执行安全
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+# 兼容两种摆放：仓库内 scripts/db-migrate.sh，或服务器上 java/db-migrate.sh
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [[ -f "$SCRIPT_DIR/docker-compose.yml" ]]; then
+  cd "$SCRIPT_DIR"
+else
+  cd "$SCRIPT_DIR/.."
+fi
 MODE="${1:---apply}"
 [[ -f .env ]] && set -a && . ./.env && set +a
 
@@ -22,6 +28,13 @@ mysql_exec() {
   $COMPOSE exec -T mysql mysql -uroot -p"$ROOT_PW" -N -B "$DB" -e "$1"
 }
 
+# 等 MySQL 可连接（首次部署时容器刚起）
+for i in $(seq 1 30); do
+  if $COMPOSE exec -T mysql mysqladmin ping -h127.0.0.1 -p"$ROOT_PW" --silent >/dev/null 2>&1; then break; fi
+  [[ "$i" == "30" ]] && { echo "MySQL 60s 内未就绪"; exit 1; }
+  sleep 2
+done
+
 mysql_exec "CREATE TABLE IF NOT EXISTS schema_migration (
   filename VARCHAR(255) NOT NULL PRIMARY KEY,
   applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -30,6 +43,16 @@ mysql_exec "CREATE TABLE IF NOT EXISTS schema_migration (
 shopt -s nullglob
 files=(db/*.sql)
 [[ ${#files[@]} -eq 0 ]] && { echo "没有 db/*.sql"; exit 0; }
+
+# 自动基线：库里已有业务表、但 schema_migration 是空的（首次接入既有库），
+# 先把现有脚本登记为"已执行"，避免重复 CREATE/ALTER 报错。
+registered="$(mysql_exec "SELECT COUNT(*) FROM schema_migration;" | tr -d '[:space:]')"
+business="$(mysql_exec "SELECT COUNT(*) FROM information_schema.tables
+  WHERE table_schema='$DB' AND table_name<>'schema_migration';" | tr -d '[:space:]')"
+if [[ "$registered" == "0" && "$business" != "0" && "${AUTO_BASELINE:-1}" == "1" ]]; then
+  echo "检测到已有 $business 张表但无迁移记录 → 自动基线登记"
+  MODE="--baseline"
+fi
 
 for f in "${files[@]}"; do
   name="$(basename "$f")"
