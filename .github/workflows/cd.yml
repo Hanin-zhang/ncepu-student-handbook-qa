@@ -64,10 +64,11 @@ jobs:
           if [ -z "$NS" ]; then
             echo "::error::缺少 Secret TCR_NAMESPACE（腾讯云 TCR 命名空间，如 student-rag）"; exit 1
           fi
-          # 镜像前缀 = 域名/命名空间，全部转小写（TCR 要求）
-          PREFIX="$(echo "${NS}/" | tr '[:upper:]' '[:lower:]')"
-          echo "prefix=${{ env.REGISTRY }}/$PREFIX" | tr '[:upper:]' '[:lower:]' >> "$GITHUB_OUTPUT"
-          echo "镜像前缀：${{ env.REGISTRY }}/$PREFIX"
+          # 镜像前缀 = 域名/命名空间，全部转小写（TCR 要求）。
+          # 命名空间两端不留斜杠——tags 步骤会自己拼 /<仓库名>，这里再带就会变成 //。
+          PREFIX="${{ env.REGISTRY }}/$(echo "${NS}" | tr '[:upper:]' '[:lower:]')"
+          echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+          echo "镜像前缀：${PREFIX}"
 
       - uses: docker/setup-buildx-action@v3
 
