@@ -27,16 +27,19 @@ concurrency:
 
 env:
   # 腾讯云 TCR（个人版）：镜像名 = ccr.ccs.tencentyun.com/<命名空间>/<仓库>:<tag>
-  # 命名空间放在 Secret 里（TCR_NAMESPACE），用户名是腾讯云账号 ID，密码是访问凭证
+  # 注意：IMAGE_PREFIX 依赖 environment 级 Secret，不能放顶层 env（那里读不到
+  # environment Secrets），必须在各 job 内定义。
   REGISTRY: ccr.ccs.tencentyun.com
   TCR_USERNAME: "100047902199"
-  IMAGE_PREFIX: ccr.ccs.tencentyun.com/${{ secrets.TCR_NAMESPACE }}
 
 jobs:
   # ---------------------------------------------------------------- 构建推送
   build:
     name: 构建镜像 ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # 必须绑定 environment: production，否则读不到 environment 级 Secrets
+    # （TCR_NAMESPACE / TCR_PASSWORD 填在 production 下，build 不绑定就是空）
+    environment: production
     strategy:
       fail-fast: false
       matrix:
@@ -56,11 +59,15 @@ jobs:
       - name: 计算小写镜像前缀
         id: meta
         run: |
+          set -euo pipefail
           NS="${{ secrets.TCR_NAMESPACE }}"
           if [ -z "$NS" ]; then
             echo "::error::缺少 Secret TCR_NAMESPACE（腾讯云 TCR 命名空间，如 student-rag）"; exit 1
           fi
-          echo "prefix=$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          # 镜像前缀 = 域名/命名空间，全部转小写（TCR 要求）
+          PREFIX="$(echo "${NS}/" | tr '[:upper:]' '[:lower:]')"
+          echo "prefix=${{ env.REGISTRY }}/$PREFIX" | tr '[:upper:]' '[:lower:]' >> "$GITHUB_OUTPUT"
+          echo "镜像前缀：${{ env.REGISTRY }}/$PREFIX"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -154,7 +161,7 @@ jobs:
             cd /opt/student-rag/python
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/python/.env（CI 不生成配置）"; exit 1; }
             echo "${{ secrets.TCR_PASSWORD }}" | docker login "${{ env.REGISTRY }}" -u "${{ env.TCR_USERNAME }}" --password-stdin
-            export RAG_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')/python:sha-${{ github.sha }}"
+            export RAG_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/python:sha-${{ github.sha }}"
             # GHCR 在国内网络下连接易被重置：同一层反复从 ~1MB 重下、进度疯狂刷屏。
             # 把进度写进临时日志（成功不刷屏、失败才输出），并重试 3 次；
             # Docker 会复用已落盘的层，所以重试是从断点继续而不是每次从头下。
@@ -254,8 +261,8 @@ jobs:
             cd /opt/student-rag/java
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/java/.env（CI 不生成配置）"; exit 1; }
             echo "${{ secrets.TCR_PASSWORD }}" | docker login "${{ env.REGISTRY }}" -u "${{ env.TCR_USERNAME }}" --password-stdin
-            export JAVA_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')/java:sha-${{ github.sha }}"
-            export WEB_IMAGE="$(echo '${{ env.IMAGE_PREFIX }}' | tr '[:upper:]' '[:lower:]')/web:sha-${{ github.sha }}"
+            export JAVA_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/java:sha-${{ github.sha }}"
+            export WEB_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/web:sha-${{ github.sha }}"
             # 与 Python 侧相同：GHCR 抖动时进度写日志、失败才输出，并重试 3 次
             pull_with_retry() {
               local log; log="$(mktemp)"
