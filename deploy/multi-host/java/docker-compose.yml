@@ -33,7 +33,7 @@ services:
       RAG_PORT: "50051"
       RAG_TLS_CA_PATH: /app/certs/ca.crt
       RAG_TLS_OVERRIDE_AUTHORITY: ${RAG_TLS_OVERRIDE_AUTHORITY:-}
-      JAVA_DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-student_rag}?useSSL=false&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      JAVA_DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-student_rag}?useSSL=false&allowPublicKeyRetrieval=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
       JAVA_DB_USER: ${JAVA_DB_USER}
       JAVA_DB_PASSWORD: ${JAVA_DB_PASSWORD}
       TITLE_BASE_URL: ${TITLE_BASE_URL:?titler 主机地址，含 /v1}
