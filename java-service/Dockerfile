@@ -6,6 +6,9 @@ WORKDIR /src
 # 先只拷 pom，利用层缓存
 COPY java-service/pom.xml java-service/pom.xml
 COPY proto proto
+# pom 的 maven-resources-plugin 从 ../config 复制 models.yaml 进 jar，
+# 必须把 config/ 放进构建上下文，否则 jar 里没有该文件（运行期报 classpath 缺失）。
+COPY config config
 RUN cd java-service && mvn -B -ntp -q dependency:go-offline || true
 
 COPY java-service java-service
