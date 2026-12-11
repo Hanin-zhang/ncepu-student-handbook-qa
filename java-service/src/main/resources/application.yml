@@ -95,6 +95,10 @@ mybatis-plus:
 app:
   # R-09/R-19 健康接口返回的版本号；打包时可由 APP_VERSION 覆盖
   version: ${APP_VERSION:0.0.1-SNAPSHOT}
+  models:
+    # 模型清单来源（ModelCatalog 读 app.models.config-path）。
+    # 留空则用 jar 内 classpath:models.yaml；容器里用 MODELS_CONFIG_PATH 挂载外部文件覆盖。
+    config-path: ${MODELS_CONFIG_PATH:}
   # 会话标题生成（P11）：首问后异步跑，逐级降级，绝不阻塞问答
   title:
     enabled: ${TITLE_ENABLED:true}

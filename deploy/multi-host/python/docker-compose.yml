@@ -36,6 +36,8 @@ services:
     volumes:
       - ./certs:/app/certs:ro
       - ./storage:/app/storage
+      # 注意：不要挂载 ./config——镜像已 COPY config 到 /app/config，
+      # 空挂载会盖住镜像内的 models.yaml。改配置请走重新构建镜像。
     depends_on:
       qdrant:
         condition: service_healthy

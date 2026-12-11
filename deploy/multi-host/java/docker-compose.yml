@@ -44,6 +44,8 @@ services:
     volumes:
       - ./certs:/app/certs:ro
       - ./storage:/app/storage
+      # 注意：不要挂载 ./config 到 /app/config——镜像里没有该目录，
+      # 空挂载反而会挡住配置。模型清单已打进 jar（classpath:models.yaml）。
     depends_on:
       mysql:
         condition: service_healthy
