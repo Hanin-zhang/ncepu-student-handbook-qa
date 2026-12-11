@@ -38,6 +38,9 @@ services:
       - ./storage:/app/storage
       # 注意：不要挂载 ./config——镜像已 COPY config 到 /app/config，
       # 空挂载会盖住镜像内的 models.yaml。改配置请走重新构建镜像。
+    networks:
+      - default
+      - rag-net          # 与 java 项目共享，供 java-app 按服务名访问
     depends_on:
       qdrant:
         condition: service_healthy
@@ -49,3 +52,12 @@ services:
 
 volumes:
   qdrant-data:
+
+networks:
+  # 单机试跑：两个 compose 项目分属不同默认网络，容器之间不可见。
+  # 用一个外部共享网络把 rag-service 和 java-app 连起来，java-app 才能按
+  # 服务名 rag-service:50051 访问（不依赖宿主机端口映射）。
+  # 首次部署前手工创建一次：docker network create student-rag-net
+  rag-net:
+    external: true
+    name: student-rag-net

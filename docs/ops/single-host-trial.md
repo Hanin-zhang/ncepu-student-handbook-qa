@@ -10,7 +10,7 @@
 | --------------------------- | ------------------------------- | ------------------------ |
 | 主机                          | A/B 用同一台                        | 两台                       |
 | `PYTHON_HOST` / `JAVA_HOST` | **填同一个 IP**                     | 各自 IP                    |
-| `RAG_HOST`                  | `127.0.0.1`                     | A 的内网/公网 IP              |
+| `RAG_HOST`                  | `rag-service`（共享网络服务名）      | A 的内网/公网 IP              |
 | `RAG_BIND_ADDR`             | `127.0.0.1`（50051 不对外）          | `0.0.0.0` + 安全组限 Java IP |
 | 证书 SAN                      | `DNS:rag-service, IP:127.0.0.1` | 再加 A 的内网 IP              |
 
@@ -140,11 +140,16 @@ HMAC_KEY_ID=k1
 HMAC_SECRET=<与 python/.env 里完全一致>
 
 # ---- 指向本机的 Python ----
-RAG_HOST=127.0.0.1
+# 单机试跑：两个 compose 是不同项目、默认网络互不可见，所以走共享网络
+# student-rag-net，用服务名 rag-service 访问（不是 127.0.0.1——那在容器里
+# 指 java-app 自己）。首次部署前需 docker network create student-rag-net。
+RAG_HOST=rag-service
 RAG_PORT=50051
 RAG_TLS_ENABLED=true
 RAG_TLS_CA_PATH=/app/certs/ca.crt
-RAG_TLS_OVERRIDE_AUTHORITY=rag-service   # 证书里有 DNS:rag-service
+# 证书 SAN 只有 DNS:localhost / IP:127.0.0.1，用 rag-service 连接时必须
+# override 成证书里真实存在的名字，否则 TLS 握手失败（表现为 UNAVAILABLE）。
+RAG_TLS_OVERRIDE_AUTHORITY=localhost
 
 # ---- 阿里云 titler ----
 TITLE_ENABLED=true
@@ -187,9 +192,19 @@ openssl rand -hex 32     # HMAC_SECRET / JWT_SECRET 各生成一次
 | `JWT_DXXCOD`（Java） | `dev-only-...` | 改名为 `JWT_SECRET=<32+ 字节>` | 键名错了启动即失败 |
 | `HMAC_SECRET` | `dev-only-...` | `openssl rand -hex 32` | 开发密钥不能上线 |
 | `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173` | `http://<服务器公网IP>` | 生产前端地址不同 |
-| `RAG_HOST`（Java） | `127.0.0.1` | 单机保持 `127.0.0.1`；双机改 A 的 IP | — |
+| `RAG_HOST`（Java） | `127.0.0.1` | 改为 `rag-service`（容器内 127.0.0.1 指自己，连不到 Python） | 见 §3.2 |
 | `TITLE_BASE_URL` | `http://123.56.106.44:11434/v1` | 保持（titler 在阿里云） | — |
 | `JAVA_DB_URL`（Java） | `jdbc:mysql://127.0.0.1:3306/...` | `jdbc:mysql://mysql:3306/...` | compose 已覆盖，仍建议改对 |
+
+> **容器网络提醒**：`single-rag-python` 与 `student-rag-java` 是两个独立 compose
+> 项目，默认网络互不可见。首次部署前需手工建共享网络，两侧 compose 已声明
+> `rag-net`（external）：
+>
+> ```bash
+> docker network create student-rag-net
+> ```
+>
+> 之后 `java-app` 用服务名 `rag-service:50051` 访问 Python，不依赖宿主机端口映射。
 
 `MODELS_CONFIG_PATH=config/models.yaml` 可以不动：镜像里就是 `/app/config/models.yaml`，相对路径能命中。
 
@@ -250,8 +265,8 @@ curl -s http://<阿里云 IP>:11434/api/tags | head -c 200
 
 | 现象                                                     | 原因                                                      | 处理                                 |
 | ------------------------------------------------------ | ------------------------------------------------------- | ---------------------------------- |
-| Java 报 `Cannot connect to rag-service` / `UNAVAILABLE` | 50051 绑了 127.0.0.1 但 `RAG_HOST` 写成公网 IP                 | 单机必须写 `127.0.0.1`                  |
-| TLS 握手失败 `No subject alternative names`                | 证书 SAN 没有 `127.0.0.1`，或 `RAG_TLS_OVERRIDE_AUTHORITY` 没设 | 按 §2 重签；设 `rag-service`            |
+| Java 报 `Cannot connect to rag-service` / `UNAVAILABLE` | `RAG_HOST=127.0.0.1`（容器内指 java-app 自己）；或两个 compose 默认网络互不可见 | 改 `RAG_HOST=rag-service` + 建共享网络 `student-rag-net` |
+| TLS 握手失败 `No subject alternative names` / `UNAVAILABLE` | 证书 SAN 只有 `localhost`/`127.0.0.1`，与连接名不一致 | `RAG_TLS_OVERRIDE_AUTHORITY=localhost` |
 | Python 启动报缺 `GRPC_TLS_CERT_PATH`                       | 用了 `RAG_TLS_*` 键名                                       | 改成 `GRPC_TLS_*`                    |
 | Java 启动报缺 `JWT_SECRET`                                 | `.env` 里写成 `JWT_DXXCOD`                                 | 改键名（这是仓库模板里的历史笔误）                  |
 | `bind: address already in use` 80                      | 机器上有 nginx/apache                                       | `sudo systemctl stop nginx` 或改端口   |
