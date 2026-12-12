@@ -157,7 +157,8 @@ public class ChatService {
                 long assistantId = insertTurn(user.userId(), sessionId, question, finalTrace, modelId);
                 sessionService.touch(sessionId, question, titleMissing);
                 ChatRequest grpcRequest = buildRequest(
-                        user, sessionId, question, finalTrace, modelId, snapshot, assistantId);
+                        user, sessionId, question, finalTrace, modelId, snapshot, assistantId,
+                        Boolean.TRUE.equals(session.getMemoryEnabled()));
                 return new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
                         question, modelId, grpcRequest, startedNanos, null);
             });
@@ -242,14 +243,14 @@ public class ChatService {
 
     private ChatRequest buildRequest(AuthUser user, long sessionId, String question,
                                      String traceId, String modelId, BannedWordSnapshot snapshot,
-                                     long assistantId) {
+                                     long assistantId, boolean memoryEnabled) {
         ChatRequest.Builder builder = ChatRequest.newBuilder()
                 .setUserId(String.valueOf(user.userId()))
                 .setSessionId(String.valueOf(sessionId))
                 .setQuestion(question)
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
-                .setMemoryEnabled(true)
+                .setMemoryEnabled(memoryEnabled)
                 .addAllBannedWords(snapshot.words())
                 .addAllHistory(loadHistory(user.userId(), sessionId, assistantId));
         if (!user.roles().isEmpty()) {

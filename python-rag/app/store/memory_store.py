@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
+from app.rag.memory import ALLOWED_PREFERENCES
 from app.store.qdrant_store import QdrantStore
 
 
@@ -24,7 +25,6 @@ class MemoryStore:
         )
         self._dimension = settings.embedding_dimension
         self._top_k = settings.memory_top_k
-        self._min_score = settings.memory_min_score
         self._ready = False
         self._lock = Lock()
 
@@ -49,49 +49,46 @@ class MemoryStore:
                 )
             self._ready = True
 
-    async def search(self, user_id: str, question: str) -> list[str]:
+    @staticmethod
+    def _point_id(user_id: str, text: str) -> str:
+        identity = json.dumps(["student-rag/user-memory", user_id, text], ensure_ascii=False)
+        return str(uuid5(NAMESPACE_URL, identity))
+
+    async def search(self, user_id: str) -> list[str]:
         if not user_id.strip():
             return []
-        # 回答方式偏好适用于不同知识主题，同时保留本轮问题作为检索信号。
-        vector = await asyncio.to_thread(
-            self._embedder.embed_query, question + "\n用户的回答格式或简洁程度偏好"
-        )
-        return await asyncio.to_thread(self._search, user_id, vector)
+        return await asyncio.to_thread(self._search, user_id)
 
-    def _search(self, user_id, vector):
+    def _search(self, user_id):
         self._ensure_collection()
-        points = self._collection.client.search(
+        points = self._collection.client.retrieve(
             collection_name=self._collection.collection_name,
-            query_vector=vector,
-            query_filter=models.Filter(must=[
-                models.FieldCondition(key="user_id", match=models.MatchValue(value=user_id)),
-            ]),
-            limit=self._top_k,
-            score_threshold=self._min_score,
-            with_payload=["user_id", "text"],
+            ids=[self._point_id(user_id, text) for text in ALLOWED_PREFERENCES],
+            with_payload=["user_id", "text", "updated_at"],
             with_vectors=False,
         )
-        return [
-            point.payload["text"]
+        payloads = [
+            point.payload
             for point in points
             if point.payload
             and point.payload.get("user_id") == user_id
-            and isinstance(point.payload.get("text"), str)
+            and point.payload.get("text") in ALLOWED_PREFERENCES
         ]
+        payloads.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+        return [item["text"] for item in payloads[:self._top_k]]
 
     async def save(self, user_id: str, session_id: str, text: str) -> None:
-        if not user_id.strip() or not session_id.strip():
+        if not user_id.strip() or not session_id.strip() or text not in ALLOWED_PREFERENCES:
             return
         vectors = await asyncio.to_thread(self._embedder.embed_documents, [text])
         await asyncio.to_thread(self._save, user_id, session_id, text, vectors[0])
 
     def _save(self, user_id, session_id, text, vector):
         self._ensure_collection()
-        identity = json.dumps(["student-rag/user-memory", user_id, text], ensure_ascii=False)
         self._collection.client.upsert(
             collection_name=self._collection.collection_name,
             points=[models.PointStruct(
-                id=str(uuid5(NAMESPACE_URL, identity)),
+                id=self._point_id(user_id, text),
                 vector=vector,
                 payload={
                     "user_id": user_id,

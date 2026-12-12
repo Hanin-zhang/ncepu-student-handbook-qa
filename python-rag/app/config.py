@@ -85,8 +85,7 @@ class Settings(BaseSettings):
     qdrant_collection: str = "campus_policy_chunks"
     memory_collection: str = Field("user_memories", min_length=1)
     memory_gateway_token: str = Field("", repr=False)
-    memory_top_k: int = Field(3, ge=1, le=10)
-    memory_min_score: float = Field(0.25, ge=0, le=1)
+    memory_top_k: int = Field(4, ge=1, le=10)
     memory_prompt_tokens: int = Field(300, ge=1, le=1000)
     memory_timeout_seconds: float = Field(3.0, gt=0, le=30)
 

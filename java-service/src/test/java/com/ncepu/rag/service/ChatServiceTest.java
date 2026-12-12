@@ -95,7 +95,7 @@ class ChatServiceTest {
         ChatRequest request = ctx.grpcRequest();
         assertThat(request.getUserId()).isEqualTo("1");
         assertThat(request.getSessionId()).isEqualTo("7");
-        assertThat(request.getMemoryEnabled()).isTrue();
+        assertThat(request.getMemoryEnabled()).isFalse();
         assertThat(request.getQuestion()).isEqualTo("转专业需要什么条件");
         assertThat(request.getTraceId()).isEqualTo("trace-1");
         assertThat(request.getModelId()).isEqualTo("glm-5.3-flash");
@@ -121,6 +121,7 @@ class ChatServiceTest {
         ChatSession untitled = session();
         untitled.setTitle("新会话");
         untitled.setTitleSource("AUTO");
+        untitled.setMemoryEnabled(true);
         when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
         var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
         var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
@@ -135,6 +136,7 @@ class ChatServiceTest {
 
         var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
 
+        assertThat(request.getMemoryEnabled()).isTrue();
         assertThat(request.getHistoryList())
                 .extracting(turn -> turn.getRole() + " " + turn.getContent())
                 .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",

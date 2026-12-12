@@ -50,8 +50,8 @@ registered="$(mysql_exec "SELECT COUNT(*) FROM schema_migration;" | tr -d '[:spa
 business="$(mysql_exec "SELECT COUNT(*) FROM information_schema.tables
   WHERE table_schema='$DB' AND table_name<>'schema_migration';" | tr -d '[:space:]')"
 if [[ "$registered" == "0" && "$business" != "0" && "${AUTO_BASELINE:-1}" == "1" ]]; then
-  echo "检测到已有 $business 张表但无迁移记录 → 自动基线登记"
-  MODE="--baseline"
+  echo "检测到已有 $business 张表但无迁移记录 → 登记 P09 及之前的脚本"
+  baseline_legacy=1
 fi
 
 for f in "${files[@]}"; do
@@ -61,10 +61,18 @@ for f in "${files[@]}"; do
     continue
   fi
 
-  if [[ "$MODE" == "--baseline" ]]; then
-    mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
-    echo "登记（未执行）：$name"
-    continue
+  if [[ "$MODE" == "--baseline" || "${baseline_legacy:-0}" == "1" ]]; then
+    case "$name" in
+      p0[0-9]_*.sql)
+        mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
+        echo "登记（未执行）：$name"
+        continue
+        ;;
+    esac
+    if [[ "$MODE" == "--baseline" ]]; then
+      echo "等待 --apply：$name"
+      continue
+    fi
   fi
 
   echo "执行：$name"

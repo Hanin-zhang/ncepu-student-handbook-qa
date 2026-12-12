@@ -7,6 +7,7 @@ import com.ncepu.rag.dto.ChatCitationView;
 import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionMemoryResp;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.entity.ChatCitation;
@@ -17,6 +18,7 @@ import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.mapper.ChatSessionMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -48,20 +50,25 @@ public class SessionService {
     private final ChatMessageMapper messageMapper;
     private final ChatCitationMapper citationMapper;
     private final com.ncepu.rag.config.ModelCatalog modelCatalog;
+    private final boolean memoryAvailable;
 
     public SessionService(ChatSessionMapper sessionMapper,
                           ChatMessageMapper messageMapper,
                           ChatCitationMapper citationMapper,
-                          com.ncepu.rag.config.ModelCatalog modelCatalog) {
+                          com.ncepu.rag.config.ModelCatalog modelCatalog,
+                          @Value("${MEMORY_GATEWAY_TOKEN:}") String memoryGatewayToken) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
         this.modelCatalog = modelCatalog;
+        this.memoryAvailable = !memoryGatewayToken.isEmpty();
     }
 
     /** R-05：新建会话，返回字符串形式的 sessionId。 */
     public SessionCreatedResp create(long userId, SessionCreateReq request) {
-        SessionCreateReq req = request == null ? new SessionCreateReq(null, null) : request;
+        SessionCreateReq req = request == null ? new SessionCreateReq(null, null, null) : request;
+        boolean memoryEnabled = Boolean.TRUE.equals(req.memoryEnabled());
+        requireAvailableMemory(memoryEnabled);
 
         ChatSession row = new ChatSession();
         row.setUserId(userId);
@@ -75,13 +82,14 @@ public class SessionService {
             throw new ChatException(ErrorCodes.PARAM_INVALID, "模型不存在或未启用：" + modelId);
         }
         row.setModelId(modelId);
+        row.setMemoryEnabled(memoryEnabled);
         row.setDeleted(0);
 
         sessionMapper.insert(row);
         if (row.getId() == null) {
             throw new ChatException(ErrorCodes.INTERNAL_ERROR, "会话创建失败：未返回主键");
         }
-        return new SessionCreatedResp(String.valueOf(row.getId()));
+        return new SessionCreatedResp(String.valueOf(row.getId()), memoryEnabled);
     }
 
     /**
@@ -119,9 +127,36 @@ public class SessionService {
                     row.getModelId(),
                     row.getUpdatedAt(),
                     counts.getOrDefault(row.getId(), 0L),
-                    row.getTitleSource()));
+                    row.getTitleSource(),
+                    Boolean.TRUE.equals(row.getMemoryEnabled())));
         }
         return new PageResult<>(items, total, page, size);
+    }
+
+    public SessionMemoryResp getMemory(long sessionId, long userId) {
+        ChatSession session = requireOwned(sessionId, userId);
+        return new SessionMemoryResp(String.valueOf(sessionId), Boolean.TRUE.equals(session.getMemoryEnabled()));
+    }
+
+    public SessionMemoryResp updateMemory(long sessionId, long userId, Boolean enabled) {
+        requireOwned(sessionId, userId);
+        if (enabled == null) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "请指定 memoryEnabled");
+        }
+        requireAvailableMemory(enabled);
+        sessionMapper.update(null, Wrappers.<ChatSession>update()
+                .eq("id", sessionId)
+                .eq("user_id", userId)
+                .eq("deleted", 0)
+                .setSql("updated_at = updated_at")
+                .set("memory_enabled", enabled));
+        return getMemory(sessionId, userId);
+    }
+
+    private void requireAvailableMemory(boolean enabled) {
+        if (enabled && !memoryAvailable) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "服务暂未配置长期记忆");
+        }
     }
 
     /**

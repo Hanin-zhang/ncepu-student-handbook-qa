@@ -29,10 +29,7 @@ class Model:
 
     async def stream_chat(self, messages, **opts):
         self.inputs.append(messages)
-        if messages[0]["content"].startswith("为学生手册检索"):
-            yield "转专业什么时候申请？"
-        else:
-            yield "请以手册为准。[[C1]]"
+        yield "请以手册为准。[[C1]]"
 
 
 def test_long_term_memory_per_session_over_grpc(settings_factory):
@@ -63,7 +60,7 @@ def test_long_term_memory_per_session_over_grpc(settings_factory):
                 off = await ask("u1", "off", preference, enabled=False)
                 spoofed = await ask("u1", "off", preference, token="invalid")
                 for frames in (off, spoofed):
-                    assert not any(frame.content for frame in frames)
+                    assert "已关闭或暂不可用" in frames[0].content
                 assert not client.collection_exists(settings.memory_collection)
 
                 saved = await ask("u1", "on", preference)
@@ -71,7 +68,7 @@ def test_long_term_memory_per_session_over_grpc(settings_factory):
                 await ask("u1", "on", "以后先给条款, 再给摘要")
                 assert client.count(settings.memory_collection, exact=True).count == 1
 
-                question = "转专业什么时候申请？"
+                question = "奖学金什么时候申请？"
                 for user, session, enabled, token, expected in (
                     ("u1", "another-on", True, _TOKEN, True),
                     ("u1", "off", False, _TOKEN, False),
@@ -81,13 +78,15 @@ def test_long_term_memory_per_session_over_grpc(settings_factory):
                     frames = await ask(user, session, question, enabled, token)
                     assert any(frame.citations for frame in frames)
                     assert ("用户长期记忆" in model.inputs[-1][-1]["content"]) is expected
+                    content = "".join(frame.content for frame in frames)
+                    assert ("**手册条款**" in content and "**摘要**" in content) is expected
 
                 frames = await ask("u1", "off", "那什么时候申请？", enabled=False, history=[
                     pb2.HistoryTurn(role="user", content="转专业需要哪些条件？"),
                     pb2.HistoryTurn(role="assistant", content="见学生手册。"),
                 ])
                 assert any(frame.citations for frame in frames)
-                assert any(message["content"] == "转专业需要哪些条件？" for message in model.inputs[-1])
+                assert "学生问题：转专业什么时候申请？" in model.inputs[-1][-1]["content"]
             finally:
                 await server.stop(0)
                 client.close()

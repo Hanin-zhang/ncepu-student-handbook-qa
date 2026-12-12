@@ -3,6 +3,7 @@ import asyncio
 import grpc
 
 from app.grpc_gen_loader import pb2, pb2_grpc
+from app.rag.context import resolve_question, timing_evidence
 from app.rag.retriever import RetrievedChunk
 from app.rag_service import RagService
 
@@ -25,11 +26,7 @@ class DemoRetriever:
 
 class DemoModel:
     async def stream_chat(self, messages, **options):
-        current = messages[-1]["content"]
-        if messages[0]["content"].startswith("为学生手册检索"):
-            yield "转专业什么时候申请？" if current == "那什么时候申请？" else current
-        else:
-            yield "请以教务通知为准。[[C1]]"
+        yield "请以教务通知为准。[[C1]]"
 
 
 def test_history_aware_retrieval_over_grpc(settings_factory):
@@ -49,7 +46,6 @@ def test_history_aware_retrieval_over_grpc(settings_factory):
                 frames = [frame async for frame in pb2_grpc.RagServiceStub(channel).Chat(request, timeout=8)]
             assert frames[-1].event_type == pb2.CHAT_EVENT_FINISHED
             citations = [item.section_path for frame in frames for item in frame.citations]
-            print(f"{session_id}: {question} -> {retriever.queries[-1]} | {citations}")
             return citations
 
         try:
@@ -57,15 +53,56 @@ def test_history_aware_retrieval_over_grpc(settings_factory):
             assert await ask("original", first_question) == ["转专业"]
             history = [
                 pb2.HistoryTurn(role="user", content=first_question),
-                pb2.HistoryTurn(role="assistant", content="请以教务通知为准。"),
+                pb2.HistoryTurn(role="assistant", content="部分情形需要医疗证明。"),
             ]
             assert await ask("original", "那什么时候申请？", history) == ["转专业"]
             assert await ask("new", "那什么时候申请？") == []
             assert await ask("original", "奖学金什么时候申请？", history) == ["奖学金"]
             assert retriever.queries == [
-                first_question, "转专业什么时候申请？", "那什么时候申请？", "奖学金什么时候申请？"
+                first_question, "转专业什么时候申请？", "奖学金什么时候申请？"
             ]
         finally:
             await server.stop(0)
+
+    asyncio.run(run())
+
+
+def test_ambiguous_and_explicit_topics():
+    history = [
+        pb2.HistoryTurn(role="user", content="本科生转专业和奖学金有哪些要求？"),
+        pb2.HistoryTurn(role="assistant", content="请看手册。"),
+    ]
+    assert resolve_question("那什么时候申请？", history).clarify
+    explicit = resolve_question("那奖学金什么时候申请？", history)
+    assert explicit.question == "那奖学金什么时候申请？"
+
+
+def test_timing_follow_up_cites_actual_article_not_the_chunk_label(settings_factory):
+    from app.rag.pipeline import run_chat
+    from app.rag.skill_loader import load_skill
+
+    class TimingRetriever:
+        async def retrieve(self, question, **options):
+            assert question == "本科生转专业什么时候申请？"
+            return [RetrievedChunk(
+                doc_id="manual", title="学籍管理规定", section_path="转专业与转学",
+                clause="第二十五条", source="学生手册", version="2020", chunk_index=5,
+                text="**第二十五条** 特殊招生另有规定。\n\n**第二十六条** 转专业的手续一般在第三学期开学后前四周内办理完毕。",
+                score=0.85,
+            )]
+
+    async def run():
+        settings = settings_factory()
+        request = pb2.ChatRequest(question="那什么时候申请？", history=[
+            pb2.HistoryTurn(role="user", content="本科生转专业需要满足哪些条件？"),
+            pb2.HistoryTurn(role="assistant", content="某些情形需要医疗证明。"),
+        ])
+        frames = [frame async for frame in run_chat(
+            request, None, settings=settings, skill=load_skill(settings.skill_name),
+            retriever=TimingRetriever(), llm=None, trace_id="test",
+        )]
+        assert "第三学期开学后前四周" in frames[0].content
+        assert [citation.clause for citation in frames[1].citations] == ["第二十六条"]
+        assert frames[-1].finished
 
     asyncio.run(run())

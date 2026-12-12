@@ -1,13 +1,22 @@
 import { request, requestVoid } from './client'
-import type { MessageItem, PageResult, SessionItem, SessionTitleResp } from './types'
+import type { MessageItem, PageResult, SessionItem, SessionMemoryResp, SessionTitleResp } from './types'
 
 export const listSessions = (page = 1, size = 50) =>
   request<PageResult<SessionItem>>('/api/sessions', { query: { page, size } })
 
-export const createSession = (title?: string, modelId?: string | null) =>
-  request<{ sessionId: string }>('/api/sessions', {
+export const createSession = (title?: string | null, modelId?: string | null, memoryEnabled = false) =>
+  request<SessionMemoryResp>('/api/sessions', {
     method: 'POST',
-    body: { title: title ?? null, modelId: modelId ?? null }
+    body: { title: title ?? null, modelId: modelId ?? null, memoryEnabled }
+  })
+
+export const getSessionMemory = (sessionId: string) =>
+  request<SessionMemoryResp>(`/api/sessions/${sessionId}/memory`)
+
+export const updateSessionMemory = (sessionId: string, memoryEnabled: boolean) =>
+  request<SessionMemoryResp>(`/api/sessions/${sessionId}/memory`, {
+    method: 'PATCH',
+    body: { memoryEnabled }
   })
 
 /** R-26：手动改标题（改后 title_source=USER，自动生成不再覆盖）。 */
