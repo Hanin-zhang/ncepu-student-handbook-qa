@@ -46,6 +46,9 @@ services:
       - ./storage:/app/storage
       # 注意：不要挂载 ./config 到 /app/config——镜像里没有该目录，
       # 空挂载反而会挡住配置。模型清单已打进 jar（classpath:models.yaml）。
+    networks:
+      - default
+      - rag-net          # 与 python 项目共享，按服务名 rag-service 访问
     depends_on:
       mysql:
         condition: service_healthy
@@ -68,3 +71,11 @@ services:
 
 volumes:
   mysql-data:
+
+networks:
+  # 单机试跑：与 python 项目共享的外部网络，让 java-app 能按服务名
+  # rag-service:50051 访问（两个 compose 默认网络互不可见）。
+  # 首次部署前手工创建一次：docker network create student-rag-net
+  rag-net:
+    external: true
+    name: student-rag-net
