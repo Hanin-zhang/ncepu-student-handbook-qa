@@ -161,6 +161,18 @@ jobs:
             set -euo pipefail
             cd /opt/student-rag/python
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/python/.env（CI 不生成配置）"; exit 1; }
+            # 共享网络是 external，compose 不会自动创建。幂等：缺了就建，已存在不动。
+            # 只创建、绝不删除，避免影响另一侧项目正在使用的容器。
+            if ! docker network inspect student-rag-net >/dev/null 2>&1; then
+              echo "▶ 创建共享网络 student-rag-net"; docker network create student-rag-net
+            fi
+            # storage 是 bind mount，宿主机属主不会随镜像里的 chown 变化。
+            # 容器内以 uid 10002 运行，目录必须归它，否则上传文档会 Permission denied。
+            # 幂等：只补目录 + 改属主，不动里面已有文件内容。
+            echo "▶ 确保 storage 目录存在且属主为 10002"
+            mkdir -p /opt/student-rag/python/storage/documents
+            chown -R 10002:10002 /opt/student-rag/python/storage
+            chmod 755 /opt/student-rag/python/storage /opt/student-rag/python/storage/documents
             echo "${{ secrets.TCR_PASSWORD }}" | docker login "${{ env.REGISTRY }}" -u "${{ env.TCR_USERNAME }}" --password-stdin
             export RAG_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/python:sha-${{ github.sha }}"
             # GHCR 在国内网络下连接易被重置：同一层反复从 ~1MB 重下、进度疯狂刷屏。
@@ -265,6 +277,16 @@ jobs:
             set -euo pipefail
             cd /opt/student-rag/java
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/java/.env（CI 不生成配置）"; exit 1; }
+            # 共享网络是 external，compose 不会自动创建。幂等：缺了就建，已存在不动。
+            if ! docker network inspect student-rag-net >/dev/null 2>&1; then
+              echo "▶ 创建共享网络 student-rag-net"; docker network create student-rag-net
+            fi
+            # storage 是 bind mount，容器内以 uid 10001 运行（appuser），
+            # 目录必须归它，否则头像上传会 Permission denied。幂等：只补目录 + 改属主。
+            echo "▶ 确保 storage 目录存在且属主为 10001"
+            mkdir -p /opt/student-rag/java/storage/avatars
+            chown -R 10001:10001 /opt/student-rag/java/storage
+            chmod 755 /opt/student-rag/java/storage /opt/student-rag/java/storage/avatars
             echo "${{ secrets.TCR_PASSWORD }}" | docker login "${{ env.REGISTRY }}" -u "${{ env.TCR_USERNAME }}" --password-stdin
             export JAVA_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/java:sha-${{ github.sha }}"
             export WEB_IMAGE="${{ env.REGISTRY }}/$(echo '${{ secrets.TCR_NAMESPACE }}' | tr '[:upper:]' '[:lower:]')/web:sha-${{ github.sha }}"
@@ -297,11 +319,17 @@ jobs:
             docker compose up -d --force-recreate web
             echo "▶ 当前容器状态："
             docker compose ps -a || true
-            # 确认容器真的起来了，避免「命令成功但容器没创建」被静默放过
+            # 确认容器真的起来了，避免「命令成功但容器没创建」被静默放过。
+            # 用 docker inspect 判断 State.Running，不依赖 compose ps --status 的版本支持。
             for s in java-app web; do
-              if ! docker compose ps --status running --services | grep -qx "$s"; then
-                echo "::error::$s 未处于 running 状态"; docker compose logs --tail=80 "$s" || true; exit 1
+              cid="$(docker compose ps -q "$s" 2>/dev/null || true)"
+              running="$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)"
+              if [[ "$running" != "true" ]]; then
+                echo "::error::$s 未处于 running 状态（cid=${cid:-<未创建>}）"
+                docker compose logs --tail=80 "$s" || true
+                exit 1
               fi
+              echo "✅ $s running (${cid:0:12})"
             done
             for i in $(seq 1 30); do
               code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health || true)
