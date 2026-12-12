@@ -32,4 +32,9 @@ runs:
         printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
         chmod 600 ~/.ssh/id_deploy
         ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-        printf '%s\n' "$DEPLOY_SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER_NAME@$HOST" 'bash -s'
+        # 脚本先落成远端临时文件再执行，不要用 `bash -s` 从 stdin 读。
+        # 原因：脚本里任何 attach stdin 的命令（例如 `docker compose exec`）
+        # 都会把管道里剩余的脚本文本读走，导致后续步骤被静默丢弃——
+        # 表现为「前面的步骤都成功、后面的步骤一行没跑、step 却是 success」。
+        printf '%s\n' "$DEPLOY_SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER_NAME@$HOST" \
+          'f="/tmp/.cd-deploy-$$.sh"; cat > "$f" && bash "$f"; rc=$?; rm -f "$f"; exit $rc'

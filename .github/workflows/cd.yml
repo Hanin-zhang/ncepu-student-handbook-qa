@@ -311,7 +311,9 @@ jobs:
             echo "▶ 2/4 确保 MySQL 在运行（已存在则不重建）"
             docker compose up -d --no-recreate mysql
             echo "▶ 3/4 执行数据库迁移"
-            bash db-migrate.sh --apply
+            # </dev/null：db-migrate.sh 内部的 docker compose exec 会 attach stdin，
+            # 若不重定向会把传入的脚本流吃掉，导致后面的步骤凭空消失。
+            bash db-migrate.sh --apply </dev/null
             echo "▶ 4/4 用新镜像启动 java-app 与 web"
             # 分两步：java-app 等 mysql healthy（mysql 一直在跑，状态已 healthy，不会卡）；
             # web 等 java-app healthy（nginx 启动时要能解析 java-app 主机名做反代）。
@@ -349,4 +351,4 @@ jobs:
           script: |
             set -euo pipefail
             cd /opt/student-rag/java
-            bash db-migrate.sh --apply
+            bash db-migrate.sh --apply </dev/null
