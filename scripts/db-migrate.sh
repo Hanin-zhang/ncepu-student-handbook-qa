@@ -14,23 +14,35 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [[ -f "$SCRIPT_DIR/docker-compose.yml" ]]; then
   cd "$SCRIPT_DIR"
-else
+  migration_dir=db
+  compose=(docker compose)
+elif [[ -f "$SCRIPT_DIR/../docker-compose.java.yml" ]]; then
   cd "$SCRIPT_DIR/.."
+  migration_dir=java-service/src/main/resources/db
+  compose=(docker compose -f docker-compose.java.yml)
+else
+  echo "未找到 Java 的 Docker Compose 配置" >&2
+  exit 1
 fi
 MODE="${1:---apply}"
+shopt -s nullglob
+files=("$migration_dir"/*.sql)
+if (( ${#files[@]} == 0 )); then
+  echo "未找到 SQL 迁移文件：$migration_dir/*.sql" >&2
+  exit 1
+fi
 [[ -f .env ]] && set -a && . ./.env && set +a
 
 DB="${MYSQL_DATABASE:-student_rag}"
 ROOT_PW="${MYSQL_ROOT_PASSWORD:?缺少 MYSQL_ROOT_PASSWORD}"
-COMPOSE="docker compose"
 
 mysql_exec() {
-  $COMPOSE exec -T mysql mysql -uroot -p"$ROOT_PW" -N -B "$DB" -e "$1"
+  "${compose[@]}" exec -T mysql mysql -uroot -p"$ROOT_PW" -N -B "$DB" -e "$1"
 }
 
 # 等 MySQL 可连接（首次部署时容器刚起）
 for i in $(seq 1 30); do
-  if $COMPOSE exec -T mysql mysqladmin ping -h127.0.0.1 -p"$ROOT_PW" --silent >/dev/null 2>&1; then break; fi
+  if "${compose[@]}" exec -T mysql mysqladmin ping -h127.0.0.1 -p"$ROOT_PW" --silent >/dev/null 2>&1; then break; fi
   [[ "$i" == "30" ]] && { echo "MySQL 60s 内未就绪"; exit 1; }
   sleep 2
 done
@@ -39,10 +51,6 @@ mysql_exec "CREATE TABLE IF NOT EXISTS schema_migration (
   filename VARCHAR(255) NOT NULL PRIMARY KEY,
   applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;" >/dev/null
-
-shopt -s nullglob
-files=(db/*.sql)
-[[ ${#files[@]} -eq 0 ]] && { echo "没有 db/*.sql"; exit 0; }
 
 # 自动基线：库里已有业务表、但 schema_migration 是空的（首次接入既有库），
 # 先把现有脚本登记为"已执行"，避免重复 CREATE/ALTER 报错。
@@ -76,7 +84,7 @@ for f in "${files[@]}"; do
   fi
 
   echo "执行：$name"
-  $COMPOSE exec -T mysql mysql -uroot -p"$ROOT_PW" "$DB" < "$f"
+  "${compose[@]}" exec -T mysql mysql -uroot -p"$ROOT_PW" "$DB" < "$f"
   mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
 done
 
