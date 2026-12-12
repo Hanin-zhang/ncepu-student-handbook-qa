@@ -112,6 +112,27 @@ class ChatServiceTest {
     }
 
     @Test
+    void prepareSendsCompletedConversationHistoryInChronologicalOrder() {
+        var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
+        var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
+        var lastQuestion = message(12L, ChatRole.USER, ChatMessageStatus.OK, "有哪些限制？");
+        var lastAnswer = message(13L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "有年级限制。");
+        lastQuestion.setTraceId("older-2");
+        lastAnswer.setTraceId("older-2");
+        when(messageMapper.selectList(any()))
+                .thenReturn(List.of(), List.of(lastAnswer, firstAnswer), List.of(lastQuestion, firstQuestion));
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        stubInsertIds();
+
+        var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
+
+        assertThat(request.getHistoryList())
+                .extracting(turn -> turn.getRole() + " " + turn.getContent())
+                .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",
+                        "user 有哪些限制？", "assistant 有年级限制。");
+    }
+
+    @Test
     @DisplayName("空问题 → 1001；超长问题按码点 → 4001")
     void prepareValidatesQuestion() {
         assertThatThrownBy(() -> service.prepare(user, new ChatReq("7", "   "), "t"))
