@@ -10,6 +10,7 @@ import { sendEmailCode } from '@/api/auth'
 import { useMascotState } from '@/composables/useMascotState'
 import { usePointer } from '@/composables/usePointer'
 import { useCountdown } from '@/composables/useCountdown'
+import { maskIfPresent, sanitizeMessage } from '@/utils/mask'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -22,14 +23,12 @@ const step = ref<1 | 2>(1)
 const form = reactive({
   account: '',
   password: '',
-  showPassword: false,
   remember: true,
   email: '',
   code: '',
   regUsername: '',
   regPassword: '',
-  regConfirm: '',
-  showRegPassword: false
+  regConfirm: ''
 })
 
 const errors = reactive<Record<string, string | null>>({})
@@ -37,6 +36,8 @@ const globalError = ref<string | null>(null)
 const toast = ref<string | null>(null)
 const loading = ref(false)
 const sending = ref(false)
+/** 邮箱输入框失焦后只显示星号，聚焦才显示原文方便修改。 */
+const emailFocused = ref(false)
 const reduceMotion = ref(localStorage.getItem('campus_rag_reduce_motion') === '1')
 
 const mascot = useMascotState()
@@ -58,7 +59,7 @@ function setFocus(field: Parameters<typeof mascot.focus.value>[0] | null) {
 }
 
 function fail(msg: string) {
-  globalError.value = msg
+  globalError.value = sanitizeMessage(msg)
   mascot.flashError()
 }
 
@@ -117,7 +118,7 @@ async function onSendCode() {
   } catch (e) {
     if (e instanceof ApiError && e.code === 1005) {
       countdown.start(e.retryAfterSeconds ?? 60)
-      errors.code = e.message
+      errors.code = sanitizeMessage(e.message)
     } else {
       fail(e instanceof ApiError ? e.message : '发送失败')
     }
@@ -197,7 +198,7 @@ async function finishRegister(skip: boolean) {
     if (e instanceof ApiError && e.code === 1001) {
       // 验证码错误/过期：退回第一步重新输入
       step.value = 1
-      errors.code = e.message
+      errors.code = sanitizeMessage(e.message)
       mascot.flashError()
     } else {
       fail(e instanceof ApiError ? e.message : '注册失败')
@@ -254,20 +255,15 @@ onMounted(() => {
 
             <label class="field">
               <span>密码</span>
-              <div class="pw">
-                <input
-                  v-model="form.password"
-                  :type="form.showPassword ? 'text' : 'password'"
-                  :class="{ err: errors.password }"
-                  autocomplete="current-password"
-                  placeholder="请输入密码"
-                  @focus="setFocus('password')"
-                  @blur="setFocus(null)"
-                />
-                <button type="button" class="eye" @click="form.showPassword = !form.showPassword">
-                  {{ form.showPassword ? '隐藏' : '显示' }}
-                </button>
-              </div>
+              <input
+                v-model="form.password"
+                :class="{ err: errors.password }"
+                type="password"
+                autocomplete="current-password"
+                placeholder="请输入密码"
+                @focus="setFocus('password')"
+                @blur="setFocus(null)"
+              />
               <em v-if="errors.password" class="msg">{{ errors.password }}</em>
             </label>
 
@@ -283,13 +279,14 @@ onMounted(() => {
             <label class="field">
               <span>邮箱</span>
               <input
-                v-model="form.email"
+                :value="emailFocused ? form.email : maskIfPresent(form.email)"
                 :class="{ err: errors.email }"
-                type="email"
+                :type="emailFocused ? 'email' : 'text'"
                 autocomplete="email"
                 placeholder="name@example.com"
-                @focus="setFocus('email')"
-                @blur="setFocus(null)"
+                @input="form.email = ($event.target as HTMLInputElement).value"
+                @focus="emailFocused = true; setFocus('email')"
+                @blur="emailFocused = false; setFocus(null)"
               />
               <em v-if="errors.email" class="msg">{{ errors.email }}</em>
             </label>
@@ -333,12 +330,13 @@ onMounted(() => {
             <label class="field">
               <span>邮箱</span>
               <input
-                v-model="form.email"
+                :value="emailFocused ? form.email : maskIfPresent(form.email)"
                 :class="{ err: errors.email }"
-                type="email"
+                :type="emailFocused ? 'email' : 'text'"
                 placeholder="name@example.com"
-                @focus="setFocus('email')"
-                @blur="setFocus(null)"
+                @input="form.email = ($event.target as HTMLInputElement).value"
+                @focus="emailFocused = true; setFocus('email')"
+                @blur="emailFocused = false; setFocus(null)"
               />
               <em v-if="errors.email" class="msg">{{ errors.email }}</em>
             </label>
@@ -375,19 +373,15 @@ onMounted(() => {
 
             <label class="field">
               <span>密码</span>
-              <div class="pw">
-                <input
-                  v-model="form.regPassword"
-                  :type="form.showRegPassword ? 'text' : 'password'"
-                  :class="{ err: errors.regPassword }"
-                  placeholder="至少 8 位"
-                  @focus="setFocus('password')"
-                  @blur="setFocus(null)"
-                />
-                <button type="button" class="eye" @click="form.showRegPassword = !form.showRegPassword">
-                  {{ form.showRegPassword ? '隐藏' : '显示' }}
-                </button>
-              </div>
+              <input
+                v-model="form.regPassword"
+                :class="{ err: errors.regPassword }"
+                type="password"
+                autocomplete="new-password"
+                placeholder="至少 8 位"
+                @focus="setFocus('password')"
+                @blur="setFocus(null)"
+              />
               <em v-if="errors.regPassword" class="msg">{{ errors.regPassword }}</em>
             </label>
 
@@ -395,8 +389,9 @@ onMounted(() => {
               <span>确认密码</span>
               <input
                 v-model="form.regConfirm"
-                :type="form.showRegPassword ? 'text' : 'password'"
                 :class="{ err: errors.regConfirm }"
+                type="password"
+                autocomplete="new-password"
                 placeholder="再输入一次"
                 @focus="setFocus('confirm')"
                 @blur="setFocus(null)"
@@ -458,10 +453,6 @@ onMounted(() => {
 }
 .field input:focus { outline: none; border-color: #ffd26f; box-shadow: 0 0 0 3px rgba(255, 210, 111, 0.16); background: #fff; }
 .field input.err { border-color: #e5484d; animation: shake 360ms ease; }
-.pw { position: relative; display: flex; }
-.pw input { flex: 1; padding-right: 64px; }
-.eye { position: absolute; right: 8px; top: 9px; height: 28px; padding: 0 10px; border: none; background: transparent; color: #6b7280; font-size: 12px; }
-.eye:hover { color: #ffd26f; }
 .msg { font-style: normal; font-size: 12px; color: #e5484d; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #6b7280; }
 .send-row { margin-top: 6px; }

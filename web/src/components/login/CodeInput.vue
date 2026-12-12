@@ -45,7 +45,7 @@ defineExpose({ focus })
       @paste="onPaste"
     />
     <div v-for="(d, i) in digits" :key="i" class="box" :class="{ filled: d !== ' ', caret: i === modelValue.length }">
-      {{ d === ' ' ? '' : d }}
+      {{ d === ' ' ? '' : '*' }}
     </div>
   </div>
 </template>
