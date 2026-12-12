@@ -158,6 +158,8 @@ message ChatRequest {
   // Java 从 chat_session.model_id 读取并做白名单校验后透传，Python 只按注册表解析。
   // 注意：P13 的 HMAC Chat payload 必须把该字段纳入 canonical（否则模型可被篡改而漏签）。
   string model_id = 10;
+  // Java 校验会话归属后填写。缺省为 false，关闭时仅使用普通会话历史。
+  bool memory_enabled = 11;
 }
 
 // 违禁词条目。由 Java 从 MySQL banned_word 表读出后随请求下发。

@@ -27,6 +27,7 @@ public class ChatSession {
     /** AUTO=自动生成 / USER=用户手改；见 db/p11_session_title.sql。 */
     private String titleSource;
     private String modelId;
+    private Boolean memoryEnabled;
     private Integer deleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -69,6 +70,14 @@ public class ChatSession {
 
     public void setModelId(String modelId) {
         this.modelId = modelId;
+    }
+
+    public Boolean getMemoryEnabled() {
+        return memoryEnabled;
+    }
+
+    public void setMemoryEnabled(Boolean memoryEnabled) {
+        this.memoryEnabled = memoryEnabled;
     }
 
     public Integer getDeleted() {

@@ -18,6 +18,7 @@ P07 补上步骤 1–2：
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -26,20 +27,25 @@ import grpc
 
 from app.config import Settings
 from app.grpc_gen_loader import pb2
-from app.rag.banned_words import from_proto_words
+from app.models.llm_provider import LLMError
+from app.rag.banned_words import BannedWordMatcher, from_proto_words
+from app.rag.context import QueryContext, resolve_question, timing_evidence
 from app.rag.generator import (
     AnswerContent,
     AnswerRefusal,
     AnswerResult,
     AnswerStream,
     CitationData,
+    build_citations,
     build_messages,
     select_chunks_within_budget,
 )
 from app.rag.guard import Guard, GuardReason
-from app.models.llm_provider import LLMError
+from app.rag.memory import BULLET_POINTS, CLAUSES_FIRST, explicit_preference, format_answer, format_memories
 from app.rag.retriever import RetrievalError, VectorRetriever
 from app.rag.skill_loader import Skill
+from app.rag.tokenizer import CharRatioCounter
+from app.store.memory_store import MemoryStore
 
 logger = logging.getLogger("rag_service.pipeline")
 
@@ -112,6 +118,30 @@ def _roles_snapshot(request) -> str:
     return ",".join(r for r in roles if r)[:200]
 
 
+def _recent_history(request, prompt_budget: int):
+    counter = CharRatioCounter()
+    remaining = min(1200, prompt_budget // 4)
+    turns = []
+    for pair in (request.history[-2:], request.history[-4:-2]):
+        if [turn.role for turn in pair] != ["user", "assistant"]:
+            break
+        if any(not turn.content.strip() for turn in pair):
+            break
+        remaining -= counter.count(pair[0].content)
+        if remaining < 0:
+            break
+        turns[0:0] = pair
+    return turns
+
+
+def _complete_reply(trace_id, text, citations=()):
+    return (
+        _event(pb2.CHAT_EVENT_CONTENT, 1, trace_id, content=text),
+        _event(pb2.CHAT_EVENT_CITATION, 2, trace_id, citations=[_to_proto_citation(c) for c in citations]),
+        _event(pb2.CHAT_EVENT_FINISHED, 3, trace_id, finished=True),
+    )
+
+
 async def run_chat(
     request,
     context,
@@ -122,6 +152,7 @@ async def run_chat(
     llm,
     trace_id: str,
     guard: Guard | None = None,
+    memory_store: MemoryStore | None = None,
 ) -> AsyncIterator[pb2.ChatChunk]:
     seq = 1
     question = (request.question or "").strip()
@@ -177,19 +208,56 @@ async def run_chat(
 
     top_k = _top_k(request, settings)
     threshold = _score_threshold(request, settings)
+    history = _recent_history(request, settings.prompt_budget_tokens)
+    preference, preference_only = explicit_preference(question)
+
+    async def save_preference() -> bool:
+        try:
+            await asyncio.wait_for(
+                memory_store.save(request.user_id, request.session_id, preference),
+                timeout=settings.memory_timeout_seconds,
+            )
+            return True
+        except Exception as exc:
+            logger.warning("长期记忆写入失败 trace_id=%s type=%s", trace_id, type(exc).__name__)
+            return False
+
+    if preference_only:
+        message = "当前会话的长期记忆已关闭或暂不可用。"
+        if memory_store:
+            saved = await save_preference()
+            message = "已保存这条回答偏好。" if saved else "这次未能确认保存回答偏好，请稍后再试。"
+        for event in _complete_reply(trace_id, message):
+            yield event
+        return
+
+    query = resolve_question(question, history)
+    if query.clarify:
+        for event in _complete_reply(trace_id, "你想问的是哪项学生手册事项？请带上事项名称再问一次。"):
+            yield event
+        return
+    if query.question != question and guard.check_question(query.question, banned_words).blocked:
+        query = QueryContext(question)
+    search_question = query.question
+    follow_up = search_question != question
 
     try:
         chunks = await retriever.retrieve(
-            question,
+            search_question,
             top_k=top_k,
             score_threshold=threshold,
             mode=mode,
         )
+
     except RetrievalError as exc:
         logger.warning("检索不可用 trace_id=%s: %s", trace_id, exc)
         await _abort(context, grpc.StatusCode.UNAVAILABLE, "retrieval")
 
     if not chunks:
+        if follow_up:
+            for event in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
+                yield event
+            return
         # 灰区（Q-10）：关键词未命中且检索为空。无依据不生成，因此不调 LLM；
         # 但也不映射成 REFUSAL——只发空 CITATION + FINISHED，由前端显示
         # no_citation_hint（“未找到直接依据”）。
@@ -199,15 +267,47 @@ async def run_chat(
         yield _event(pb2.CHAT_EVENT_FINISHED, seq, trace_id, finished=True)
         return
 
-    fixed_text = skill.system_prompt + question + "".join(
-        str(getattr(turn, "content", "") or "") for turn in request.history
-    )
+    fixed_text = skill.system_prompt + search_question
     kept = select_chunks_within_budget(
         chunks,
         budget_tokens=settings.prompt_budget_tokens,
         fixed_text=fixed_text,
     )
-    messages = build_messages(skill, question, kept, request.history)
+    memory_context = ""
+    preferences = []
+    if memory_store:
+        counter = CharRatioCounter()
+        remaining = settings.prompt_budget_tokens - counter.count(fixed_text)
+        remaining -= sum(counter.count(chunk.text) for chunk in kept)
+        budget = min(settings.memory_prompt_tokens, remaining)
+        if budget > 0:
+            try:
+                memories = await asyncio.wait_for(
+                    memory_store.search(request.user_id),
+                    timeout=settings.memory_timeout_seconds,
+                )
+                memory_context = format_memories(memories, budget)
+                applied_lines = set(memory_context.splitlines())
+                preferences = [value for value in memories if f"- {value}" in applied_lines]
+            except Exception as exc:
+                logger.warning("长期记忆检索失败 trace_id=%s type=%s", trace_id, type(exc).__name__)
+
+    evidence = timing_evidence(query, kept)
+    if evidence:
+        citations = build_citations(range(1, len(evidence) + 1), evidence,
+                                    snippet_length=settings.citation_snippet_length)
+        answer = format_answer("\n\n".join(item.text for item in evidence), citations, preferences)
+        if not BannedWordMatcher(banned_words, scope="ANSWER").check_full(answer):
+            if preference and memory_store:
+                await save_preference()
+            for event in _complete_reply(trace_id, answer, citations):
+                yield event
+            return
+
+    # Keep streaming for ordinary answers. A follow-up without direct evidence or an
+    # explicit layout preference needs the final citations before the text can be shown.
+    buffer_answer = follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
+    messages = build_messages(skill, search_question, kept, memory_context=memory_context)
 
     stream = AnswerStream(
         llm,
@@ -223,6 +323,8 @@ async def run_chat(
         async for event in stream.events():
             if isinstance(event, AnswerContent):
                 if not event.text:
+                    continue
+                if buffer_answer:
                     continue
                 had_content = True
                 yield _event(
@@ -243,6 +345,21 @@ async def run_chat(
                 yield _event(pb2.CHAT_EVENT_FINISHED, seq, trace_id, finished=True)
                 return
             elif isinstance(event, AnswerResult):
+                if buffer_answer:
+                    if follow_up and not event.citations:
+                        for reply in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
+                            yield reply
+                        return
+                    answer = format_answer(event.content, event.citations, preferences)
+                    if BannedWordMatcher(banned_words, scope="ANSWER").check_full(answer):
+                        yield _event(pb2.CHAT_EVENT_REFUSAL, seq, trace_id, refusal=pb2.RefusalInfo(
+                            reason=pb2.REFUSAL_REASON_ANSWER_BANNED, message=guard.refusal_message,
+                        ))
+                        yield _event(pb2.CHAT_EVENT_FINISHED, seq + 1, trace_id, finished=True)
+                        return
+                    if answer:
+                        yield _event(pb2.CHAT_EVENT_CONTENT, seq, trace_id, content=answer)
+                        seq += 1
                 # 空引用也显式发 CITATION：Java/前端据此区分“确实没有引用”与“事件丢失”。
                 yield _event(
                     pb2.CHAT_EVENT_CITATION,
@@ -251,6 +368,8 @@ async def run_chat(
                     citations=[_to_proto_citation(c) for c in event.citations],
                 )
                 seq += 1
+                if preference and memory_store and event.content.strip():
+                    await save_preference()
     except LLMError as exc:
         code = exc.code if not had_content else "LLM_INTERRUPTED"
         logger.warning("LLM 失败 trace_id=%s code=%s: %s", trace_id, code, exc)

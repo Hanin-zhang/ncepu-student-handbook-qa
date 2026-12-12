@@ -6,6 +6,8 @@ import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
+import com.ncepu.rag.dto.SessionMemoryReq;
+import com.ncepu.rag.dto.SessionMemoryResp;
 import com.ncepu.rag.dto.SessionTitleReq;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
@@ -19,7 +21,6 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,6 +61,21 @@ public class SessionController {
         PageResult<SessionView> result = sessionService.list(
                 CurrentUser.require().userId(), page, size);
         return ApiResponse.ok(result, TraceId.fromRequest(httpRequest));
+    }
+
+    @GetMapping("/{id}/memory")
+    public ApiResponse<SessionMemoryResp> memory(@PathVariable("id") String id, HttpServletRequest request) {
+        var result = sessionService.getMemory(parseId(id), CurrentUser.require().userId());
+        return ApiResponse.ok(result, TraceId.fromRequest(request));
+    }
+
+    @PatchMapping("/{id}/memory")
+    public ApiResponse<SessionMemoryResp> updateMemory(@PathVariable("id") String id,
+                                                       @RequestBody SessionMemoryReq body,
+                                                       HttpServletRequest request) {
+        var result = sessionService.updateMemory(
+                parseId(id), CurrentUser.require().userId(), body.memoryEnabled());
+        return ApiResponse.ok(result, TraceId.fromRequest(request));
     }
 
     /** R-06：会话消息分页（含引用回显），页内按时间正序。 */

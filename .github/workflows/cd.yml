@@ -12,7 +12,7 @@ on:
         options: [all, java, python, web]
         default: all
       run_migrations:
-        description: "部署 Java 后执行数据库迁移（--apply）"
+        description: "Java 部署后再次执行迁移（启动新容器前始终会执行迁移）"
         type: boolean
         default: false
 
@@ -277,6 +277,10 @@ jobs:
             set -euo pipefail
             cd /opt/student-rag/java
             [[ -f .env ]] || { echo "::error::缺少 /opt/student-rag/java/.env（CI 不生成配置）"; exit 1; }
+            [[ -s db-migrate.sh && -s db/p11_session_memory.sql ]] || {
+              echo "::error::迁移脚本或 db/p11_session_memory.sql 未同步到 Java 主机"
+              exit 1
+            }
             # 共享网络是 external，compose 不会自动创建。幂等：缺了就建，已存在不动。
             if ! docker network inspect student-rag-net >/dev/null 2>&1; then
               echo "▶ 创建共享网络 student-rag-net"; docker network create student-rag-net
@@ -312,6 +316,20 @@ jobs:
             docker compose up -d --no-recreate mysql
             echo "▶ 3/4 执行数据库迁移"
             bash db-migrate.sh --apply
+            memory_column="$(docker compose exec -T mysql sh -ec '
+              export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+              mysql -uroot -N -B "$MYSQL_DATABASE"
+            ' <<'SQL'
+            SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chat_session'
+              AND COLUMN_NAME = 'memory_enabled' AND DATA_TYPE = 'tinyint'
+              AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT = '0';
+            SQL
+            )"
+            [[ "$memory_column" == "1" ]] || {
+              echo "::error::chat_session.memory_enabled 缺失或定义不符合预期"
+              exit 1
+            }
             echo "▶ 4/4 用新镜像启动 java-app 与 web"
             # 分两步：java-app 等 mysql healthy（mysql 一直在跑，状态已 healthy，不会卡）；
             # web 等 java-app healthy（nginx 启动时要能解析 java-app 主机名做反代）。

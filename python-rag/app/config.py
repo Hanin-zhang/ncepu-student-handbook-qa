@@ -38,7 +38,7 @@ FIELD_TO_ENV: dict[str, str] = {
 }
 
 _SECRET_FIELDS = frozenset(
-    {"hmac_secret", "qdrant_api_key", "embedding_api_key", "llm_api_key"}
+    {"hmac_secret", "qdrant_api_key", "embedding_api_key", "llm_api_key", "memory_gateway_token"}
 )
 
 # 需要在启动时确认「文件真实存在且可读」的字段（P02 起 TLS 真正用到它们）。
@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     qdrant_url: str = Field(...)          # 必填
     qdrant_api_key: str = ""              # Secret，Qdrant 开启鉴权时必填
     qdrant_collection: str = "campus_policy_chunks"
+    memory_collection: str = Field("user_memories", min_length=1)
+    memory_gateway_token: str = Field("", repr=False)
+    memory_top_k: int = Field(4, ge=1, le=10)
+    memory_prompt_tokens: int = Field(300, ge=1, le=1000)
+    memory_timeout_seconds: float = Field(3.0, gt=0, le=30)
 
     # ---- 文档存储 ----
     doc_storage_dir: str = "./storage/documents"
@@ -154,6 +159,14 @@ class Settings(BaseSettings):
         排查成本极高。这里在启动阶段就把话说清楚，并带上环境变量名。
         """
         problems: list[str] = []
+        if not self.memory_collection.strip() or self.memory_collection.strip() == self.qdrant_collection.strip():
+            problems.append("MEMORY_COLLECTION 必须与 QDRANT_COLLECTION 不同，且不能为空")
+        if self.memory_gateway_token and (
+            len(self.memory_gateway_token) < 32
+            or not self.memory_gateway_token.isascii()
+            or any(not 33 <= ord(char) <= 126 for char in self.memory_gateway_token)
+        ):
+            problems.append("MEMORY_GATEWAY_TOKEN 必须是至少 32 位的可见 ASCII 字符")
         for field_name, env_name in _PHASE1_FILE_FIELDS.items():
             raw = getattr(self, field_name)
             if not raw:

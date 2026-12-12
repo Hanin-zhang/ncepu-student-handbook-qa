@@ -18,6 +18,7 @@ import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.security.AuthUser;
+import com.ncepu.rag.title.TitleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,7 @@ class ChatServiceTest {
     private ChatCitationMapper citationMapper;
     private BannedWordService bannedWordService;
     private AuditService auditService;
+    private TitleService titleService;
     private ChatService service;
 
     private final AuthUser user = new AuthUser(1L, "u1", "u1", List.of("STUDENT"));
@@ -66,10 +68,11 @@ class ChatServiceTest {
         citationMapper = mock(ChatCitationMapper.class);
         bannedWordService = mock(BannedWordService.class);
         auditService = mock(AuditService.class);
+        titleService = mock(TitleService.class);
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(), auditService,
-                mock(com.ncepu.rag.title.TitleService.class));
+                titleService);
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
@@ -92,6 +95,7 @@ class ChatServiceTest {
         ChatRequest request = ctx.grpcRequest();
         assertThat(request.getUserId()).isEqualTo("1");
         assertThat(request.getSessionId()).isEqualTo("7");
+        assertThat(request.getMemoryEnabled()).isFalse();
         assertThat(request.getQuestion()).isEqualTo("转专业需要什么条件");
         assertThat(request.getTraceId()).isEqualTo("trace-1");
         assertThat(request.getModelId()).isEqualTo("glm-5.3-flash");
@@ -110,6 +114,34 @@ class ChatServiceTest {
         assertThat(rows.get(1).getStatus()).isEqualTo(ChatMessageStatus.PENDING.name());
         assertThat(rows.get(1).getModelId()).isEqualTo("glm-5.3-flash");
         verify(sessionService).touch(eq(7L), eq("转专业需要什么条件"), eq(false));
+    }
+
+    @Test
+    void prepareSendsCompletedConversationHistoryInChronologicalOrder() {
+        ChatSession untitled = session();
+        untitled.setTitle("新会话");
+        untitled.setTitleSource("AUTO");
+        untitled.setMemoryEnabled(true);
+        when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
+        var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
+        var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
+        var lastQuestion = message(12L, ChatRole.USER, ChatMessageStatus.OK, "有哪些限制？");
+        var lastAnswer = message(13L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "有年级限制。");
+        lastQuestion.setTraceId("older-2");
+        lastAnswer.setTraceId("older-2");
+        when(messageMapper.selectList(any()))
+                .thenReturn(List.of(), List.of(lastAnswer, firstAnswer), List.of(lastQuestion, firstQuestion));
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        stubInsertIds();
+
+        var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
+
+        assertThat(request.getMemoryEnabled()).isTrue();
+        assertThat(request.getHistoryList())
+                .extracting(turn -> turn.getRole() + " " + turn.getContent())
+                .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",
+                        "user 有哪些限制？", "assistant 有年级限制。");
+        verify(titleService).submit(7L, "那什么时候申请？");
     }
 
     @Test
