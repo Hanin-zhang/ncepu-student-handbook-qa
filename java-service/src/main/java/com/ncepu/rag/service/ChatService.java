@@ -13,6 +13,7 @@ import com.ncepu.rag.entity.ChatRole;
 import com.ncepu.rag.entity.ChatSession;
 import com.ncepu.rag.grpc.ChatRequest;
 import com.ncepu.rag.grpc.Citation;
+import com.ncepu.rag.grpc.HistoryTurn;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
@@ -26,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,7 +140,6 @@ public class ChatService {
         }
 
         BannedWordSnapshot snapshot = bannedWordService.enabledSnapshot();
-        ChatRequest grpcRequest = buildRequest(user, sessionId, question, effectiveTrace, modelId, snapshot);
 
         boolean titleMissing = session.getTitle() == null || session.getTitle().isBlank();
         // 新建会话的标题是「新会话」而不是空，判断自动标题要把它也算作缺失；
@@ -152,17 +153,19 @@ public class ChatService {
         final String finalTrace = effectiveTrace;
 
         try {
-            long[] assistantId = new long[1];
-            transactionTemplate.executeWithoutResult(status -> {
-                assistantId[0] = insertTurn(user.userId(), sessionId, question, finalTrace, modelId);
+            ChatContext chat = transactionTemplate.execute(status -> {
+                long assistantId = insertTurn(user.userId(), sessionId, question, finalTrace, modelId);
                 sessionService.touch(sessionId, question, titleMissing);
+                ChatRequest grpcRequest = buildRequest(
+                        user, sessionId, question, finalTrace, modelId, snapshot, assistantId);
+                return new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
+                        question, modelId, grpcRequest, startedNanos, null);
             });
             // 首问落库成功就投递标题生成（异步；不阻塞 SSE，也不影响回答）
             if (autoTitleNeeded) {
                 titleService.submit(sessionId, question);
             }
-            return new ChatContext(user.userId(), sessionId, assistantId[0], finalTrace,
-                    question, modelId, grpcRequest, startedNanos, null);
+            return chat;
         } catch (DuplicateKeyException exc) {
             // 并发窗口：预检查时还不存在，插入时被另一条同 trace 请求抢先。
             // 事务已回滚，重查后按终态处理；不要在这里再插一次。
@@ -238,14 +241,17 @@ public class ChatService {
     }
 
     private ChatRequest buildRequest(AuthUser user, long sessionId, String question,
-                                     String traceId, String modelId, BannedWordSnapshot snapshot) {
+                                     String traceId, String modelId, BannedWordSnapshot snapshot,
+                                     long assistantId) {
         ChatRequest.Builder builder = ChatRequest.newBuilder()
                 .setUserId(String.valueOf(user.userId()))
                 .setSessionId(String.valueOf(sessionId))
                 .setQuestion(question)
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
-                .addAllBannedWords(snapshot.words());
+                .setMemoryEnabled(true)
+                .addAllBannedWords(snapshot.words())
+                .addAllHistory(loadHistory(user.userId(), sessionId, assistantId));
         if (!user.roles().isEmpty()) {
             builder.addAllUserRoles(user.roles());
         }
@@ -253,6 +259,41 @@ public class ChatService {
             builder.setModelId(modelId);
         }
         return builder.build();
+    }
+
+    private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId) {
+        List<ChatMessage> answers = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getSessionId, sessionId)
+                .eq(ChatMessage::getUserId, userId)
+                .eq(ChatMessage::getRole, ChatRole.ASSISTANT.name())
+                .eq(ChatMessage::getStatus, ChatMessageStatus.OK.name())
+                .lt(ChatMessage::getId, assistantId)
+                .orderByDesc(ChatMessage::getId)
+                .last("LIMIT 2"));
+        if (answers.isEmpty()) {
+            return List.of();
+        }
+        List<ChatMessage> questions = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getSessionId, sessionId)
+                .eq(ChatMessage::getUserId, userId)
+                .eq(ChatMessage::getRole, ChatRole.USER.name())
+                .eq(ChatMessage::getStatus, ChatMessageStatus.OK.name())
+                .in(ChatMessage::getTraceId, answers.stream().map(ChatMessage::getTraceId).toList()));
+        Map<String, String> questionsByTrace = new HashMap<>();
+        for (ChatMessage question : questions) {
+            questionsByTrace.put(question.getTraceId(), nullToEmpty(question.getContent()));
+        }
+        List<HistoryTurn> history = new ArrayList<>(4);
+        for (int index = answers.size() - 1; index >= 0; index--) {
+            ChatMessage answer = answers.get(index);
+            String question = questionsByTrace.getOrDefault(answer.getTraceId(), "");
+            String content = nullToEmpty(answer.getContent());
+            if (!question.isBlank() && !content.isBlank()) {
+                history.add(HistoryTurn.newBuilder().setRole("user").setContent(question).build());
+                history.add(HistoryTurn.newBuilder().setRole("assistant").setContent(content).build());
+            }
+        }
+        return history;
     }
 
     // ------------------------------------------------------------------ finish
