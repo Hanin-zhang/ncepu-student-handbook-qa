@@ -24,9 +24,6 @@ import time
 from collections.abc import AsyncIterator
 
 import grpc
-from langchain_classic.chains.history_aware_retriever import create_history_aware_retriever
-from langchain_core.prompts import PromptTemplate
-from langchain_core.runnables import RunnableLambda
 
 from app.config import Settings
 from app.grpc_gen_loader import pb2
@@ -229,7 +226,6 @@ async def run_chat(
     top_k = _top_k(request, settings)
     threshold = _score_threshold(request, settings)
     history = _recent_history(request, settings.prompt_budget_tokens)
-    memory_query = question
     preference, preference_only = explicit_preference(question) if memory_store else (None, False)
 
     async def save_preference() -> bool:
@@ -251,31 +247,18 @@ async def run_chat(
         yield _event(pb2.CHAT_EVENT_FINISHED, seq + 2, trace_id, finished=True)
         return
 
-    async def retrieve(search_question: str):
-        nonlocal memory_query
-        if search_question != question and guard.check_question(search_question, banned_words).blocked:
-            search_question = question
-        memory_query = search_question
-        return await retriever.retrieve(
+    search_question = await _search_question(question, history, llm)
+    if search_question != question and guard.check_question(search_question, banned_words).blocked:
+        search_question = question
+
+    try:
+        chunks = await retriever.retrieve(
             search_question,
             top_k=top_k,
             score_threshold=threshold,
             mode=mode,
         )
 
-    async def rewrite(prompt):
-        return await _search_question(prompt.to_string(), history, llm)
-
-    try:
-        if history:
-            chain = create_history_aware_retriever(
-                RunnableLambda(rewrite),
-                RunnableLambda(retrieve),
-                PromptTemplate.from_template("{input}"),
-            )
-            chunks = await chain.ainvoke({"input": question, "chat_history": history})
-        else:
-            chunks = await retrieve(question)
     except RetrievalError as exc:
         logger.warning("检索不可用 trace_id=%s: %s", trace_id, exc)
         await _abort(context, grpc.StatusCode.UNAVAILABLE, "retrieval")
@@ -307,7 +290,7 @@ async def run_chat(
         if budget > 0:
             try:
                 memories = await asyncio.wait_for(
-                    memory_store.search(request.user_id, memory_query),
+                    memory_store.search(request.user_id, search_question),
                     timeout=settings.memory_timeout_seconds,
                 )
                 memory_context = format_memories(memories, budget)

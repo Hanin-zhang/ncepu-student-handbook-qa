@@ -21,6 +21,7 @@ import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -58,19 +59,27 @@ public class RagServiceClient implements ChatStreamer {
      */
     static final Metadata.Key<String> TRACE_HEADER =
             Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER);
+    static final Metadata.Key<String> MEMORY_GATEWAY_HEADER =
+            Metadata.Key.of("x-memory-gateway-token", Metadata.ASCII_STRING_MARSHALLER);
 
     private final RagServiceGrpc.RagServiceBlockingStub blockingStub;
     private final RagServiceGrpc.RagServiceStub asyncStub;
     private final long unaryTimeoutMs;
     private final long chatTimeoutMs;
     private final long ingestTimeoutMs;
+    private final String memoryGatewayToken;
 
-    public RagServiceClient(ManagedChannel channel, AppProperties props) {
+    public RagServiceClient(ManagedChannel channel, AppProperties props,
+                            @Value("${MEMORY_GATEWAY_TOKEN:}") String memoryGatewayToken) {
+        if (!memoryGatewayToken.isEmpty() && !memoryGatewayToken.matches("[!-~]{32,}")) {
+            throw new IllegalArgumentException("MEMORY_GATEWAY_TOKEN 必须是至少 32 位的可见 ASCII 字符");
+        }
         this.blockingStub = RagServiceGrpc.newBlockingStub(channel);
         this.asyncStub = RagServiceGrpc.newStub(channel);
         this.unaryTimeoutMs = props.rag().timeouts().unaryMs();
         this.chatTimeoutMs = props.rag().timeouts().chatMs();
         this.ingestTimeoutMs = props.rag().timeouts().ingestMs();
+        this.memoryGatewayToken = memoryGatewayToken;
     }
 
     /**
@@ -111,6 +120,19 @@ public class RagServiceClient implements ChatStreamer {
                 : stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
     }
 
+    private <T extends AbstractStub<T>> T withChatHeaders(T stub, ChatRequest request) {
+        Metadata headers = traceHeaders(request.getTraceId());
+        if (request.getMemoryEnabled() && !memoryGatewayToken.isEmpty()) {
+            if (headers == null) {
+                headers = new Metadata();
+            }
+            headers.put(MEMORY_GATEWAY_HEADER, memoryGatewayToken);
+        }
+        return headers == null
+                ? stub
+                : stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
+    }
+
     /** 健康检查（同步，短超时）。traceId 非法或为空时不发，Python 会自行补一个并回显。 */
     public HealthResponse health(String traceId) {
         return health(traceId, false);
@@ -137,7 +159,7 @@ public class RagServiceClient implements ChatStreamer {
      */
     public Iterator<ChatChunk> chat(ChatRequest request) {
         ChatRequest normalized = withValidChatTrace(request);
-        return withTrace(blockingStub, normalized.getTraceId())
+        return withChatHeaders(blockingStub, normalized)
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
                 .chat(normalized);
     }
@@ -145,7 +167,7 @@ public class RagServiceClient implements ChatStreamer {
     /** 异步流式调用：返回即开始接收，帧通过 observer 回调。 */
     public void chatAsync(ChatRequest request, StreamObserver<ChatChunk> observer) {
         ChatRequest normalized = withValidChatTrace(request);
-        withTrace(asyncStub, normalized.getTraceId())
+        withChatHeaders(asyncStub, normalized)
                 .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
                 .chat(normalized, observer);
     }
@@ -167,7 +189,7 @@ public class RagServiceClient implements ChatStreamer {
         AtomicBoolean closed = new AtomicBoolean(false);
 
         try {
-            callContext.run(() -> withTrace(asyncStub, normalized.getTraceId())
+            callContext.run(() -> withChatHeaders(asyncStub, normalized)
                     .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
                     .chat(normalized, observer));
         } catch (RuntimeException exc) {

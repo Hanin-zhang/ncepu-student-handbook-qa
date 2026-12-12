@@ -237,6 +237,7 @@ public class ChatService {
                 .setQuestion(question)
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
+                .setMemoryEnabled(true)
                 .addAllBannedWords(snapshot.words())
                 .addAllHistory(loadHistory(user.userId(), sessionId, assistantId));
         if (!user.roles().isEmpty()) {

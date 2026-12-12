@@ -91,6 +91,7 @@ class ChatServiceTest {
         ChatRequest request = ctx.grpcRequest();
         assertThat(request.getUserId()).isEqualTo("1");
         assertThat(request.getSessionId()).isEqualTo("7");
+        assertThat(request.getMemoryEnabled()).isTrue();
         assertThat(request.getQuestion()).isEqualTo("转专业需要什么条件");
         assertThat(request.getTraceId()).isEqualTo("trace-1");
         assertThat(request.getModelId()).isEqualTo("glm-5.3-flash");

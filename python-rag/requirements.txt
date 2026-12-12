@@ -15,7 +15,6 @@ pyyaml==6.0.4
 # P04：向量库与云端 Embedding
 qdrant-client==1.9.1
 dashscope==2.1.2
-langchain-classic==1.1.0
 
 # P04 的本地 BGE 分支（一期不启用，只在 EMBEDDING_PROVIDER=local 时才需要）。
 # 单独列出而不是混进上面：它带 onnxruntime，装包约 100MB+，CI 不必为"不用的分支"付这个成本。
