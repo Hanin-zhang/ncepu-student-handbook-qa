@@ -353,3 +353,31 @@ jobs:
             web/npm-debug.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 5. 工作流静态检查
+  #
+  # cd.yml 曾经因为合并冲突标记没清理而整份 YAML 无法解析——GitHub 对这种文件
+  # **不会报错**，只是从此不再触发任何部署，问题会沉默很久才被发现。
+  # actionlint 检查 YAML 结构、${{ }} 表达式和（镜像内置 shellcheck）内嵌 shell；
+  # 另外单独校验 composite action 的 action.yml 还能解析（actionlint 不管这类文件）。
+  # ---------------------------------------------------------------------------
+  workflow-lint:
+    name: 工作流静态检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: actionlint（workflows）
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" rhysd/actionlint:1.7.7
+
+      - name: 校验 composite action 可解析
+        run: |
+          set -euo pipefail
+          for f in .github/actions/*/action.yml; do
+            ruby -ryaml -e 'YAML.load_file(ARGV[0])' "$f"
+            echo "OK $f"
+          done

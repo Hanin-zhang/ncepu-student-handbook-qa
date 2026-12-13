@@ -86,7 +86,9 @@ runs:
       run: |
         set -euo pipefail
         # 只同步、不删除：--delete 会把目标目录里源目录没有的东西（.env、certs、storage）清掉
+        # accept-new：keyscan 失败（网络抖动）时不至于卡在 Host key verification；
+        # 已记录过的 key 若发生变化，仍然会拒绝连接（正确的行为）。
         rsync -az \
           --exclude='.env' --exclude='certs' --exclude='storage' --exclude='db' \
-          -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT -o BatchMode=yes" \
+          -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new" \
           "$SOURCE" "$DEPLOY_USER@$DEPLOY_HOST:$TARGET"

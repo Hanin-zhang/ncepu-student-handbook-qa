@@ -155,14 +155,18 @@ bash db-migrate.sh --apply        # 之后再跑，只会执行新增脚本
 
 ### 4.3 回滚
 
-镜像按 `sha-<完整提交 SHA>` 打标签，回滚只需在主机上指定旧 tag 重启：
+镜像按 `<版本号>-<打包时间>` 打标签（如 `v1.1.0-20261212-1703`，版本号取自 git tag，
+时间是被构建提交的提交时间、北京时间），回滚只需指定旧 tag 重启：
 
 ```bash
 cd /opt/student-rag/java
-export JAVA_IMAGE=ghcr.io/<owner>/<repo>-java:sha-<旧提交完整SHA>
-export WEB_IMAGE=ghcr.io/<owner>/<repo>-web:sha-<旧提交完整SHA>
+export JAVA_IMAGE=ccr.ccs.tencentyun.com/student-rag/java:v1.1.0-20261212-1703
+export WEB_IMAGE=ccr.ccs.tencentyun.com/student-rag/web:v1.1.0-20261212-1703
 docker compose up -d --no-deps java-app web
 ```
+
+也可以用 CD 的 `workflow_dispatch` → `image_tag` 输入直接重部署某个旧标签（跳过构建）。
+提交 SHA 仍可在 `docker inspect` 的 `org.opencontainers.image.revision` label 里查到。
 
 数据库迁移**不自动回滚**：写迁移脚本时要保证向后兼容（先加列、再改代码、最后清旧列）。
 

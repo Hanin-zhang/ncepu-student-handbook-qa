@@ -32,4 +32,19 @@ runs:
         printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
         chmod 600 ~/.ssh/id_deploy
         ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-        printf '%s\n' "$DEPLOY_SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes "$USER_NAME@$HOST" 'bash -s'
+        # 脚本先落成远端临时文件再执行，不要用 `bash -s` 从 stdin 读。
+        # 原因：脚本里任何 attach stdin 的命令（例如 `docker compose exec`）
+        # 都会把管道里剩余的脚本文本读走，导致后续步骤被静默丢弃——
+        # 表现为「前面的步骤都成功、后面的步骤一行没跑、step 却是 success」。
+        #
+        # 远端包装做了三件事：
+        #   1) umask 077：脚本文本里含注入的 Secret（TCR 密码等），临时文件不能给
+        #      同机其他用户读到；trap 保证任何退出路径都会删掉它。
+        #   2) 末行哨兵校验：连接中途断开时 `cat` 会写出**截断**的脚本，
+        #      校验不过就拒绝执行，避免跑半个部署脚本。
+        #   3) BatchMode + ServerAlive：长时间 docker pull 期间不因空闲被掐断。
+        printf '%s\n# __CD_SCRIPT_END__\n' "$DEPLOY_SCRIPT" | \
+          ssh -i ~/.ssh/id_deploy -p "$PORT" -o BatchMode=yes \
+              -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+              "$USER_NAME@$HOST" \
+          'umask 077; f="$(mktemp /tmp/.cd-deploy-XXXXXX.sh)"; trap "rm -f $f" EXIT; cat > "$f" || exit 1; tail -n1 "$f" | grep -qx "# __CD_SCRIPT_END__" || { echo "::error::部署脚本传输不完整（连接中断？）" >&2; exit 1; }; bash "$f"'

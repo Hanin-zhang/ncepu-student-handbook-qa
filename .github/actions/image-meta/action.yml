@@ -1,0 +1,138 @@
+name: image-meta
+description: >-
+  计算镜像前缀、版本号与镜像标签。构建与部署共用同一套规则，避免两边各拼一份、
+  改了一边忘了另一边导致「构建推送了但部署 pull 不到」。
+
+# 标签规则：<registry>/<ns>/<module>:<version>-<打包时间>
+#   version  = 打 tag 触发时取 tag 名（v1.1.0）；否则取最近的可达 tag + 提交数（v1.1.0-3）
+#   打包时间 = 被构建提交的提交时间，北京时间 YYYYMMDD-HHMM
+#
+# 为什么用「提交时间」而不是 `date`：同一个 commit 在任何 job、任何一次重跑里都算出
+# 同一个标签。GitHub 的 "Re-run failed jobs" 不会回放上游 job 的 outputs——如果用
+# 墙钟或 needs.*.outputs，重跑部署时会算出一个构建时根本不存在的标签，docker pull
+# 直接失败。用提交时间既确定，又仍然是人能看懂的「哪天几点打的包」。
+#
+# 回滚：标签里有版本和时间，在 TCR 控制台按名字就能挑到上一版；
+# 提交 SHA 仍完整记录在 OCI label org.opencontainers.image.revision 里。
+inputs:
+  namespace:
+    description: TCR 命名空间（Secret TCR_NAMESPACE），大小写不敏感
+    required: true
+  module:
+    description: 仓库名，即 java / python / web
+    required: true
+  registry:
+    description: 镜像仓库域名
+    required: false
+    default: ccr.ccs.tencentyun.com
+  image_tag:
+    description: 只部署既有镜像时传入完整标签（跳过构建），留空表示按本次提交计算
+    required: false
+    default: ""
+outputs:
+  prefix:
+    description: 镜像前缀 <registry>/<ns>/<module>
+    value: ${{ steps.meta.outputs.prefix }}
+  version:
+    description: 版本号，如 v1.1.0 或 v1.1.0-3
+    value: ${{ steps.meta.outputs.version }}
+  image_tag:
+    description: 实际使用的镜像标签，如 v1.1.0-20261212-1703
+    value: ${{ steps.meta.outputs.image_tag }}
+  image:
+    description: 完整镜像地址，如 ccr.ccs.tencentyun.com/ns/java:v1.1.0-20261212-1703
+    value: ${{ steps.meta.outputs.image }}
+  tags:
+    description: 传给 docker/build-push-action 的多行 tags（当前标签 + latest + tag 名）
+    value: ${{ steps.meta.outputs.tags }}
+runs:
+  using: composite
+  steps:
+    - name: 计算
+      id: meta
+      shell: bash
+      env:
+        # 一律走 env，不把 Secret 直接插值进脚本文本：值里若带引号/$() 会破坏脚本
+        RAW_NS: ${{ inputs.namespace }}
+        MODULE: ${{ inputs.module }}
+        REGISTRY: ${{ inputs.registry }}
+        OVERRIDE: ${{ inputs.image_tag }}
+      run: |
+        set -euo pipefail
+
+        # Secret 里粘进换行/空格很常见，TCR 又要求全小写
+        NS="$(printf '%s' "$RAW_NS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+        if [[ -z "$NS" ]]; then
+          echo "::error::缺少 Secret TCR_NAMESPACE（腾讯云 TCR 命名空间，如 student-rag）"
+          exit 1
+        fi
+        [[ "$NS" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || {
+          echo "::error::TCR_NAMESPACE 含非法字符：'$NS'（只允许小写字母、数字、. _ -）"
+          exit 1
+        }
+        [[ "$MODULE" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || {
+          echo "::error::模块名非法：'$MODULE'"
+          exit 1
+        }
+        PREFIX="${REGISTRY}/${NS}/${MODULE}"
+
+        commit_time() {
+          git show -s --format=%cd --date=format-local:%Y%m%d-%H%M HEAD 2>/dev/null \
+            || date +%Y%m%d-%H%M
+        }
+
+        if [[ -n "$OVERRIDE" ]]; then
+          TAG="$OVERRIDE"
+          # 部署既有镜像时尽量把版本号反推出来（仅用于展示）
+          if [[ "$OVERRIDE" =~ ^(.+)-([0-9]{8}-[0-9]{4})$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+          else
+            VERSION="$OVERRIDE"
+          fi
+        else
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            BASE="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+            [[ -n "$BASE" ]] || BASE="v0.0.0"
+            N="$(git rev-list --count "${BASE}..HEAD" 2>/dev/null || echo 0)"
+            if [[ "$N" == "0" ]]; then VERSION="$BASE"; else VERSION="${BASE}-${N}"; fi
+          fi
+          TAG="${VERSION}-$(commit_time)"
+        fi
+
+        # Docker tag 只允许 [A-Za-z0-9_.-]，且不能以 - . 开头；分支名里的 / 之类要替换掉
+        TAG="$(printf '%s' "$TAG" | tr -c 'A-Za-z0-9_.-' '-')"
+        while [[ "$TAG" == [-._]* ]]; do TAG="${TAG:1}"; done
+        TAG="${TAG:0:128}"
+        [[ -n "$TAG" ]] || { echo "::error::镜像标签为空"; exit 1; }
+
+        IMAGE="${PREFIX}:${TAG}"
+        {
+          echo "prefix=$PREFIX"
+          echo "version=$VERSION"
+          echo "image_tag=$TAG"
+          echo "image=$IMAGE"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "tags<<__CD_TAGS__"
+          echo "$IMAGE"
+          echo "${PREFIX}:latest"
+          # 打 tag 触发时额外推一个与 git tag 同名的标签，方便 `docker pull ...:v1.1.0`
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" && -z "$OVERRIDE" ]]; then
+            echo "${PREFIX}:${GITHUB_REF_NAME}"
+          fi
+          echo "__CD_TAGS__"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "### 镜像标签"
+          echo ""
+          echo "| 项 | 值 |"
+          echo "|---|---|"
+          echo "| 版本 | \`${VERSION}\` |"
+          echo "| 标签 | \`${TAG}\` |"
+          echo "| 完整地址 | \`${IMAGE}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "镜像：${IMAGE}（另带 latest$([[ "${GITHUB_REF_TYPE:-}" == "tag" ]] && echo " 与 ${GITHUB_REF_NAME}")）"
