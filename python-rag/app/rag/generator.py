@@ -67,6 +67,8 @@ def build_messages(
     question: str,
     chunks: Sequence[RetrievedChunk],
     history: Sequence[object] = (),
+    *,
+    memory_context: str = "",
 ) -> list[dict[str, str]]:
     context_lines = [
         f"[C{i + 1}] 文档：{chunk.title}｜章节：{chunk.section_path}"
@@ -74,6 +76,8 @@ def build_messages(
         for i, chunk in enumerate(chunks)
     ]
     user = "参考资料：\n" + "\n\n".join(context_lines) + f"\n\n学生问题：{question}"
+    if memory_context:
+        user = f"{memory_context}\n\n{user}"
 
     messages: list[dict[str, str]] = [
         {"role": "system", "content": skill.system_prompt}

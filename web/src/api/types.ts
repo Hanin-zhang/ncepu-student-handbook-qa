@@ -63,6 +63,12 @@ export interface SessionItem {
   updatedAt: string
   messageCount: number
   titleSource: 'AUTO' | 'USER' | null
+  memoryEnabled: boolean
+}
+
+export interface SessionMemoryResp {
+  sessionId: string
+  memoryEnabled: boolean
 }
 
 export interface SessionTitleResp {

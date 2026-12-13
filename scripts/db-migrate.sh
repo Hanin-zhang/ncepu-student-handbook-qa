@@ -14,23 +14,35 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [[ -f "$SCRIPT_DIR/docker-compose.yml" ]]; then
   cd "$SCRIPT_DIR"
-else
+  migration_dir=db
+  compose=(docker compose)
+elif [[ -f "$SCRIPT_DIR/../docker-compose.java.yml" ]]; then
   cd "$SCRIPT_DIR/.."
+  migration_dir=java-service/src/main/resources/db
+  compose=(docker compose -f docker-compose.java.yml)
+else
+  echo "未找到 Java 的 Docker Compose 配置" >&2
+  exit 1
 fi
 MODE="${1:---apply}"
+shopt -s nullglob
+files=("$migration_dir"/*.sql)
+if (( ${#files[@]} == 0 )); then
+  echo "未找到 SQL 迁移文件：$migration_dir/*.sql" >&2
+  exit 1
+fi
 [[ -f .env ]] && set -a && . ./.env && set +a
 
 DB="${MYSQL_DATABASE:-student_rag}"
 ROOT_PW="${MYSQL_ROOT_PASSWORD:?缺少 MYSQL_ROOT_PASSWORD}"
-COMPOSE="docker compose"
 
 mysql_exec() {
-  $COMPOSE exec -T mysql mysql -uroot -p"$ROOT_PW" -N -B "$DB" -e "$1"
+  "${compose[@]}" exec -T mysql mysql -uroot -p"$ROOT_PW" -N -B "$DB" -e "$1"
 }
 
 # 等 MySQL 可连接（首次部署时容器刚起）
 for i in $(seq 1 30); do
-  if $COMPOSE exec -T mysql mysqladmin ping -h127.0.0.1 -p"$ROOT_PW" --silent >/dev/null 2>&1; then break; fi
+  if "${compose[@]}" exec -T mysql mysqladmin ping -h127.0.0.1 -p"$ROOT_PW" --silent >/dev/null 2>&1; then break; fi
   [[ "$i" == "30" ]] && { echo "MySQL 60s 内未就绪"; exit 1; }
   sleep 2
 done
@@ -40,18 +52,14 @@ mysql_exec "CREATE TABLE IF NOT EXISTS schema_migration (
   applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;" >/dev/null
 
-shopt -s nullglob
-files=(db/*.sql)
-[[ ${#files[@]} -eq 0 ]] && { echo "没有 db/*.sql"; exit 0; }
-
 # 自动基线：库里已有业务表、但 schema_migration 是空的（首次接入既有库），
 # 先把现有脚本登记为"已执行"，避免重复 CREATE/ALTER 报错。
 registered="$(mysql_exec "SELECT COUNT(*) FROM schema_migration;" | tr -d '[:space:]')"
 business="$(mysql_exec "SELECT COUNT(*) FROM information_schema.tables
   WHERE table_schema='$DB' AND table_name<>'schema_migration';" | tr -d '[:space:]')"
 if [[ "$registered" == "0" && "$business" != "0" && "${AUTO_BASELINE:-1}" == "1" ]]; then
-  echo "检测到已有 $business 张表但无迁移记录 → 自动基线登记"
-  MODE="--baseline"
+  echo "检测到已有 $business 张表但无迁移记录 → 登记 P09 及之前的脚本"
+  baseline_legacy=1
 fi
 
 for f in "${files[@]}"; do
@@ -61,14 +69,22 @@ for f in "${files[@]}"; do
     continue
   fi
 
-  if [[ "$MODE" == "--baseline" ]]; then
-    mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
-    echo "登记（未执行）：$name"
-    continue
+  if [[ "$MODE" == "--baseline" || "${baseline_legacy:-0}" == "1" ]]; then
+    case "$name" in
+      p0[0-9]_*.sql)
+        mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
+        echo "登记（未执行）：$name"
+        continue
+        ;;
+    esac
+    if [[ "$MODE" == "--baseline" ]]; then
+      echo "等待 --apply：$name"
+      continue
+    fi
   fi
 
   echo "执行：$name"
-  $COMPOSE exec -T mysql mysql -uroot -p"$ROOT_PW" "$DB" < "$f"
+  "${compose[@]}" exec -T mysql mysql -uroot -p"$ROOT_PW" "$DB" < "$f"
   mysql_exec "INSERT INTO schema_migration(filename) VALUES('$name');"
 done
 

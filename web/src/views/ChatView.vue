@@ -5,7 +5,9 @@ import SessionSidebar from '@/components/chat/SessionSidebar.vue'
 import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
 import ModelPicker from '@/components/chat/ModelPicker.vue'
 import UserMenu from '@/components/UserMenu.vue'
-import { createSession, deleteSession, listMessages, listSessions, renameSession } from '@/api/chatApi'
+import {
+  createSession, deleteSession, getSessionMemory, listMessages, listSessions, renameSession, updateSessionMemory
+} from '@/api/chatApi'
 import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -26,6 +28,12 @@ const draft = ref('')
 const inputError = ref<string | null>(null)
 const banner = ref<string | null>(null)
 const streaming = ref(false)
+const creatingSession = ref(false)
+const conversationLoading = ref(false)
+const memoryEnabled = ref(false)
+const memoryLoaded = ref(true)
+const memorySaving = ref(false)
+let selectionRevision = 0
 const thinkingSeconds = ref(0)
 let thinkingTimer: number | undefined
 const notice = ref<string | null>(null)
@@ -62,7 +70,8 @@ function pumpTypewriter() {
 const activeSession = computed(() => sessions.value.find((s) => s.sessionId === activeId.value) ?? null)
 /** 会话级模型；没有会话时用清单里的默认模型。 */
 const currentModel = computed(() => activeSession.value?.modelId ?? models.list.defaultModel ?? null)
-const canSend = computed(() => !streaming.value && draft.value.trim().length > 0)
+const conversationBusy = computed(() => streaming.value || creatingSession.value || memorySaving.value)
+const canSend = computed(() => !conversationBusy.value && !conversationLoading.value && draft.value.trim().length > 0)
 
 function toUi(m: ApiMessage): UiMessage {
   return {
@@ -96,15 +105,51 @@ async function loadSessions() {
 }
 
 async function selectSession(id: string) {
-  if (streaming.value) return
+  if (conversationBusy.value) return
+  const revision = ++selectionRevision
   activeId.value = id
   banner.value = null
+  messages.value = []
+  memoryEnabled.value = false
+  memoryLoaded.value = false
+  conversationLoading.value = true
+  const [history, memory] = await Promise.allSettled([listMessages(id, 1, 100), getSessionMemory(id)])
+  if (revision !== selectionRevision) return
+  conversationLoading.value = false
+  if (history.status === 'fulfilled') {
+    messages.value = history.value.items.map(toUi)
+    void scrollToBottom()
+  } else {
+    banner.value = history.reason instanceof ApiError ? history.reason.message : '消息加载失败'
+  }
+  if (memory.status === 'fulfilled') {
+    memoryEnabled.value = memory.value.memoryEnabled
+    memoryLoaded.value = true
+  } else if (!banner.value) {
+    banner.value = memory.reason instanceof ApiError ? memory.reason.message : '长期记忆状态加载失败'
+  }
+}
+
+async function toggleMemory() {
+  if (conversationBusy.value || !memoryLoaded.value) return
+  const previous = memoryEnabled.value
+  const enabled = !previous
+  const id = activeId.value
+  memoryEnabled.value = enabled
+  memorySaving.value = true
+  banner.value = null
   try {
-    const page = await listMessages(id, 1, 100)
-    messages.value = page.items.map(toUi)
-    await scrollToBottom()
+    const result = id
+      ? await updateSessionMemory(id, enabled)
+      : await createSession(undefined, currentModel.value, enabled)
+    activeId.value = result.sessionId
+    memoryEnabled.value = result.memoryEnabled
+    if (!id) await loadSessions()
   } catch (e) {
-    banner.value = e instanceof ApiError ? e.message : '消息加载失败'
+    memoryEnabled.value = previous
+    banner.value = e instanceof ApiError ? e.message : '长期记忆保存失败，请重试'
+  } finally {
+    memorySaving.value = false
   }
 }
 
@@ -126,10 +171,15 @@ async function onRenameSession(id: string, title: string) {
 }
 
 function startNewChat() {
-  if (streaming.value) return
+  if (conversationBusy.value) return
+  ++selectionRevision
   activeId.value = null
   messages.value = []
   inputError.value = null
+  banner.value = null
+  memoryEnabled.value = false
+  memoryLoaded.value = true
+  conversationLoading.value = false
 }
 
 /** 移动端会话抽屉：纯视觉状态，不参与任何业务判断。 */
@@ -217,27 +267,30 @@ function onNewChat() {
 
 /** 模型是会话级：切换模型 = 以该模型新建会话（空会话直接替换，避免堆积）。 */
 async function onModelSelect(id: string) {
-  if (streaming.value) return
+  if (conversationBusy.value) return
   const previous = activeSession.value
+  creatingSession.value = true
   try {
     if (previous && previous.messageCount === 0) await deleteSession(previous.sessionId)
     const created = await createSession(null, id)
     await loadSessions()
+    creatingSession.value = false
     await selectSession(created.sessionId)
     notice.value = '已切换模型并开启新会话'
     setTimeout(() => (notice.value = null), 2500)
   } catch (e) {
     banner.value = e instanceof ApiError ? e.message : '切换模型失败'
+  } finally {
+    creatingSession.value = false
   }
 }
 
 async function onRemoveSession(id: string) {
-  if (streaming.value) return
+  if (conversationBusy.value) return
   try {
     await deleteSession(id)
     if (activeId.value === id) {
-      activeId.value = null
-      messages.value = []
+      startNewChat()
     }
     await loadSessions()
   } catch (e) {
@@ -287,7 +340,7 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
 
 async function send() {
   const question = draft.value.trim()
-  if (!question || streaming.value) return
+  if (!canSend.value) return
   if ([...question].length > MAX_LEN) {
     inputError.value = `问题超过 ${MAX_LEN} 字，请缩短`
     return
@@ -298,13 +351,17 @@ async function send() {
   let sessionId = activeId.value
   try {
     if (!sessionId) {
+      creatingSession.value = true
       const created = await createSession(null, currentModel.value)
       sessionId = created.sessionId
       activeId.value = sessionId
+      memoryEnabled.value = created.memoryEnabled
     }
   } catch (e) {
     banner.value = e instanceof ApiError ? e.message : '创建会话失败'
     return
+  } finally {
+    creatingSession.value = false
   }
 
   messages.value.push({ id: `u-${Date.now()}`, role: 'USER', content: question, status: 'OK', citations: [] })
@@ -450,6 +507,19 @@ onMounted(async () => {
           </svg>
         </button>
         <div class="topbar-title">{{ activeSession?.title || '新对话' }}</div>
+        <button
+          class="memory-switch"
+          type="button"
+          role="switch"
+          :aria-checked="memoryEnabled"
+          :aria-busy="memorySaving"
+          :disabled="conversationBusy || !memoryLoaded"
+          title="允许当前会话保存和使用你明确提出的回答偏好"
+          @click="toggleMemory"
+        >
+          <span class="memory-track" aria-hidden="true"></span>
+          <span>长期记忆</span>
+        </button>
       </header>
 
       <div v-if="banner" class="banner">{{ banner }}</div>
@@ -494,7 +564,7 @@ onMounted(async () => {
               <ModelPicker
                 :models="models.list.models"
                 :current="currentModel"
-                :disabled="streaming"
+                :disabled="conversationBusy"
                 @select="onModelSelect"
               />
               <button v-if="streaming" class="icon-btn stop" aria-label="停止生成" title="停止生成" @click="stop">
@@ -664,6 +734,38 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.memory-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+  padding: var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.memory-switch:disabled { opacity: .55; cursor: default; }
+.memory-track {
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 16px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--ink-2);
+}
+.memory-track::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--paper);
+}
+.memory-switch[aria-checked='true'] .memory-track { justify-content: flex-end; background: var(--moss); }
 
 .banner,
 .notice {

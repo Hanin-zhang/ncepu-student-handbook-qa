@@ -29,6 +29,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from hmac import compare_digest
 from typing import TYPE_CHECKING, AsyncIterator
 
 import grpc
@@ -55,6 +56,7 @@ from app.rag.retriever import VectorRetriever
 from app.rag.skill_loader import Skill, load_skill
 from app.rag.tokenizer import CharRatioCounter
 from app.store.file_store import FileStore, FileStoreError, IncomingFile
+from app.store.memory_store import MemoryStore
 
 if TYPE_CHECKING:  # pragma: no cover - 仅类型检查
     from app.store.qdrant_store import QdrantStore
@@ -120,6 +122,7 @@ class RagService(pb2_grpc.RagServiceServicer):
         retriever: VectorRetriever | None = None,
         llm: LLMProvider | None = None,
         llm_registry: ModelRegistry | None = None,
+        memory_store: MemoryStore | None = None,
     ) -> None:
         self._settings = settings
         self._started_ms = _now_ms()
@@ -140,6 +143,7 @@ class RagService(pb2_grpc.RagServiceServicer):
         self._retriever = retriever
         self._llm = llm
         self._llm_registry = llm_registry
+        self._memory_store = memory_store
         self._llm_cache: dict[str, LLMProvider] = {}
 
     # ---------------------------------------------------------------- Health
@@ -193,6 +197,7 @@ class RagService(pb2_grpc.RagServiceServicer):
                 settings=self._settings,
                 skill=self._skill,
                 guard=self._guard,
+                memory_store=self._get_authorized_memory(request, context),
                 retriever=retriever,
                 llm=llm,
                 trace_id=trace_id,
@@ -203,6 +208,26 @@ class RagService(pb2_grpc.RagServiceServicer):
             # 才能验证「断连后不再产生 token」；只记 trace，不记问题原文。
             logger.warning("Chat 被客户端取消 trace_id=%s", trace_id)
             raise
+
+    def _get_authorized_memory(self, request, context) -> MemoryStore | None:
+        secret = self._settings.memory_gateway_token
+        if not request.memory_enabled or not secret or not context:
+            return None
+        if not request.user_id.strip() or not request.session_id.strip():
+            return None
+        values = [
+            item.value for item in context.invocation_metadata()
+            if item.key == "x-memory-gateway-token"
+        ]
+        if len(values) != 1 or not compare_digest(values[0], secret):
+            logger.warning("忽略未通过网关认证的长期记忆请求")
+            return None
+        with self._deps_lock:
+            if self._memory_store is None:
+                if self._embedder is None:
+                    return None
+                self._memory_store = MemoryStore(self._settings, self._embedder)
+            return self._memory_store
 
     def _get_registry(self) -> ModelRegistry:
         if self._llm_registry is None:

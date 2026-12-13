@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
  * @param updatedAt    最近活跃时间，列表按它倒序
  * @param messageCount 该会话消息条数（含 USER 与 ASSISTANT）
  * @param titleSource  AUTO=自动生成 / USER=用户手改
+ * @param memoryEnabled 是否为该会话开启长期记忆
  */
 public record SessionView(
         String sessionId,
@@ -18,5 +19,6 @@ public record SessionView(
         String modelId,
         LocalDateTime updatedAt,
         long messageCount,
-        String titleSource) {
+        String titleSource,
+        boolean memoryEnabled) {
 }

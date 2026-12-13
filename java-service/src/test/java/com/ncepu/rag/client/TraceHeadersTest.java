@@ -1,12 +1,26 @@
 package com.ncepu.rag.client;
 
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.config.AppProperties;
+import com.ncepu.rag.grpc.ChatChunk;
 import com.ncepu.rag.grpc.ChatRequest;
+import com.ncepu.rag.grpc.RagServiceGrpc;
+import io.grpc.ClientCall;
+import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
+import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * P05 链路治理：Java → Python 的 trace 必须走 gRPC metadata，且字符集在入口收敛。
@@ -18,6 +32,33 @@ class TraceHeadersTest {
 
     private static final Metadata.Key<String> KEY =
             Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER);
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void onlyMemoryEnabledChatSendsGatewayToken() {
+        var channel = mock(ManagedChannel.class);
+        ClientCall<ChatRequest, ChatChunk> call = mock(ClientCall.class);
+        when(channel.newCall(eq(RagServiceGrpc.getChatMethod()), any())).thenReturn(call);
+        var props = mock(AppProperties.class, RETURNS_DEEP_STUBS);
+        when(props.rag().timeouts().chatMs()).thenReturn(10_000L);
+        String token = "test-only-memory-gateway-token-32-chars";
+        var client = new RagServiceClient(channel, props, token);
+        StreamObserver<ChatChunk> observer = mock(StreamObserver.class);
+        var memoryKey = Metadata.Key.of("x-memory-gateway-token", Metadata.ASCII_STRING_MARSHALLER);
+
+        var enabled = ChatRequest.newBuilder().setTraceId("trace-memory").setMemoryEnabled(true).build();
+        client.stream(enabled, observer).close();
+        client.stream(ChatRequest.getDefaultInstance(), observer).close();
+        var unconfigured = new RagServiceClient(channel, props, "");
+        unconfigured.stream(enabled, observer).close();
+
+        var headers = ArgumentCaptor.forClass(Metadata.class);
+        verify(call, times(3)).start(any(), headers.capture());
+        assertThat(headers.getAllValues().get(0).get(KEY)).isEqualTo("trace-memory");
+        assertThat(headers.getAllValues().get(0).get(memoryKey)).isEqualTo(token);
+        assertThat(headers.getAllValues().get(1).get(memoryKey)).isNull();
+        assertThat(headers.getAllValues().get(2).get(memoryKey)).isNull();
+    }
 
     @Test
     @DisplayName("trace 走 x-request-id，与 03 §5.1 / P13 HMAC 的契约名一致")

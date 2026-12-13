@@ -49,7 +49,7 @@ class SessionServiceTest {
         modelCatalog = mock(com.ncepu.rag.config.ModelCatalog.class);
         when(modelCatalog.contains(any())).thenReturn(true);
         when(modelCatalog.isEmpty()).thenReturn(false);
-        service = new SessionService(mapper, messageMapper, citationMapper, modelCatalog);
+        service = new SessionService(mapper, messageMapper, citationMapper, modelCatalog, "configured");
     }
 
     @Test
@@ -64,6 +64,7 @@ class SessionServiceTest {
         SessionCreatedResp resp = service.create(7L, null);
 
         assertThat(resp.sessionId()).isEqualTo("42");
+        assertThat(resp.memoryEnabled()).isFalse();
         ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
         verify(mapper).insert(captor.capture());
         ChatSession row = captor.getValue();
@@ -84,18 +85,19 @@ class SessionServiceTest {
         }).when(mapper).insert(any(ChatSession.class));
 
         String title = "标".repeat(200);
-        service.create(1L, new SessionCreateReq(title, "  glm-5.3-flash  "));
+        service.create(1L, new SessionCreateReq(title, "  glm-5.3-flash  ", true));
 
         ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
         verify(mapper).insert(captor.capture());
         assertThat(captor.getValue().getTitle()).hasSize(128);
         assertThat(captor.getValue().getModelId()).isEqualTo("glm-5.3-flash");
+        assertThat(captor.getValue().getMemoryEnabled()).isTrue();
     }
 
     @Test
     @DisplayName("R-05：modelId 超过 64 → 1001")
     void modelIdTooLong() {
-        assertThatThrownBy(() -> service.create(1L, new SessionCreateReq(null, "m".repeat(65))))
+        assertThatThrownBy(() -> service.create(1L, new SessionCreateReq(null, "m".repeat(65), null)))
                 .isInstanceOf(ChatException.class)
                 .satisfies(exc -> assertThat(((ChatException) exc).getCode())
                         .isEqualTo(ErrorCodes.PARAM_INVALID));
@@ -110,6 +112,33 @@ class SessionServiceTest {
                 .isInstanceOf(ChatException.class)
                 .satisfies(exc -> assertThat(((ChatException) exc).getCode())
                         .isEqualTo(ErrorCodes.FORBIDDEN));
+    }
+
+    @Test
+    void onlyOwnerCanReadAndUpdateMemory() {
+        var before = session(5L, 7L, 0);
+        var after = session(5L, 7L, 0);
+        before.setMemoryEnabled(false);
+        after.setMemoryEnabled(true);
+        when(mapper.selectById(5L)).thenReturn(before, before, before, after);
+
+        assertThatThrownBy(() -> service.updateMemory(5L, 8L, true))
+                .isInstanceOf(ChatException.class)
+                .satisfies(exc -> assertThat(((ChatException) exc).getCode()).isEqualTo(ErrorCodes.FORBIDDEN));
+        verify(mapper, never()).update(isNull(), any());
+        assertThat(service.getMemory(5L, 7L).memoryEnabled()).isFalse();
+        assertThat(service.updateMemory(5L, 7L, true).memoryEnabled()).isTrue();
+        verify(mapper).update(isNull(), any());
+    }
+
+    @Test
+    void enableRequiresGatewayConfiguration() {
+        var unconfigured = new SessionService(mapper, messageMapper, citationMapper, modelCatalog, "");
+        when(mapper.selectById(5L)).thenReturn(session(5L, 7L, 0));
+        assertThatThrownBy(() -> unconfigured.updateMemory(5L, 7L, true))
+                .isInstanceOf(ChatException.class)
+                .satisfies(exc -> assertThat(((ChatException) exc).getCode()).isEqualTo(ErrorCodes.PARAM_INVALID));
+        verify(mapper, never()).update(isNull(), any());
     }
 
     @Test
@@ -281,7 +310,7 @@ class SessionServiceTest {
     void createRejectsUnknownModel() {
         when(modelCatalog.contains("not-exist")).thenReturn(false);
 
-        assertThatThrownBy(() -> service.create(7L, new SessionCreateReq("标题", "not-exist")))
+        assertThatThrownBy(() -> service.create(7L, new SessionCreateReq("标题", "not-exist", null)))
                 .isInstanceOf(ChatException.class)
                 .hasMessageContaining("模型不存在");
 
@@ -299,7 +328,7 @@ class SessionServiceTest {
             return 1;
         }).when(mapper).insert(any(ChatSession.class));
 
-        SessionCreatedResp resp = service.create(7L, new SessionCreateReq(null, "any-model"));
+        SessionCreatedResp resp = service.create(7L, new SessionCreateReq(null, "any-model", null));
 
         assertThat(resp.sessionId()).isEqualTo("9");
     }
