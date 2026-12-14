@@ -1,0 +1,12 @@
+{
+    "schema_version": 2,
+    "commit": "3eabb4d0215b3a4578dd5bce98c5ba1b16a814b9",
+    "indexed_at": "2026-12-14T10:59:25Z",
+    "project": "student-rag",
+    "nodes": 5156,
+    "edges": 17774,
+    "original_size": 13369344,
+    "compressed_size": 2864713,
+    "compression_level": 9,
+    "reconcile_basis": "git-clean-head"
+}
