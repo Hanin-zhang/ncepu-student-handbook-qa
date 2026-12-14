@@ -58,7 +58,7 @@ defineExpose({ focus })
   background: var(--input, #f7f8fa); display: grid; place-items: center;
   font-size: 20px; font-weight: 600; color: var(--text, #1f2329);
 }
-.box.filled { border-color: #ffd26f; background: #fff; }
-.box.caret { border-color: #4d6bfe; }
+.box.filled { border-color: #98b8a3; background: #fff; }
+.box.caret { border-color: #155944; }
 .code.error .box { border-color: #e5484d; }
 </style>

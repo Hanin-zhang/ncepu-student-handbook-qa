@@ -526,13 +526,13 @@ onMounted(async () => {
       <div v-if="notice" class="notice">{{ notice }}</div>
 
       <div ref="listRef" class="messages">
-        <!-- 欢迎区整体放在入场动效容器外：动效会产生层叠上下文，logo 的正片叠底就融不进纸色 -->
         <div v-if="!messages.length" class="welcome">
-          <img class="welcome-logo" src="/logo.png" alt="" aria-hidden="true" />
-          <h2 class="welcome-title">
-            <img src="/title-calligraphy.png" alt="你好，我是学生手册助手" />
-          </h2>
+          <div class="scene">
+            <h2>你好，华电同学</h2>
+            <p>想了解手册里的哪项规定？</p>
+          </div>
           <p>可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
+          <RouterLink to="/handbook" target="_blank" rel="noopener" class="browse">浏览手册速查 ↗</RouterLink>
         </div>
         <div class="thread" data-reveal>
           <MessageItem
@@ -587,7 +587,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.chat { display: flex; height: 100%; overflow: hidden; background: var(--paper); }
+.chat { --paper: #fdfcf8; --surface: #ffffff; --rule: #d8ded6; --ink-2: #56675f; --moss: #155944; --ink: #16362c; --r-1: 8px; --r-2: 14px; display: flex; height: 100%; overflow: hidden; background: var(--paper); }
 .ink-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
 
 /* 会话侧栏：桌面常驻（可收成图标条），窄屏抽屉。整体比主区低一档 */
@@ -598,7 +598,7 @@ onMounted(async () => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  background: #f2f5ee;
   transition: flex-basis 250ms ease-out, width 250ms ease-out;
 }
 .chat.is-side-collapsed .side-wrap { flex-basis: 56px; width: 56px; }
@@ -714,22 +714,24 @@ onMounted(async () => {
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-/* 顶栏：只留一行弱对比的会话名，不抢焦点 */
+/* 会话信息与记忆开关 */
 .topbar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  height: 48px;
+  height: 64px;
   padding: 0 var(--s-6);
+  border-bottom: 1px solid #e7ebe4;
 }
 .menu-toggle { display: none; align-items: center; justify-content: center; padding: 0; }
 .menu-toggle svg { width: 20px; height: 20px; }
 .topbar-title {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-13);
-  color: color-mix(in srgb, var(--ink-2) 85%, var(--paper));
+  font-size: var(--fs-15);
+  font-weight: 600;
+  color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -783,46 +785,35 @@ onMounted(async () => {
 .messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-6) var(--s-6) var(--s-4); }
 .thread { width: 100%; max-width: 760px; margin: 0 auto; }
 
-.welcome { max-width: 34em; margin: 11vh auto var(--s-8); text-align: center; }
-.welcome-logo {
-  display: block;
-  width: 104px;
-  height: auto;
-  margin: 0 auto var(--s-3);
-  mix-blend-mode: multiply;
+.welcome { max-width: 760px; margin: min(9vh, 82px) auto 0; }
+.scene {
+  border-radius: 20px;
+  padding: clamp(30px, 5vw, 72px) 5%;
+  background: linear-gradient(90deg, #fdf7ea 0%, #fdf7eadd 31%, transparent 64%),
+    url('/campus.webp') right center / cover;
 }
-/* 毛笔标题：整行居中，宽度自适应，不改原有位置 */
-.welcome-title { margin: 0 0 var(--s-3); line-height: 0; }
-.welcome-title img {
-  display: block;
-  width: min(430px, 86%);
-  height: auto;
-  margin: 0 auto;
-}
-.welcome p {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--fs-13);
-  letter-spacing: 0.08em;
-  line-height: 1.95;
-  color: color-mix(in srgb, var(--ink-2) 86%, var(--paper));
-}
+.scene h2 { font: bold clamp(22px, 3vw, 35px) var(--font-display); color: var(--moss); margin: 0; }
+.welcome p { margin: 12px 0 0; color: var(--ink-2); }
+.welcome > p { text-align: center; }
+.browse { display: block; text-align: center; margin-top: 16px; color: var(--moss); }
+.browse:hover { text-decoration: underline; }
 
-/* 输入区：本页焦点。默认是略深的输入井，聚焦才浮起来 */
+/* 输入区 */
 .composer-wrap { flex: 0 0 auto; padding: var(--s-2) var(--s-6) var(--s-6); }
 .composer {
   max-width: 760px;
   margin: 0 auto;
   padding: var(--s-3) var(--s-3) var(--s-2);
-  background: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
-  border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
-  border-radius: var(--r-2);
+  background: var(--surface);
+  border: 1px solid #d4ded4;
+  border-radius: 20px;
+  box-shadow: 0 6px 25px #183b2c0c;
 }
-.composer:hover { background: color-mix(in srgb, var(--ink) 2.5%, var(--paper)); }
+.composer:hover { border-color: #92ab9e; }
 .composer:focus-within {
   background: var(--surface);
   border-color: var(--moss);
-  box-shadow: var(--e-2);
+  box-shadow: 0 0 0 3px #1559440d, 0 6px 30px #16392a0d;
 }
 .composer .composer-input {
   display: block;
@@ -865,7 +856,8 @@ onMounted(async () => {
   background: color-mix(in srgb, var(--ink) 7%, var(--surface));
   color: var(--ink-2);
 }
-.icon-btn svg { width: 16px; height: 16px; }
+.composer .icon-btn { border-radius: 50%; width: 38px; height: 38px; }
+.icon-btn svg { width: 20px; height: 20px; }
 .icon-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 10%, var(--surface));
   border-color: transparent;
@@ -930,20 +922,21 @@ onMounted(async () => {
 }
 
 @media (max-width: 767px) {
-  .topbar { height: 44px; padding: 0 var(--s-3); }
+  .topbar { height: 56px; padding: 0 var(--s-3); }
   .banner,
   .notice { margin: 0 var(--s-4); }
   .messages { padding: var(--s-4) var(--s-4) var(--s-2); }
-  .welcome { margin-top: 8vh; }
-  .welcome-logo { width: 84px; }
-  .welcome-title img { width: min(300px, 88%); }
+  .welcome { margin-top: 2vh; }
+  .scene { background-image: linear-gradient(90deg, #fdf7ea 0%, #fdf7eacc 42%, transparent 75%), url('/campus.webp'); background-size: 100% 100%, cover; padding: 28px 14px; }
+  .scene p { font-size: 12px; margin-top: 6px; }
   .composer-wrap { padding: var(--s-2) var(--s-3) 0; padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
   .composer { padding: var(--s-2); }
   .composer .composer-input { font-size: var(--fs-16); }
+  .composer-right :deep(.label) { max-width: 32vw; }
   .composer-bar { flex-wrap: wrap; row-gap: var(--s-2); }
   .composer-left { flex: 1 1 auto; }
   .composer-right { flex: 0 0 auto; }
-  .icon-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .composer .icon-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

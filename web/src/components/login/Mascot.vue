@@ -90,16 +90,32 @@ watch(() => props.state, () => {
       <ellipse class="shadow" cx="150" cy="338" rx="70" ry="9" />
 
       <g class="rig">
-        <!-- 脚 -->
-        <ellipse class="foot" cx="118" cy="326" rx="24" ry="13" />
-        <ellipse class="foot" cx="182" cy="326" rx="24" ry="13" />
-
-        <!-- 身体 -->
-        <ellipse class="body" cx="150" cy="200" rx="92" ry="104" />
-        <ellipse class="belly" cx="150" cy="236" rx="58" ry="60" />
-        <ellipse class="cheek" cx="92" cy="198" rx="14" ry="9" />
-        <ellipse class="cheek" cx="208" cy="198" rx="14" ry="9" />
-
+        <!-- 橘猫的学士服、领巾和小闪电胸章 -->
+        <g stroke="#603c26" stroke-width="5" stroke-linejoin="round">
+          <path d="M203 282Q274 306 260 248" fill="none" stroke="#d57e36" stroke-width="26" stroke-linecap="round"/>
+          <ellipse fill="#fff2cf" cx="111" cy="321" rx="31" ry="16" />
+          <ellipse fill="#fff2cf" cx="189" cy="321" rx="31" ry="16" />
+          <path fill="#166253" d="M65 310Q56 249 92 206H208Q244 249 235 310Q150 338 65 310Z"/>
+          <path fill="#fffbeb" d="M90 214H210L150 276Z"/>
+          <path fill="#efae41" d="M96 222L150 267L204 222L217 233L150 291L83 233Z" stroke-width="3"/>
+          <path fill="#ffe096" stroke="none" d="M154 285L137 303H147L144 318L163 296H152Z"/>
+          <!-- 猫耳与面部 -->
+          <path fill="#f5ad54" d="M46 160Q35 99 49 65Q64 55 112 104Q150 94 188 104Q236 55 251 65Q265 99 254 160C289 277 11 277 46 160Z"/>
+          <path fill="#ed9378" stroke="none" d="M57 134L56 84Q77 94 90 115ZM243 134L244 84Q223 94 210 115Z"/>
+          <path fill="#fff4da" stroke="none" d="M57 192Q65 120 122 140L150 154L178 140Q235 120 243 192C229 267 71 267 57 192"/>
+          <path stroke="none" fill="#d57b31" d="M144 109L150 137L157 109M120 110L129 131L132 110M180 110L171 131L168 110"/>
+          <path d="M65 198L23 191M65 210L28 218M235 198L277 191M235 210L272 218" stroke-width="4" stroke-linecap="round"/>
+          <ellipse class="cheek" cx="88" cy="201" rx="16" ry="8" />
+          <ellipse class="cheek" cx="212" cy="201" rx="16" ry="8" />
+          <path fill="#603c26" d="M144 199H156L150 204Z"/>
+        </g>
+        <!-- 学士帽 -->
+        <g stroke="#15372f" stroke-width="5" stroke-linejoin="round">
+          <path d="M91 77V112Q150 93 209 112V77" fill="#1c6452"/>
+          <path d="M150 23L32 61L150 95L268 61Z" fill="#205a4b"/>
+          <path d="M150 59L264 64V107" stroke="#ecb44f" fill="none"/>
+          <path d="M264 94L255 124H273Z" fill="#e5a13a" stroke="#c17e2c" stroke-width="3"/>
+        </g>
         <!-- 眼睛 -->
         <g class="eyes">
           <circle class="sclera" cx="116" cy="166" r="24" />
@@ -115,7 +131,7 @@ watch(() => props.state, () => {
         </g>
 
         <!-- 嘴 -->
-        <path class="mouth" :d="mouth" />
+        <path class="mouth" :d="mouth" transform="translate(0 -17)" />
 
         <!-- 汗滴 -->
         <path v-if="showSweat" class="sweat" d="M206 112 q10 16 0 22 q-10 -6 0 -22 z" />
@@ -123,12 +139,12 @@ watch(() => props.state, () => {
         <!-- 手 -->
         <ellipse
           class="hand"
-          cx="0" cy="0" rx="26" ry="22"
+          cx="0" cy="0" rx="29" ry="25"
           :transform="`translate(${hands.l[0]} ${hands.l[1]}) rotate(${hands.rot}) scale(${hands.s})`"
         />
         <ellipse
           class="hand"
-          cx="0" cy="0" rx="26" ry="22"
+          cx="0" cy="0" rx="29" ry="25"
           :transform="`translate(${hands.r[0]} ${hands.r[1]}) rotate(${-hands.rot}) scale(${hands.s})`"
         />
 
@@ -153,12 +169,11 @@ watch(() => props.state, () => {
 </template>
 
 <style scoped>
-.mascot { width: 300px; height: 360px; perspective: 700px; }
+.mascot { width: clamp(92px, 9vw, 120px); flex: none; perspective: 700px; }
+.mascot svg { width: 100%; height: auto; display: block; overflow: visible; }
+@media (max-width: 370px) { .mascot { width: 76px; } }
 .shadow { fill: rgba(15, 23, 42, 0.12); transform-origin: 150px 338px; transition: transform 240ms ease; }
-.body { fill: #ffd26f; }
-.belly { fill: #ffe9ad; opacity: 0.75; }
-.foot { fill: #f4c64f; }
-.cheek { fill: #ffb59a; opacity: 0.55; }
+.cheek { fill: #f18e75; opacity: .78; }
 .sclera { fill: #ffffff; }
 .pupil { fill: #2a1e08; }
 .glint { fill: #ffffff; opacity: 0.9; }
@@ -170,9 +185,9 @@ watch(() => props.state, () => {
 }
 .mouth { fill: none; stroke: #2a1e08; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .sweat { fill: #7dd3c0; }
-.hand { fill: #ffd26f; stroke: #e9be5a; stroke-width: 2; transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1); }
-.envelope rect { fill: #ffffff; stroke: #4d6bfe; stroke-width: 2; }
-.envelope path { fill: none; stroke: #4d6bfe; stroke-width: 2; }
+.hand { fill: #fff0ce; stroke: #754828; stroke-width: 5; transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1); }
+.envelope rect { fill: #ffffff; stroke: #155944; stroke-width: 2; }
+.envelope path { fill: none; stroke: #155944; stroke-width: 2; }
 .sparkles circle { fill: #ff9f5a; }
 
 /* 整体动作：默认平滑过渡，特定状态用关键帧 */
