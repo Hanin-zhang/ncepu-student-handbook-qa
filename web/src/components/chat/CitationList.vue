@@ -34,11 +34,20 @@ const expanded = ref(false)
 </template>
 
 <style scoped>
-/* 证据链：左侧一条细墨绿竖线，字号与行高都比正文紧一档 */
+/* 引用使用浅绿色底，与回答正文区分。 */
 .cites {
   margin-top: var(--s-4);
-  padding-left: var(--s-3);
-  border-left: 2px solid color-mix(in srgb, var(--moss) 52%, var(--rule));
+  padding: 4px 14px;
+  background: #f1f5ed;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  width: fit-content;
+  max-width: 100%;
+}
+.cites.open {
+  width: 100%;
+  padding: 10px 16px;
+  border: 1px solid #dbe6d8;
 }
 .cites-toggle {
   display: inline-flex;
@@ -47,8 +56,8 @@ const expanded = ref(false)
   min-height: 26px;
   margin-left: calc(-1 * var(--s-2));
   padding: 2px 8px;
-  color: var(--ink-2);
-  font-size: var(--fs-12);
+  color: var(--moss);
+  font-size: var(--fs-13);
 }
 .cites-toggle svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--moss); }
 
@@ -61,7 +70,13 @@ const expanded = ref(false)
 .cites-list li:first-child { padding-top: var(--s-1); }
 .cites-list li + li { border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
 
-.cite-head { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
+.cites-list li { overflow-wrap: anywhere; }
+.cite-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-2); }
+@media (max-width: 560px) {
+  .cite-head { grid-template-columns: auto minmax(0, 1fr); }
+  .cite-head .tag { grid-column: 2; justify-self: start; }
+  .cites.open { padding: 8px 12px; }
+}
 .cite-rank {
   font-family: var(--font-display);
   font-size: var(--fs-13);
@@ -78,8 +93,8 @@ const expanded = ref(false)
 .cite-path { margin-top: 2px; font-size: var(--fs-12); line-height: 1.6; color: var(--ink-2); }
 .cite-snippet {
   margin: var(--s-2) 0 0;
-  font-size: var(--fs-13);
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.85;
   color: color-mix(in srgb, var(--ink) 78%, var(--surface));
 }
 .cite-src {

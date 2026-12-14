@@ -217,9 +217,12 @@ onMounted(() => {
 <template>
   <div class="page">
     <ParticleField :reduce-motion="reduceMotion" />
-
     <div class="card">
       <section class="left">
+        <header class="masthead">
+          <RouterLink to="/handbook"><img src="/handbook.svg" alt="" />华电手册助手</RouterLink>
+          <RouterLink class="browse" to="/handbook" target="_blank" rel="noopener">手册速查 ↗</RouterLink>
+        </header>
         <Mascot
           :state="mascot.state.value"
           :pointer-x="pointer.x.value"
@@ -229,8 +232,8 @@ onMounted(() => {
       </section>
 
       <section class="right">
-        <h1 class="title">华电学生手册-QA</h1>
-        <p class="sub">文档解析 · 向量检索 · 大模型问答</p>
+        <h1 class="title">{{ mode === 'register' ? '加入华电手册' : '欢迎回来' }}</h1>
+        <p class="sub">华北电力大学学生手册问答</p>
 
         <template v-if="mode !== 'register'">
           <div class="entries">
@@ -314,7 +317,7 @@ onMounted(() => {
 
           <div class="register-row">
             <span class="muted">还没有账号？</span>
-            <button class="link" @click="enterRegister">在此处注册</button>
+            <button class="link" @click="enterRegister">立即注册</button>
           </div>
         </template>
 
@@ -412,7 +415,7 @@ onMounted(() => {
     </div>
 
     <footer class="foot">
-      © 2026 华电学生手册-QA · 内部系统 ·
+      华电手册助手 ·
       <button class="link" @click="toggleMotion">{{ reduceMotion ? '开启动效' : '减少动效' }}</button>
     </footer>
   </div>
@@ -421,50 +424,59 @@ onMounted(() => {
 <style scoped>
 .page {
   position: relative; min-height: 100%; display: grid; place-items: center;
-  background: #f7f8fa; padding: 24px; overflow: hidden;
+  background: #faf7ee; padding: 24px;
 }
 .card {
-  position: relative; z-index: 1; display: flex; width: min(920px, 92vw); min-height: 540px;
-  background: #fff; border: 1px solid #e6e8eb; border-radius: 24px;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08); overflow: hidden;
+  position: relative; display: flex; width: min(920px, 92vw); min-height: 540px;
+  background: #fffefa; border: 1px solid #eae6dc; border-radius: 26px;
+  box-shadow: 0 18px 60px rgba(38, 62, 48, .10); overflow: hidden;
   animation: card-in 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .left {
-  flex: 0 0 45%; background: #f4f5f7; display: grid; place-items: center; padding: 24px;
+  position: relative; display: grid; place-items: center; flex: 0 0 45%;
+  padding: 24px; border-radius: 16px; min-height: 500px;
+  background: linear-gradient(#f6f7ee 5%, #f6f7eed9 32%, #f6f7eec9 60%, #f6f7ee 84%),
+    url('/campus.webp') 86% center / cover;
 }
-.right { flex: 1; padding: 40px 56px; display: flex; flex-direction: column; justify-content: center; }
-.title { margin: 0; font-size: 22px; font-weight: 600; color: #1f2329; }
-.sub { margin: 6px 0 20px; font-size: 13px; color: #6b7280; }
-
-.entries { display: flex; gap: 10px; margin-bottom: 18px; }
+.masthead {
+  position: absolute; z-index: 1; top: 23px; inset-inline: 24px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.masthead a { display: flex; align-items: center; gap: 7px; color: #155944; font: bold 20px 'Songti SC', SimSun, serif; }
+.masthead img { width: 34px; }
+.masthead a.browse { font: 14px 'Microsoft YaHei', sans-serif; }
+.right { flex: 1; min-width: 0; padding: 36px 56px; display: flex; flex-direction: column; justify-content: center; }
+.title { margin: 0; font: bold 32px 'Songti SC', SimSun, serif; color: #153d31; }
+.sub { margin: 8px 0 15px; font-size: 14px; color: #626f68; line-height: 22px; }
+.entries { display: flex; gap: 32px; margin-bottom: 24px; border-bottom: 1px solid #e5e7df; }
 .entries button {
-  flex: 1; height: 44px; border-radius: 12px; border: 1px solid #e6e8eb;
-  background: transparent; color: #6b7280; font-size: 14px; font-weight: 600;
-  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease, color 120ms ease;
+  height: 44px; border-radius: 0; border: 0; border-bottom: 3px solid transparent;
+  padding: 0 1px; background: transparent; color: #68706d; font-size: 15px; font-weight: 600;
 }
-.entries button:hover { border-color: #ffd26f; }
-.entries button.active { background: #ffd26f; border-color: #ffd26f; color: #2a1e08; transform: translateY(-1px); }
+.entries button:hover { color: #155944; }
+.entries button.active { border-color: #155944; color: #155944; }
 
 .form { display: flex; flex-direction: column; gap: 14px; animation: fade-up 240ms cubic-bezier(0.16, 1, 0.3, 1); }
-.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #6b7280; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #34473d; }
 .field input {
-  height: 46px; border-radius: 12px; border: 1px solid #e6e8eb; background: #f7f8fa;
+  height: 46px; border-radius: 12px; border: 1px solid #d9dfd8; background: white;
   padding: 0 14px; font-size: 14px; color: #1f2329; transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.field input:focus { outline: none; border-color: #ffd26f; box-shadow: 0 0 0 3px rgba(255, 210, 111, 0.16); background: #fff; }
+.field input:focus { outline: none; border-color: #155944; box-shadow: 0 0 0 3px rgba(21, 89, 68, 0.16); background: #fff; }
 .field input.err { border-color: #e5484d; animation: shake 360ms ease; }
 .msg { font-style: normal; font-size: 12px; color: #e5484d; }
+.check input { accent-color: #155944; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #6b7280; }
 .send-row { margin-top: 6px; }
 .send { height: 36px; border-radius: 10px; font-size: 13px; }
 .send:disabled { opacity: 0.6; }
 
 .primary {
-  height: 46px; border-radius: 12px; border: 1px solid #ffd26f; background: #ffd26f; color: #2a1e08;
+  height: 46px; border-radius: 12px; border: 1px solid #155944; background: #155944; color: #fff;
   font-size: 15px; font-weight: 600; transition: transform 120ms ease, background 120ms ease;
 }
-.primary:hover:not(:disabled) { transform: translateY(-1px); background: #ffdc8a; color: #2a1e08; }
-.primary:active:not(:disabled) { transform: translateY(0); background: #f5c65a; }
+.primary:hover:not(:disabled) { transform: translateY(-1px); background: #104331; color: #fff; }
+.primary:active:not(:disabled) { transform: translateY(0); background: #113e33; }
 .primary:disabled { opacity: 0.7; }
 
 .ghost { height: 46px; border-radius: 12px; border: 1px solid #e6e8eb; background: #fff; color: #6b7280; }
@@ -472,8 +484,8 @@ onMounted(() => {
 .btn-row .primary { flex: 1; }
 
 .register-row { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e6e8eb; text-align: center; font-size: 13px; }
-.link { border: none; background: transparent; color: #4d6bfe; font-size: 13px; font-weight: 500; padding: 0; }
-.link:hover { color: #ffd26f; text-decoration: underline; }
+.link { border: none; background: transparent; color: #155944; font-size: 13px; font-weight: 500; padding: 0; }
+.link:hover { color: #155944; text-decoration: underline; }
 
 .reg-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 12px; }
 .step-title { margin: 0; font-size: 16px; font-weight: 600; color: #1f2329; }
@@ -497,13 +509,31 @@ onMounted(() => {
 
 @media (max-width: 959px) {
   .card { width: min(720px, 92vw); }
-  .right { padding: 32px 36px; }
+  .right { padding: 28px; }
+}
+@media (min-width: 640px) and (max-width: 739px) {
+  .masthead { inset-inline: 14px; }
+  .right { padding-inline: 16px 4px; }
+  .field input { min-width: 0; }
 }
 @media (max-width: 639px) {
   .page { padding: 12px; }
-  .card { flex-direction: column; min-height: auto; }
-  .left { flex: 0 0 200px; padding: 8px; }
+  .card { flex-direction: column; min-height: auto; border-radius: 20px; }
+  .left { flex: none; min-height: auto; padding: 8px; grid-template-columns: minmax(0, 1fr); }
+  .masthead { top: 6px; inset-inline: 10px; }
+  .masthead a { font-size: 17px; }
+  .masthead img { width: 23px; }
+  .masthead a.browse { font-size: 13px; }
   .right { padding: 24px 20px; }
+  .title { font-size: 26px; }
+  .sub { font-size: 13px; margin-bottom: 6px; }
+  .field input { font-size: 16px; }
+  .entries { margin-bottom: 18px; }
+}
+@media (max-width: 370px) {
+  .right { padding-inline: 14px; }
+  .left { padding-top: 14px; }
+  .title { font-size: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .card, .form, .field input.err { animation: none; }

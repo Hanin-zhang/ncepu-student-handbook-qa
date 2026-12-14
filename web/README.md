@@ -7,9 +7,10 @@ Vue 3 + Vite + TypeScript + vue-router + pinia。接口契约见 `docs/P11-接�
 
 ```bash
 cd web
-npm install
+npm ci
 npm run dev        # http://127.0.0.1:5173
 npm run build      # 产物 dist/
+npm test           # 在完整仓库中校验速查摘录和出处
 ```
 
 开发服务器把 `/api` 代理到 `http://127.0.0.1:8080`（见 `vite.config.ts`），
@@ -19,7 +20,8 @@ npm run build      # 产物 dist/
 
 | 路由 | 说明 | 权限 |
 |---|---|---|
-| `/login` | 登录页：密码登录 / 邮箱登录双入口 + 两步注册（邮箱验证码 → 可选设置账号密码），含奶龙状态机与粒子背景 | 匿名 |
+| `/handbook` | 手册速查，支持分类和关键词检索，内容来自 `src/excerpts.json` | 匿名 |
+| `/login` | 登录页：密码登录 / 邮箱登录双入口 + 两步注册（邮箱验证码 → 可选设置账号密码），含互动角色与粒子背景 | 匿名 |
 | `/chat` | 问答页：会话侧栏、消息区、SSE 流式、引用、模型下拉 | 登录 |
 | `/admin/documents` | 文档上传 / 列表 / 详情+分块预览 | ADMIN |
 | `/admin/banned-words` | 违禁词 CRUD | ADMIN |
@@ -34,7 +36,7 @@ src/
   api/        client.ts（统一请求/错误/401 处理）、chat.ts（SSE 解析）、types.ts、chatApi.ts
   components/ AppShell（管理后台布局）、PaginationBar/EmptyState/ErrorBanner、
               chat/*（侧栏、消息、引用、模型选择器）
-  views/      ChatView、TokenGateView、ForbiddenView、admin/*
+  views/      HomeView、ChatView、LoginView、ForbiddenView、admin/*
   stores/     auth（token/当前用户）、models（模型清单）
   router/     路由与守卫（未登录 → /login；非 ADMIN 访问 /admin → /forbidden）
   utils/      usePaged（列表通用状态）、format（时间/字节）
@@ -42,8 +44,8 @@ src/
 
 ## 登录页要点
 
-- 亮色配色对齐 `chat.deepseek.com`：`#F7F8FA` 背景、白卡片、`#FFD26F` 主按钮、`#4D6BFE` 链接与粒子；
-- 奶龙为**自绘 SVG 分层骨骼**（身体 / 眼白 / 瞳孔 / 眼睑 / 双手 / 脚 / 投影），7 种状态：
+- 登录页使用校园插画、墨绿色操作按钮和视线跟随鼠标的黄色小人。速查入口从登录页或会话侧栏打开。
+- 黄色小人用分层 SVG 绘制，默认双手叉腰，输入密码时抬手遮眼。组件支持 8 种状态。
   `idle / follow / peek / cover / sending / loading / error / success`；
   眼球跟随用 rAF `lerp 0.18`，瞳孔偏移上限 ±11 / ±9（不出眼白）；
 - 注册流程遵循后端语义：`R-23` 一次完成“校验验证码 + 注册/登录”，故第一步只做前端校验；

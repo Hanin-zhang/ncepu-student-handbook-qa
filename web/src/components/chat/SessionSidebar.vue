@@ -188,13 +188,13 @@ const groups = computed(() => {
 <template>
   <aside ref="root" class="side" :class="{ collapsed }">
     <header class="head">
-      <div class="brand">
-        <img class="brand-logo" src="/logo-mark.png" alt="" aria-hidden="true" />
+      <RouterLink to="/handbook" target="_blank" rel="noopener" class="brand" aria-label="在新标签页打开手册速查">
+        <img class="brand-logo" src="/handbook.svg" alt="" aria-hidden="true" />
         <span class="brand-text">
           <span class="brand-name">华电手册</span>
           <span class="brand-sub">学生手册问答</span>
         </span>
-      </div>
+      </RouterLink>
       <div class="tools">
         <button
           class="ghost tool"
@@ -339,7 +339,7 @@ const groups = computed(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: var(--s-3) var(--s-2) var(--s-2);
+  padding: 16px 12px 8px;
 }
 
 /* 顶部：品牌弱化，工具按钮靠右 */
@@ -400,7 +400,6 @@ const groups = computed(() => {
 }
 .side .search-input:focus { outline: none; box-shadow: none; }
 
-/* 新对话：淡宣纸面 + 细墨绿边 + 内高光；hover 是墨绿晕染，active 轻微内缩 */
 .side .new-btn {
   position: relative;
   display: inline-flex;
@@ -409,23 +408,20 @@ const groups = computed(() => {
   gap: var(--s-2);
   width: calc(100% - var(--s-2));
   margin: 0 var(--s-1) var(--s-3);
-  min-height: 38px;
-  padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--moss) 32%, var(--rule));
-  border-radius: var(--r-2);
-  background: linear-gradient(180deg, #fdfcf8 0%, var(--surface) 58%, color-mix(in srgb, var(--ink) 2.5%, var(--surface)) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 8px 16px -14px color-mix(in srgb, var(--moss) 60%, transparent);
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: var(--fs-15);
-  letter-spacing: 0.14em;
+  min-height: 43px;
+  padding: 8px 12px;
+  border: 1px solid var(--moss);
+  border-radius: 12px;
+  background: var(--moss);
+  color: white;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: .06em;
 }
 .side .new-btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #fdfcf8 0%, var(--surface) 58%, color-mix(in srgb, var(--ink) 2.5%, var(--surface)) 100%);
-  border-color: color-mix(in srgb, var(--moss) 32%, var(--rule));
-  color: var(--ink);
+  background: #0d4334;
+  border-color: #0d4334;
+  color: white;
 }
 .side .new-btn::before,
 .side .new-btn::after {
@@ -457,12 +453,12 @@ const groups = computed(() => {
 .side .new-btn:active:not(:disabled) { transform: scale(0.985); }
 .new-btn .lbl { position: relative; transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1); }
 .new-btn:hover:not(:disabled) .lbl { transform: translateX(3px); }
-.brush-plus { position: relative; width: 18px; height: 18px; flex: 0 0 18px; color: var(--moss); }
+.brush-plus { position: relative; width: 18px; height: 18px; flex: 0 0 18px; color: currentColor; }
 
 .side-tip { padding: var(--s-2) var(--s-2); font-size: var(--fs-12); color: var(--ink-2); }
 
 .list { flex: 1; min-height: 0; overflow-y: auto; }
-.group + .group { margin-top: var(--s-3); }
+.group { margin-top: 14px; }
 .group-title {
   margin: 0;
   padding: 0 var(--s-3) var(--s-1);
@@ -478,7 +474,7 @@ const groups = computed(() => {
   display: flex;
   align-items: center;
   gap: var(--s-1);
-  min-height: 34px;
+  min-height: 42px;
   padding: 0 var(--s-2) 0 var(--s-3);
   border-radius: var(--r-1);
   cursor: pointer;
@@ -493,6 +489,7 @@ const groups = computed(() => {
   background: transparent;
 }
 .group li:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.group li.active { background: #dceade; }
 .group li.active::before { background: var(--moss); }
 .group li.active .title { font-weight: 600; color: var(--ink); }
 
@@ -584,7 +581,7 @@ const groups = computed(() => {
 
 @media (max-width: 1023px) {
   /* 抽屉形态始终展开，收起按钮让位给抽屉关闭按钮 */
-  .tool-collapse { display: none; }
+  .side .tool-collapse { display: none; }
   .side.collapsed { padding: var(--s-3) var(--s-2) var(--s-2); align-items: stretch; }
   .side.collapsed .head { flex-direction: row; padding: 0 var(--s-1) var(--s-3); }
   .side.collapsed .brand { flex: 1; justify-content: flex-start; }

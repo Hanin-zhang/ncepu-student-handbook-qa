@@ -5,6 +5,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', redirect: '/chat' },
+    { path: '/handbook', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { public: true } },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
     { path: '/chat', name: 'chat', component: () => import('@/views/ChatView.vue') },
     {

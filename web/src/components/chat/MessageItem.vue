@@ -36,12 +36,13 @@ const REFUSAL_LABEL: Record<string, string> = {
     <img
       v-if="message.role === 'ASSISTANT'"
       class="avatar assistant"
-      src="/logo-mark.png"
+      src="/handbook.svg"
       alt=""
       aria-hidden="true"
     />
 
     <div class="bubble">
+      <div v-if="message.role === 'ASSISTANT'" class="byline">华电手册助手</div>
       <template v-if="message.role === 'ASSISTANT' && message.status === 'REFUSED'">
         <div class="refusal">
           <div class="refusal-head">
@@ -79,8 +80,7 @@ const REFUSAL_LABEL: Record<string, string> = {
 <style scoped>
 .msg { display: flex; gap: var(--s-3); margin-bottom: var(--s-6); align-items: flex-start; }
 .msg.mine { justify-content: flex-end; align-items: flex-end; }
-/* 用户头像固定在气泡左下角，与气泡底部对齐 */
-.msg.mine .avatar { order: -1; }
+.byline { font-weight: 600; color: var(--moss); margin-bottom: 9px; }
 
 .avatar {
   flex: 0 0 26px;
@@ -99,19 +99,19 @@ const REFUSAL_LABEL: Record<string, string> = {
   width: 32px;
   height: 32px;
   object-fit: contain;
-  background: none;
+  background: #e8f1e7;
+  padding: 4px;
   border-color: transparent;
 }
-.avatar.me { color: var(--ink-2); background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
+.avatar.me { color: #fff; background: var(--moss); border: 0; border-radius: 50%; }
 
 .bubble { min-width: 0; max-width: min(720px, 100%); }
 .msg.theirs .bubble { max-width: 100%; padding-top: 2px; }
 .msg.mine .bubble {
   max-width: min(560px, 100%);
-  padding: 10px 14px;
-  background: color-mix(in srgb, var(--moss) 7%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--moss) 14%, var(--rule));
-  border-radius: var(--r-2) var(--r-2) var(--r-2) var(--r-1);
+  padding: 11px 18px;
+  background: #e5f0e6;
+  border-radius: 18px 18px 5px 18px;
 }
 
 .text {
@@ -119,7 +119,7 @@ const REFUSAL_LABEL: Record<string, string> = {
   line-height: 1.85;
   color: var(--ink);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .markdown :deep(p) { margin: 0 0 12px; }
 .markdown :deep(p:last-child) { margin-bottom: 0; }
