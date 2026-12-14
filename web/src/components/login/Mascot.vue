@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { MascotState } from '@/composables/useMascotState'
 
 const props = defineProps<{
@@ -14,13 +14,11 @@ const px = ref(0)
 const py = ref(0)
 let raf = 0
 
-const followEnabled = computed(() => props.state !== 'cover' && props.state !== 'loading')
-
 function target() {
   if (props.state === 'cover' || props.state === 'loading') return [0, 0]
   if (props.state === 'error') return [0, 7]
   if (props.state === 'success') return [0, -7]
-  // 视线上限：水平 ±11、垂直 ±9（瞳孔半径 12，眼白半径 24，不出眼白）
+  // 视线上限：水平 ±11、垂直 ±9，边缘由眼眶裁剪
   const maxX = 11
   const maxY = 9
   // 靠近页面边缘时衰减到 60%，避免“瞪向屏幕外”
@@ -44,124 +42,150 @@ const lid = computed(() => {
   return 0
 })
 
-/** 手的位置（状态驱动，CSS transition 负责平滑）。 */
-const hands = computed(() => {
+// 每种姿势用相同的曲线段数，手臂可连续过渡。右臂复用镜像坐标。
+const poses = {
+  hip: 'M75 150 C56 159 19 177 20 202 C20 218 34 238 45 246 C52 251 57 247 56 238 C57 226 54 215 51 204 C54 200 63 200 69 202 Z',
+  cover: 'M63 165 C51 156 31 138 43 112 C48 100 68 76 86 62 C108 43 140 72 118 100 C101 121 92 129 88 144 C84 159 75 170 63 165 Z',
+  raised: 'M75 150 C53 143 45 132 40 114 C38 103 41 89 38 80 C34 60 4 65 5 91 C4 130 14 168 43 186 C55 193 64 197 69 202 Z',
+  down: 'M75 150 C55 162 37 181 32 201 C28 216 27 236 30 249 C35 266 55 264 57 245 C58 230 56 219 58 211 C59 207 65 204 69 202 Z',
+  wave: 'M75 150 C60 165 45 178 39 167 C34 157 40 144 40 132 C40 112 11 113 9 135 C4 171 10 198 36 202 C50 204 58 201 69 202 Z'
+}
+const arms = computed(() => {
   switch (props.state) {
-    case 'cover':
-      return { l: [112, 168], r: [188, 168], s: 1.18, rot: 0 }
-    case 'success':
-      return { l: [64, 96], r: [236, 96], s: 1, rot: 22 }
-    case 'error':
-      return { l: [58, 262], r: [242, 262], s: 1, rot: 0 }
-    case 'sending':
-      return { l: [62, 236], r: [244, 150], s: 1, rot: -18 }
-    default:
-      return { l: [62, 236], r: [238, 236], s: 1, rot: 0 }
+    case 'cover': return [poses.cover, poses.cover]
+    case 'success': return [poses.raised, poses.raised]
+    case 'error': return [poses.down, poses.down]
+    case 'sending': return [poses.hip, poses.wave]
+    default: return [poses.hip, poses.hip]
   }
 })
 
 const mouth = computed(() => {
   switch (props.state) {
-    case 'loading':
-      return 'M142 232 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0' // 小圆嘴
-    case 'error':
-      return 'M132 238 q18 -10 36 0' // 下撇嘴
-    case 'success':
-      return 'M126 228 q24 22 48 0 z' // 大笑
-    case 'peek':
-      return 'M138 232 q12 8 24 0'
-    default:
-      return 'M134 230 q16 12 32 0'
+    case 'loading': return 'M144 119a6 7 0 1 0 12 0a6 7 0 1 0-12 0'
+    case 'error': return 'M128 124Q150 109 172 124Q150 117 128 124'
+    case 'success': return 'M124 115Q150 122 176 115Q150 148 124 115'
+    case 'peek': return 'M130 117Q150 122 170 117Q150 129 130 117'
+    default: return 'M120 117C145 120 155 121 180 117C150 125 149 125 120 117'
   }
-})
-
-const showSparkles = computed(() => props.state === 'success')
-const showSweat = computed(() => props.state === 'error')
-const showEnvelope = computed(() => props.state === 'sending')
-
-watch(() => props.state, () => {
-  // 状态切换无需额外处理：位移/旋转交给 CSS transition，瞳孔交给 rAF
 })
 </script>
 
 <template>
   <div class="mascot" :class="[`st-${state}`, { 'no-motion': reduceMotion }]">
     <svg viewBox="0 0 300 360" width="300" height="360" role="img" aria-hidden="true">
-      <ellipse class="shadow" cx="150" cy="338" rx="70" ry="9" />
+      <defs>
+        <!-- 头顶亮、下颌偏暖，腹部再加一层柔光。 -->
+        <linearGradient id="mascot-gold" x2="0" y2="1">
+          <stop stop-color="#fffba3"/>
+          <stop offset=".22" stop-color="#fee780"/>
+          <stop offset=".43" stop-color="#f1c35f"/>
+          <stop offset=".57" stop-color="#ffdf7a"/>
+          <stop offset=".8" stop-color="#f4c966"/>
+          <stop offset="1" stop-color="#e9a94f"/>
+        </linearGradient>
+        <radialGradient id="mascot-cheeks" cx=".5" cy=".5" r=".5">
+          <stop stop-color="#ffe480"/>
+          <stop offset=".59" stop-color="#ecb959" stop-opacity=".48"/>
+          <stop offset=".995" stop-color="#d99331" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="mascot-light">
+          <stop stop-color="#fff093" stop-opacity=".65"/>
+          <stop offset="1" stop-color="#fff198" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="mascot-shade">
+          <stop stop-color="#b36220" stop-opacity=".55"/>
+          <stop offset="1" stop-color="#ca7a20" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="mascot-leg">
+          <stop stop-color="#efb858"/>
+          <stop offset=".3" stop-color="#ffda72"/>
+          <stop offset=".72" stop-color="#efb054"/>
+          <stop offset="1" stop-color="#b86725"/>
+        </linearGradient>
+        <radialGradient id="mascot-arm" cx=".67" cy=".62" r=".64">
+          <stop stop-color="#b56b29"/>
+          <stop offset=".27" stop-color="#edb450"/>
+          <stop offset=".6" stop-color="#f9d974"/>
+          <stop offset="1" stop-color="#ffe885"/>
+        </radialGradient>
+        <linearGradient id="mascot-shoulder" gradientUnits="userSpaceOnUse" x1="55" x2="74">
+          <stop stop-color="white"/>
+          <stop offset="1" stop-color="white" stop-opacity="0"/>
+        </linearGradient>
+        <mask id="mascot-blend" maskUnits="userSpaceOnUse" x="0" y="0" width="150" height="300">
+          <rect width="150" height="300" fill="url(#mascot-shoulder)"/>
+        </mask>
+        <linearGradient id="mascot-palm" x2=".6" y2="1">
+          <stop stop-color="#fff29b"/>
+          <stop offset=".57" stop-color="#ffda68"/>
+          <stop offset="1" stop-color="#da9133"/>
+        </linearGradient>
+        <radialGradient id="mascot-eye" cy=".54" r=".55">
+          <stop offset=".45" stop-color="#fffedb"/>
+          <stop offset=".77" stop-color="#f1efa0"/>
+          <stop offset=".95" stop-color="#b9a445"/>
+          <stop offset="1" stop-color="#786222"/>
+        </radialGradient>
+        <clipPath id="mascot-eye-mask"><ellipse rx="17" ry="21"/></clipPath>
+        <path id="mascot-body" d="M150 24
+          C111 24 83 45 76 77 C69 111 72 139 60 153
+          C54 163 59 182 59 198 C56 220 51 238 57 258
+          C67 297 99 306 150 306 C201 306 233 297 243 258
+          C249 238 244 220 241 198 C241 182 246 163 240 153
+          C228 139 231 111 224 77 C217 45 189 24 150 24Z"/>
+        <clipPath id="mascot-silhouette"><use href="#mascot-body"/></clipPath>
+      </defs>
 
+      <ellipse class="shadow" cx="150" cy="330" rx="126" ry="16" fill="url(#mascot-shade)"/>
       <g class="rig">
-        <!-- 橘猫的学士服、领巾和小闪电胸章 -->
-        <g stroke="#603c26" stroke-width="5" stroke-linejoin="round">
-          <path d="M203 282Q274 306 260 248" fill="none" stroke="#d57e36" stroke-width="26" stroke-linecap="round"/>
-          <ellipse fill="#fff2cf" cx="111" cy="321" rx="31" ry="16" />
-          <ellipse fill="#fff2cf" cx="189" cy="321" rx="31" ry="16" />
-          <path fill="#166253" d="M65 310Q56 249 92 206H208Q244 249 235 310Q150 338 65 310Z"/>
-          <path fill="#fffbeb" d="M90 214H210L150 276Z"/>
-          <path fill="#efae41" d="M96 222L150 267L204 222L217 233L150 291L83 233Z" stroke-width="3"/>
-          <path fill="#ffe096" stroke="none" d="M154 285L137 303H147L144 318L163 296H152Z"/>
-          <!-- 猫耳与面部 -->
-          <path fill="#f5ad54" d="M46 160Q35 99 49 65Q64 55 112 104Q150 94 188 104Q236 55 251 65Q265 99 254 160C289 277 11 277 46 160Z"/>
-          <path fill="#ed9378" stroke="none" d="M57 134L56 84Q77 94 90 115ZM243 134L244 84Q223 94 210 115Z"/>
-          <path fill="#fff4da" stroke="none" d="M57 192Q65 120 122 140L150 154L178 140Q235 120 243 192C229 267 71 267 57 192"/>
-          <path stroke="none" fill="#d57b31" d="M144 109L150 137L157 109M120 110L129 131L132 110M180 110L171 131L168 110"/>
-          <path d="M65 198L23 191M65 210L28 218M235 198L277 191M235 210L272 218" stroke-width="4" stroke-linecap="round"/>
-          <ellipse class="cheek" cx="88" cy="201" rx="16" ry="8" />
-          <ellipse class="cheek" cx="212" cy="201" rx="16" ry="8" />
-          <path fill="#603c26" d="M144 199H156L150 204Z"/>
+        <g v-for="side in [0, 1]" :key="side" :transform="side ? 'translate(300 0) scale(-1 1)' : undefined">
+          <path d="M57 255C63 277 66 271 67 292L68 319Q68 333 98 333
+            C131 333 131 329 131 316L131 283Z" fill="url(#mascot-leg)"/>
+          <ellipse cx="101" cy="332" rx="35" ry="4" fill="url(#mascot-shade)"/>
         </g>
-        <!-- 学士帽 -->
-        <g stroke="#15372f" stroke-width="5" stroke-linejoin="round">
-          <path d="M91 77V112Q150 93 209 112V77" fill="#1c6452"/>
-          <path d="M150 23L32 61L150 95L268 61Z" fill="#205a4b"/>
-          <path d="M150 59L264 64V107" stroke="#ecb44f" fill="none"/>
-          <path d="M264 94L255 124H273Z" fill="#e5a13a" stroke="#c17e2c" stroke-width="3"/>
+
+        <use href="#mascot-body" fill="url(#mascot-gold)"/>
+        <g clip-path="url(#mascot-silhouette)">
+          <ellipse cx="150" cy="130" rx="87" ry="80" fill="url(#mascot-cheeks)"/>
+          <ellipse cx="150" cy="163" rx="73" ry="41" fill="url(#mascot-shade)" opacity=".43"/>
+          <ellipse cx="150" cy="215" rx="94" ry="73" fill="url(#mascot-light)"/>
+          <ellipse cx="150" cy="310" rx="84" ry="18" fill="url(#mascot-shade)" opacity=".55"/>
+          <ellipse v-for="x in [55,245]" :key="x" :cx="x" cy="219" rx="18" ry="58" fill="url(#mascot-shade)"/>
         </g>
-        <!-- 眼睛 -->
-        <g class="eyes">
-          <circle class="sclera" cx="116" cy="166" r="24" />
-          <circle class="sclera" cx="184" cy="166" r="24" />
-          <g :transform="`translate(${px} ${py})`">
-            <circle class="pupil" cx="116" cy="166" r="12" />
-            <circle class="pupil" cx="184" cy="166" r="12" />
-            <circle class="glint" cx="112" cy="162" r="3.6" />
-            <circle class="glint" cx="180" cy="162" r="3.6" />
+
+        <g v-for="side in [0, 1]" :key="side" class="eye"
+          :transform="side ? 'translate(197 81) rotate(-20)' : 'translate(103 81) rotate(20)'">
+          <ellipse rx="23" ry="27" cy="-2" fill="url(#mascot-shade)"/>
+          <ellipse rx="17.5" ry="21.2" fill="url(#mascot-eye)" stroke="#73581f" stroke-width=".85"/>
+          <g clip-path="url(#mascot-eye-mask)">
+            <g :transform="`rotate(${side ? 20 : -20}) translate(${px} ${py + 1}) rotate(${side ? -20 : 20})`">
+              <ellipse rx="12.1" ry="14.4" fill="#0a0806"/>
+              <ellipse :cx="side ? -4 : 4" cy="-9" rx="3.2" ry="2.5" fill="#fff" opacity=".53"/>
+            </g>
+            <ellipse class="lid" rx="19" ry="23" :style="{ transform: `scaleY(${lid})` }"/>
           </g>
-          <ellipse class="lid" cx="116" cy="166" rx="25" ry="25" :style="{ transform: `scaleY(${lid})` }" />
-          <ellipse class="lid" cx="184" cy="166" rx="25" ry="25" :style="{ transform: `scaleY(${lid})` }" />
         </g>
 
-        <!-- 嘴 -->
-        <path class="mouth" :d="mouth" transform="translate(0 -17)" />
+        <path :d="mouth" fill="#612c16" stroke="#612c16" stroke-width=".95" stroke-linejoin="round"/>
+        <path v-if="state === 'error'" fill="#72c6d9" d="M216 91Q232 113 216 114Q200 113 216 91Z"/>
 
-        <!-- 汗滴 -->
-        <path v-if="showSweat" class="sweat" d="M206 112 q10 16 0 22 q-10 -6 0 -22 z" />
-
-        <!-- 手 -->
-        <ellipse
-          class="hand"
-          cx="0" cy="0" rx="29" ry="25"
-          :transform="`translate(${hands.l[0]} ${hands.l[1]}) rotate(${hands.rot}) scale(${hands.s})`"
-        />
-        <ellipse
-          class="hand"
-          cx="0" cy="0" rx="29" ry="25"
-          :transform="`translate(${hands.r[0]} ${hands.r[1]}) rotate(${-hands.rot}) scale(${hands.s})`"
-        />
-
-        <!-- 投递验证码的小信封 -->
-        <g v-if="showEnvelope" class="envelope" transform="translate(236 128)">
-          <rect x="0" y="0" width="34" height="24" rx="4" />
-          <path d="M2 3 L17 14 L32 3" />
+        <g v-for="side in [0, 1]" :key="side" class="arm"
+          :transform="side ? 'translate(300 0) scale(-1 1)' : undefined">
+          <path class="hand" :d="arms[side]"
+            :mask="state === 'cover' ? undefined : 'url(#mascot-blend)'"
+            :fill="arms[side] === poses.hip ? 'url(#mascot-arm)' : 'url(#mascot-palm)'"/>
         </g>
 
-        <!-- 成功星点 -->
-        <g v-if="showSparkles" class="sparkles">
-          <circle cx="60" cy="120" r="5" />
-          <circle cx="240" cy="112" r="4" />
-          <circle cx="44" cy="200" r="3.5" />
-          <circle cx="256" cy="196" r="4.5" />
-          <circle cx="96" cy="70" r="3.5" />
-          <circle cx="206" cy="64" r="4" />
+        <g v-if="state === 'sending'" class="envelope" transform="translate(250 100)">
+          <rect width="38" height="26" rx="4"/>
+          <path d="M2 3L19 16L36 3"/>
+        </g>
+        <g v-if="state === 'success'" class="sparkles">
+          <circle cx="48" cy="55" r="6"/>
+          <circle cx="246" cy="53" r="5"/>
+          <circle cx="30" cy="30" r="3.5"/>
+          <circle cx="265" cy="24" r="4"/>
         </g>
       </g>
     </svg>
@@ -172,20 +196,15 @@ watch(() => props.state, () => {
 .mascot { width: clamp(92px, 9vw, 120px); flex: none; perspective: 700px; }
 .mascot svg { width: 100%; height: auto; display: block; overflow: visible; }
 @media (max-width: 370px) { .mascot { width: 76px; } }
-.shadow { fill: rgba(15, 23, 42, 0.12); transform-origin: 150px 338px; transition: transform 240ms ease; }
-.cheek { fill: #f18e75; opacity: .78; }
-.sclera { fill: #ffffff; }
-.pupil { fill: #2a1e08; }
-.glint { fill: #ffffff; opacity: 0.9; }
+.shadow { transform-origin: 150px 330px; transition: transform 240ms ease; }
 .lid {
   fill: #ffd26f;
   transform-box: fill-box;
   transform-origin: top center;
   transition: transform 140ms ease;
 }
-.mouth { fill: none; stroke: #2a1e08; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
-.sweat { fill: #7dd3c0; }
-.hand { fill: #fff0ce; stroke: #754828; stroke-width: 5; transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1); }
+.hand { transition: d 280ms cubic-bezier(.16, 1, .3, 1); }
+.st-cover .hand { filter: drop-shadow(0 4px 3px #97461050); }
 .envelope rect { fill: #ffffff; stroke: #155944; stroke-width: 2; }
 .envelope path { fill: none; stroke: #155944; stroke-width: 2; }
 .sparkles circle { fill: #ff9f5a; }
@@ -228,7 +247,7 @@ watch(() => props.state, () => {
   45% { transform: scaleX(0.7); opacity: 0.6; }
 }
 @keyframes fly {
-  from { transform: translate(236px, 128px); opacity: 1; }
+  from { transform: translate(250px, 100px); opacity: 1; }
   to { transform: translate(330px, 96px); opacity: 0; }
 }
 @keyframes pop {
@@ -237,6 +256,7 @@ watch(() => props.state, () => {
   to { transform: scale(0.8); opacity: 0; }
 }
 
+.no-motion .hand, .no-motion .lid { transition: none; }
 .no-motion .rig,
 .no-motion .envelope,
 .no-motion .sparkles circle,
@@ -245,6 +265,7 @@ watch(() => props.state, () => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hand, .lid { transition: none; }
   .st-idle .rig, .st-loading .rig, .st-success .rig, .st-sending .envelope, .st-success .sparkles circle {
     animation: none !important;
   }

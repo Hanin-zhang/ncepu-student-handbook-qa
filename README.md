@@ -28,7 +28,7 @@
 
 | [登录与注册](docs/screenshots/login.webp) | [对话与引用](docs/screenshots/chat.webp) |
 | --- | --- |
-| ![登录页与互动橘猫](docs/screenshots/login.webp) | ![转专业问答与两条展开的引用](docs/screenshots/chat.webp) |
+| ![登录页与黄色小人](docs/screenshots/login.webp) | ![转专业问答与两条展开的引用](docs/screenshots/chat.webp) |
 
 截图取自本地浏览器。对话页使用示例会话和模拟接口，引用节选自仓库手册。另见[手机端登录](docs/screenshots/mobile.webp)。
 
