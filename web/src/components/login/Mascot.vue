@@ -193,9 +193,8 @@ const mouth = computed(() => {
 </template>
 
 <style scoped>
-.mascot { width: clamp(92px, 9vw, 120px); flex: none; perspective: 700px; }
+.mascot { width: 300px; max-width: 100%; aspect-ratio: 5 / 6; perspective: 700px; }
 .mascot svg { width: 100%; height: auto; display: block; overflow: visible; }
-@media (max-width: 370px) { .mascot { width: 76px; } }
 .shadow { transform-origin: 150px 330px; transition: transform 240ms ease; }
 .lid {
   fill: #ffd26f;

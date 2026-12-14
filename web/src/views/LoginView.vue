@@ -217,25 +217,23 @@ onMounted(() => {
 <template>
   <div class="page">
     <ParticleField :reduce-motion="reduceMotion" />
-    <header class="masthead">
-      <RouterLink to="/handbook"><img src="/handbook.svg" alt="" />华电手册助手</RouterLink>
-      <RouterLink class="browse" to="/handbook" target="_blank" rel="noopener">手册速查 ↗</RouterLink>
-    </header>
     <div class="card">
-      <div class="left" aria-hidden="true"></div>
+      <section class="left">
+        <header class="masthead">
+          <RouterLink to="/handbook"><img src="/handbook.svg" alt="" />华电手册助手</RouterLink>
+          <RouterLink class="browse" to="/handbook" target="_blank" rel="noopener">手册速查 ↗</RouterLink>
+        </header>
+        <Mascot
+          :state="mascot.state.value"
+          :pointer-x="pointer.x.value"
+          :pointer-y="pointer.y.value"
+          :reduce-motion="reduceMotion"
+        />
+      </section>
+
       <section class="right">
-        <div class="intro">
-          <div>
-            <h1 class="title">{{ mode === 'register' ? '加入华电手册' : '欢迎回来' }}</h1>
-            <p class="sub">华北电力大学学生手册问答</p>
-          </div>
-          <Mascot
-            :state="mascot.state.value"
-            :pointer-x="pointer.x.value"
-            :pointer-y="pointer.y.value"
-            :reduce-motion="reduceMotion"
-          />
-        </div>
+        <h1 class="title">{{ mode === 'register' ? '加入华电手册' : '欢迎回来' }}</h1>
+        <p class="sub">华北电力大学学生手册问答</p>
 
         <template v-if="mode !== 'register'">
           <div class="entries">
@@ -425,27 +423,31 @@ onMounted(() => {
 
 <style scoped>
 .page {
-  position: relative; min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: #faf7ee; padding: 30px 18px;
+  position: relative; min-height: 100%; display: grid; place-items: center;
+  background: #faf7ee; padding: 24px;
 }
-.masthead {
-  position: relative; width: min(1020px, 94vw); display: flex; align-items: center;
-  justify-content: space-between; margin-bottom: 22px;
-}
-.masthead a { display: flex; align-items: center; gap: 9px; color: #155944; font: bold 21px 'Songti SC', SimSun, serif; }
-.masthead img { width: 37px; }
-.masthead a.browse { font: 14px 'Microsoft YaHei', sans-serif; }
 .card {
-  padding: 0; position: relative; display: flex; width: min(1020px, 94vw); min-height: 620px;
+  position: relative; display: flex; width: min(920px, 92vw); min-height: 540px;
   background: #fffefa; border: 1px solid #eae6dc; border-radius: 26px;
   box-shadow: 0 18px 60px rgba(38, 62, 48, .10); overflow: hidden;
   animation: card-in 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.left { flex: 0 0 49%; background: url('/walk.webp') center / cover; }
-.right { flex: 1; min-width: 0; padding: 36px clamp(32px, 5vw, 68px); display: flex; flex-direction: column; justify-content: center; }
-.intro { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+.left {
+  position: relative; display: grid; place-items: center; flex: 0 0 45%;
+  padding: 24px; border-radius: 16px; min-height: 500px;
+  background: linear-gradient(#f6f7ee 5%, #f6f7eed9 32%, #f6f7eec9 60%, #f6f7ee 84%),
+    url('/campus.webp') 86% center / cover;
+}
+.masthead {
+  position: absolute; z-index: 1; top: 23px; inset-inline: 24px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.masthead a { display: flex; align-items: center; gap: 7px; color: #155944; font: bold 20px 'Songti SC', SimSun, serif; }
+.masthead img { width: 34px; }
+.masthead a.browse { font: 14px 'Microsoft YaHei', sans-serif; }
+.right { flex: 1; min-width: 0; padding: 36px 56px; display: flex; flex-direction: column; justify-content: center; }
 .title { margin: 0; font: bold 32px 'Songti SC', SimSun, serif; color: #153d31; }
-.sub { margin: 8px 0 0; font-size: 14px; color: #626f68; }
+.sub { margin: 8px 0 15px; font-size: 14px; color: #626f68; line-height: 22px; }
 .entries { display: flex; gap: 32px; margin-bottom: 24px; border-bottom: 1px solid #e5e7df; }
 .entries button {
   height: 44px; border-radius: 0; border: 0; border-bottom: 3px solid transparent;
@@ -506,24 +508,31 @@ onMounted(() => {
 }
 
 @media (max-width: 959px) {
-  .card, .masthead { width: min(850px, 94vw); }
-  .left { flex-basis: 43%; }
+  .card { width: min(720px, 92vw); }
   .right { padding: 28px; }
 }
-@media (max-width: 740px) {
-  .page { padding: 22px 14px; }
-  .card, .masthead { width: min(460px, 100%); }
+@media (min-width: 640px) and (max-width: 739px) {
+  .masthead { inset-inline: 14px; }
+  .right { padding-inline: 16px 4px; }
+  .field input { min-width: 0; }
+}
+@media (max-width: 639px) {
+  .page { padding: 12px; }
   .card { flex-direction: column; min-height: auto; border-radius: 20px; }
-  .left { flex: 0 0 112px; background: url('/campus.webp') right center / cover; }
-  .right { padding: 8px 22px 24px; }
-  .intro { margin-bottom: 4px; }
+  .left { flex: none; min-height: auto; padding: 8px; grid-template-columns: minmax(0, 1fr); }
+  .masthead { top: 6px; inset-inline: 10px; }
+  .masthead a { font-size: 17px; }
+  .masthead img { width: 23px; }
+  .masthead a.browse { font-size: 13px; }
+  .right { padding: 24px 20px; }
   .title { font-size: 26px; }
-  .sub { font-size: 12px; }
+  .sub { font-size: 13px; margin-bottom: 6px; }
   .field input { font-size: 16px; }
   .entries { margin-bottom: 18px; }
 }
 @media (max-width: 370px) {
   .right { padding-inline: 14px; }
+  .left { padding-top: 14px; }
   .title { font-size: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
