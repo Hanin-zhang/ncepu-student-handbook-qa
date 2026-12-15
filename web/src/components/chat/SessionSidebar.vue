@@ -189,7 +189,7 @@ const groups = computed(() => {
   <aside ref="root" class="side" :class="{ collapsed }">
     <header class="head">
       <RouterLink to="/handbook" target="_blank" rel="noopener" class="brand" aria-label="在新标签页打开手册速查">
-        <img class="brand-logo" src="/handbook.svg" alt="" aria-hidden="true" />
+        <img class="brand-logo" src="/logo-mark.png" alt="" aria-hidden="true" />
         <span class="brand-text">
           <span class="brand-name">华电手册</span>
           <span class="brand-sub">学生手册问答</span>
