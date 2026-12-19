@@ -94,13 +94,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 使用一次性的本地测试凭据，Python、冒烟脚本和 Java 子进程共享。
+export HMAC_KEY_ID=k1
+export HMAC_SECRET="$("$PY_RUN" -c 'import secrets; print(secrets.token_hex(32))')"
+
 (
   cd "$PY_DIR"
   exec env \
     GRPC_PORT="$PORT" \
     GRPC_TLS_CERT_PATH="$SRV_CRT" \
     GRPC_TLS_KEY_PATH="$SRV_KEY" \
-    HMAC_KEY_ID=k1 HMAC_SECRET=dev-secret \
     QDRANT_URL=http://127.0.0.1:6333 \
     EMBEDDING_BASE_URL=https://embedding.example.com/v1 \
     EMBEDDING_API_KEY=dev EMBEDDING_MODEL=dev-model \

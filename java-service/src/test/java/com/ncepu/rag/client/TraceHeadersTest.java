@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
@@ -70,19 +71,11 @@ class TraceHeadersTest {
     }
 
     @Test
-    @DisplayName("空 trace 不挂头，交给 Python 侧兜底生成")
-    void blankTraceIsNotAttached() {
-        assertThat(RagServiceClient.traceHeaders(null)).isNull();
-        assertThat(RagServiceClient.traceHeaders("")).isNull();
-        assertThat(RagServiceClient.traceHeaders("   ")).isNull();
-    }
-
-    @Test
-    @DisplayName("非 ASCII 不挂头：ASCII marshaller 会静默替换成 '?'")
-    void nonAsciiTraceIsRejected() {
-        assertThat(RagServiceClient.traceHeaders("中文")).isNull();
-        assertThat(RagServiceClient.traceHeaders("café")).isNull();
-        assertThat(RagServiceClient.traceHeaders("a b")).isNull();
+    @DisplayName("签名前拒绝没有归一化的空白或非法 trace")
+    void unnormalizedTraceIsRejected() {
+        for (String trace : new String[]{null, "", "   ", "中文", "café", "a b"}) {
+            assertThatIllegalArgumentException().isThrownBy(() -> RagServiceClient.traceHeaders(trace));
+        }
     }
 
     @Test
@@ -92,7 +85,7 @@ class TraceHeadersTest {
         assertThat(RagServiceClient.withValidChatTrace(valid)).isSameAs(valid);
 
         ChatRequest blank = ChatRequest.newBuilder().build();
-        assertThat(RagServiceClient.withValidChatTrace(blank)).isSameAs(blank);
+        assertThat(RagServiceClient.withValidChatTrace(blank).getTraceId()).hasSize(32);
 
         ChatRequest invalid = ChatRequest.newBuilder().setTraceId("中文").build();
         ChatRequest fixed = RagServiceClient.withValidChatTrace(invalid);

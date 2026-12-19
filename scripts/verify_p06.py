@@ -40,7 +40,7 @@ sys.path.insert(0, str(PY_ROOT))
 import grpc  # noqa: E402
 
 from app.grpc_gen_loader import pb2, pb2_grpc  # noqa: E402
-from app.interceptors import TRACE_ID_KEY  # noqa: E402
+from grpc_auth import auth_metadata  # noqa: E402
 
 
 def port_open(host: str, port: int, timeout: float = 1.5) -> bool:
@@ -139,11 +139,11 @@ def main() -> int:
     # ---------- 3. 问答链路 ----------
     credentials = grpc.ssl_channel_credentials(root_certificates=ca.read_bytes())
     channel = grpc.secure_channel(f"{args.host}:{args.port}", credentials)
-    metadata = ((TRACE_ID_KEY, trace_id),)
+    health_request = pb2.HealthRequest(trace_id=trace_id)
     try:
         stub = pb2_grpc.RagServiceStub(channel)
 
-        health = stub.HealthCheck(pb2.HealthRequest(trace_id=trace_id), timeout=5.0, metadata=metadata)
+        health = stub.HealthCheck(health_request, timeout=5.0, metadata=auth_metadata("HealthCheck", health_request))
         print(f"→ HealthCheck healthy={health.healthy} version={health.version}")
         if not health.healthy:
             failures.append("HealthCheck 返回 healthy=false")
@@ -157,7 +157,7 @@ def main() -> int:
         if args.model_id:
             req.model_id = args.model_id
 
-        frames = list(stub.Chat(req, timeout=args.chat_timeout, metadata=metadata))
+        frames = list(stub.Chat(req, timeout=args.chat_timeout, metadata=auth_metadata("Chat", req)))
         if not frames:
             failures.append("Chat 未返回任何帧")
         else:

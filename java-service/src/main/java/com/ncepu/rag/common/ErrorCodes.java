@@ -58,7 +58,7 @@ public final class ErrorCodes {
     /** 上游模型不可用（LLM 429 / Embedding 不可用）。HTTP 502。 */
     public static final int UPSTREAM_MODEL_UNAVAILABLE = 3003;
 
-    /** 内部服务认证失败（HMAC 验签未通过）。HTTP 500，P13 启用。 */
+    /** 内部服务认证失败（HMAC 验签未通过）。HTTP 500，P16 启用。 */
     public static final int RAG_AUTH_FAILED = 3004;
 
     /** 问题过长。HTTP 400（P09 启用）。 */
@@ -108,7 +108,8 @@ public final class ErrorCodes {
             case FAILED_PRECONDITION -> DOC_INGEST_FAILED;
             case INVALID_ARGUMENT -> PARAM_INVALID;
             case NOT_FOUND -> NOT_FOUND;
-            case RESOURCE_EXHAUSTED -> UPSTREAM_MODEL_UNAVAILABLE;
+            case RESOURCE_EXHAUSTED -> "nonce cache full".equals(status.getDescription())
+                    ? RAG_UNAVAILABLE : UPSTREAM_MODEL_UNAVAILABLE;
             default -> INTERNAL_ERROR;
         };
     }

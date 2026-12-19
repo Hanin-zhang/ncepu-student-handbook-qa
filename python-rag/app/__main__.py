@@ -25,7 +25,7 @@ import grpc
 # 项目内部模块导入
 from app.config import ConfigError, Settings, load_settings  # 配置加载与自定义异常
 from app.grpc_gen_loader import pb2_grpc                        # proto生成的gRPC桩代码加载器
-from app.interceptors import TraceLogInterceptor                # 全链路追踪+日志拦截器
+from app.interceptors import HmacInterceptor, TraceLogInterceptor
 from app.rag_service import SERVICE_NAME, SERVICE_VERSION, RagService  # 业务服务实现与元信息
 
 # 模块级日志器，统一使用 rag_service 作为日志标识
@@ -44,16 +44,18 @@ def _configure_logging(level: str) -> None:
     )
 
 
-def _build_server(settings: Settings) -> grpc.aio.Server:
+def create_secure_server(settings: Settings, service: RagService, address: str) -> tuple[grpc.aio.Server, int]:
     """
     按照架构规范 03 §5.5 构建 TLS 加密的 gRPC 服务端。
     核心原则：只开放安全端口，绝不提供明文监听端口，符合 NFR-03 安全规范。
 
     Args:
-        settings: 全局配置对象，包含端口、证书路径等信息
+        settings: 全局配置对象，包含证书路径等信息
+        service: 业务实例，联调时可注入离线模型
+        address: 服务监听地址，本地测试使用 127.0.0.1:0
 
     Returns:
-        构建完成但未启动的 gRPC 异步服务器实例
+        未启动的异步服务器实例和绑定的端口
     """
     # 读取服务端证书与私钥（PEM 格式）
     with open(settings.grpc_tls_cert_path, "rb") as fh:
@@ -65,14 +67,15 @@ def _build_server(settings: Settings) -> grpc.aio.Server:
     credentials = grpc.ssl_server_credentials([(server_key, server_cert)])
 
     # 创建异步 gRPC 服务器，注册追踪日志拦截器（所有请求都会经过拦截器打日志）
-    server = grpc.aio.server(interceptors=[TraceLogInterceptor()])
+    server = grpc.aio.server(interceptors=[TraceLogInterceptor(), HmacInterceptor(settings)])
 
     # 将业务服务实现注册到 gRPC 服务器
-    pb2_grpc.add_RagServiceServicer_to_server(RagService(settings), server)
+    pb2_grpc.add_RagServiceServicer_to_server(service, server)
+    return server, server.add_secure_port(address, credentials)
 
-    # 注意：绝不调用 add_insecure_port —— NFR-03 强制要求禁止明文 gRPC 通信
-    server.add_secure_port(f"0.0.0.0:{settings.grpc_port}", credentials)
 
+def _build_server(settings: Settings) -> grpc.aio.Server:
+    server, _ = create_secure_server(settings, RagService(settings), f"0.0.0.0:{settings.grpc_port}")
     return server
 
 

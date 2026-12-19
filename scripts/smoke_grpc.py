@@ -27,7 +27,7 @@ PY_ROOT = REPO_ROOT / "python-rag"
 sys.path.insert(0, str(PY_ROOT))
 
 from app.grpc_gen_loader import pb2, pb2_grpc  # noqa: E402
-from app.interceptors import TRACE_ID_KEY  # noqa: E402
+from grpc_auth import auth_metadata  # noqa: E402
 
 
 def main() -> int:
@@ -56,13 +56,11 @@ def main() -> int:
     try:
         stub = pb2_grpc.RagServiceStub(channel)
 
-        # trace 必须同时进 metadata：Python 拦截器只读 metadata，消息体里的 trace_id
-        # 只服务于业务。两者不同源时，拦截器会另生成一个号，日志里出现两个 trace。
-        metadata = ((TRACE_ID_KEY, args.trace_id),)
+        health_request = pb2.HealthRequest(trace_id=args.trace_id)
 
         # ---- 1. HealthCheck ----
         health = stub.HealthCheck(
-            pb2.HealthRequest(trace_id=args.trace_id), timeout=5.0, metadata=metadata
+            health_request, timeout=5.0, metadata=auth_metadata("HealthCheck", health_request)
         )
         print(f"✅ HealthCheck healthy={health.healthy} service={health.service} version={health.version}")
         if not health.healthy:
@@ -86,7 +84,7 @@ def main() -> int:
             stub.Chat(
                 chat_request,
                 timeout=args.chat_timeout,
-                metadata=metadata,
+                metadata=auth_metadata("Chat", chat_request),
             )
         )
         for f in frames:

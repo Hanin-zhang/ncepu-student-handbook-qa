@@ -5,6 +5,8 @@ import com.ncepu.rag.common.TraceId;
 import com.ncepu.rag.config.AppProperties;
 import com.ncepu.rag.grpc.ChatChunk;
 import com.ncepu.rag.grpc.ChatRequest;
+import com.ncepu.rag.grpc.DeleteDocumentRequest;
+import com.ncepu.rag.grpc.OperationResult;
 import com.ncepu.rag.grpc.DocumentChunk;
 import com.ncepu.rag.grpc.DocumentMeta;
 import com.ncepu.rag.grpc.HealthRequest;
@@ -54,7 +56,7 @@ public class RagServiceClient implements ChatStreamer {
      * gRPC metadata 里的追踪号头，与 03 §5.1 / P13 HMAC 的 {@code x-request-id} 同名。
      *
      * <p>消息体里的 {@code trace_id} 是业务字段，metadata 才是传输层的关联键：
-     * Python 拦截器只读 metadata，不读消息体（流式 RPC 首帧到达前拿不到消息）。
+     * Python 在收到消息（上传为首帧）时校验 trace 与已签名的请求头一致。
      * 两处都由同一个变量派生，见 {@link #withTrace}。
      */
     static final Metadata.Key<String> TRACE_HEADER =
@@ -83,7 +85,7 @@ public class RagServiceClient implements ChatStreamer {
     }
 
     /**
-     * 构造只含追踪号的 metadata；空值或非法值返回 {@code null}（不挂头，由服务端生成）。
+     * 构造只含追踪号的 metadata。调用前应已完成归一化，非法值直接拒绝。
      *
      * <p>单独抽出来是为了让单测能直接断言头名——头名写错时 gRPC 不会报错，
      * 只会静默地让服务端另生成一个号，这正是 P05 里 trace 断链的成因。
@@ -93,13 +95,8 @@ public class RagServiceClient implements ChatStreamer {
      * {@link #withValidChatTrace}）已经归一化过，这里是防御未来新增的调用方。
      */
     static Metadata traceHeaders(String traceId) {
-        if (traceId == null || traceId.isBlank()) {
-            return null;
-        }
         if (!TraceId.isValid(traceId)) {
-            log.warn("trace_id 不符合 {}，未写入 gRPC metadata（服务端将自行生成）",
-                    TraceId.PATTERN);
-            return null;
+            throw new IllegalArgumentException("签名前必须归一化 trace_id");
         }
         Metadata headers = new Metadata();
         headers.put(TRACE_HEADER, traceId);
@@ -114,26 +111,19 @@ public class RagServiceClient implements ChatStreamer {
      * 已经附好的头（per-call 拦截器在链路外层），签名不需要再推导一次。
      */
     private static <T extends AbstractStub<T>> T withTrace(T stub, String traceId) {
-        Metadata headers = traceHeaders(traceId);
-        return headers == null
-                ? stub
-                : stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
+        return stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(traceHeaders(traceId)));
     }
 
     private <T extends AbstractStub<T>> T withChatHeaders(T stub, ChatRequest request) {
+        stub = stub.withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.chat(request));
         Metadata headers = traceHeaders(request.getTraceId());
         if (request.getMemoryEnabled() && !memoryGatewayToken.isEmpty()) {
-            if (headers == null) {
-                headers = new Metadata();
-            }
             headers.put(MEMORY_GATEWAY_HEADER, memoryGatewayToken);
         }
-        return headers == null
-                ? stub
-                : stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
+        return stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
     }
 
-    /** 健康检查（同步，短超时）。traceId 非法或为空时不发，Python 会自行补一个并回显。 */
+    /** 健康检查（同步，短超时）。所有 RPC 均在 Java 侧确定最终 trace。 */
     public HealthResponse health(String traceId) {
         return health(traceId, false);
     }
@@ -143,14 +133,22 @@ public class RagServiceClient implements ChatStreamer {
      *             P10 阶段 Python 仍返回空依赖列表（P05 遗留，见 rag_service.py 注释）。
      */
     public HealthResponse health(String traceId, boolean deep) {
-        String trace = TraceId.isValid(traceId) ? traceId : null;
-        HealthRequest.Builder req = HealthRequest.newBuilder().setDeep(deep);
-        if (trace != null) {
-            req.setTraceId(trace);
-        }
+        String trace = TraceId.normalizeOrNew(traceId);
+        HealthRequest req = HealthRequest.newBuilder().setDeep(deep).setTraceId(trace).build();
         return withTrace(blockingStub, trace)
+                .withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.health(req))
                 .withDeadlineAfter(unaryTimeoutMs, TimeUnit.MILLISECONDS)
-                .healthCheck(req.build());
+                .healthCheck(req);
+    }
+
+    /** P16 只接通签名通道；P18 再开放管理端删除业务。 */
+    public OperationResult deleteDocument(DeleteDocumentRequest request) {
+        String trace = TraceId.normalizeOrNew(request.getTraceId());
+        var normalized = request.toBuilder().setTraceId(trace).build();
+        return withTrace(blockingStub, trace)
+                .withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.delete(normalized))
+                .withDeadlineAfter(unaryTimeoutMs, TimeUnit.MILLISECONDS)
+                .deleteDocument(normalized);
     }
 
     /**
@@ -175,8 +173,8 @@ public class RagServiceClient implements ChatStreamer {
     /**
      * 可取消的异步流（P09，SSE-4）。
      *
-     * <p>用 {@link Context.CancellableContext} 而不是裸 {@code ClientCall}：trace/未来
-     * HMAC 都在 stub 的 per-call 拦截器里，降级到 {@code newCall} 会把这层丢掉。
+     * <p>用 {@link Context.CancellableContext} 保留取消能力。trace 和
+     * HMAC 摘要通过 stub 按调用注入，签名由 Channel 统一完成。
      * 取消子 Context 会连带取消在其中发起的 RPC。
      *
      * <p><b>close() 也带取消语义</b>（等价于 {@code cancel(null)}），所以调用方只能在
@@ -216,11 +214,11 @@ public class RagServiceClient implements ChatStreamer {
 
     /**
      * Chat 的 trace 在消息体里。非法值会让「metadata 挂的号」和「业务字段的号」分叉，
-     * 所以先换成新号再发送；空值不动——服务端会统一生成一个并通过帧回显。
+     * 所以空值和非法值一律在签名前换成新号。
      */
     static ChatRequest withValidChatTrace(ChatRequest request) {
         String traceId = request.getTraceId();
-        if (traceId == null || traceId.isBlank() || TraceId.isValid(traceId)) {
+        if (TraceId.isValid(traceId)) {
             return request;
         }
         String replacement = TraceId.newId();
@@ -236,7 +234,7 @@ public class RagServiceClient implements ChatStreamer {
      * @param documentId 业务主键（Java 生成的 UUID），同时是 Python 落盘目录名
      * @param fileName   原始文件名，Python 据此选解析器并校验扩展名
      * @param meta       文档元数据，只在首帧携带
-     * @param sha256     整文件摘要（十六进制小写），只在最后一块携带
+     * @param sha256     整文件摘要（十六进制小写），在签名头和最后一块中各发送一次
      * @param traceId    全链路追踪号，可空
      * @param chunkBytes 单块大小，来自 {@code UPLOAD_CHUNK_BYTES}
      */
@@ -280,7 +278,12 @@ public class RagServiceClient implements ChatStreamer {
         AtomicReference<IngestResult> result = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
 
-        StreamObserver<DocumentChunk> requests = withTrace(asyncStub, spec.traceId())
+        String trace = TraceId.normalizeOrNew(spec.traceId());
+        Metadata headers = traceHeaders(trace);
+        headers.put(Metadata.Key.of("x-file-sha256", Metadata.ASCII_STRING_MARSHALLER), spec.sha256());
+        StreamObserver<DocumentChunk> requests = asyncStub
+                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
+                .withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.ingest(spec))
                 .withDeadlineAfter(ingestTimeoutMs, TimeUnit.MILLISECONDS)
                 .ingestDocument(new StreamObserver<>() {
                     @Override
@@ -301,7 +304,7 @@ public class RagServiceClient implements ChatStreamer {
                 });
 
         try {
-            sendChunks(spec, streamSupplier, requests);
+            sendChunks(spec, trace, streamSupplier, requests);
             if (onAllChunksSent != null) {
                 try {
                     onAllChunksSent.run();
@@ -355,7 +358,7 @@ public class RagServiceClient implements ChatStreamer {
      * 与文件大小无关。
      */
     private void sendChunks(
-            IngestSpec spec,
+            IngestSpec spec, String trace,
             InputStreamSupplier streamSupplier,
             StreamObserver<DocumentChunk> requests) throws IOException {
 
@@ -383,9 +386,7 @@ public class RagServiceClient implements ChatStreamer {
                         .setContent(ByteString.copyFrom(current, 0, Math.max(currentLen, 0)))
                         .setSeq(seq++)
                         .setIsLast(last);
-                if (spec.traceId() != null && !spec.traceId().isBlank()) {
-                    builder.setTraceId(spec.traceId());
-                }
+                builder.setTraceId(trace);
                 if (firstFrame) {
                     builder.setMeta(spec.meta());
                     firstFrame = false;

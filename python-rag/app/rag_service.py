@@ -381,6 +381,9 @@ class RagService(pb2_grpc.RagServiceServicer):
             await self._discard(state)
             raise
 
+        except grpc.aio.AbortError:
+            # 签名拦截器在后续帧拒绝请求时，保留已经设置的 gRPC 状态。
+            raise
         except Exception as exc:  # noqa: BLE001 - 收流本身异常（客户端断连/迭代器报错）
             await self._discard(state)
             logger.exception("ingest stream failed: %s", exc)
@@ -607,5 +610,5 @@ class RagService(pb2_grpc.RagServiceServicer):
     async def DeleteDocument(self, request, context) -> pb2.OperationResult:
         await context.abort(
             grpc.StatusCode.UNIMPLEMENTED,
-            "DeleteDocument 将在 P10 实现（当前为 P02 骨架）",
+            "DeleteDocument 已完成服务间认证，删除业务计划在 P18 实现",
         )

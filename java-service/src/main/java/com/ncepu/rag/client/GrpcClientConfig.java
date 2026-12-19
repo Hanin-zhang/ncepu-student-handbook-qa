@@ -41,7 +41,8 @@ public class GrpcClientConfig {
 
         NettyChannelBuilder builder = NettyChannelBuilder
                 .forAddress(rag.host(), rag.port())
-                .sslContext(sslContext);
+                .sslContext(sslContext)
+                .intercept(new HmacClientInterceptor(props.hmac()));
 
         String overrideAuthority = rag.tls().overrideAuthority();
         if (overrideAuthority != null && !overrideAuthority.isBlank()) {

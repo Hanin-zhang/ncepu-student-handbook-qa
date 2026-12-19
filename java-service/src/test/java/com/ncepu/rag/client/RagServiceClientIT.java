@@ -51,8 +51,6 @@ class RagServiceClientIT {
         context = new SpringApplicationBuilder(RagApplication.class)
                 .web(WebApplicationType.NONE)
                 .run(
-                        "--app.hmac.key-id=k1",
-                        "--app.hmac.secret=dummy-secret-for-it",
                         "--app.jwt.secret=0123456789abcdef0123456789abcdef",
                         "--app.cors.allowed-origins=http://localhost:5173",
                         "--app.rag.host=" + host,

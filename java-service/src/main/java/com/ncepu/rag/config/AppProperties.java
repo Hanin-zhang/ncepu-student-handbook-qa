@@ -40,9 +40,14 @@ public record AppProperties(
 
     /** 与 Python 侧共享的服务间认证参数（NFR-04）。 */
     public record Hmac(
+            @jakarta.validation.constraints.Pattern(regexp = "[A-Za-z0-9._-]{1,64}")
             @NotBlank(message = "缺少必填环境变量 HMAC_KEY_ID") String keyId,
             @NotBlank(message = "缺少必填环境变量 HMAC_SECRET") String secret,
             @Min(1) @Max(600) long clockSkewSeconds) {
+        @Override
+        public String toString() {
+            return "Hmac[keyId=" + keyId + ", secret=***, clockSkewSeconds=" + clockSkewSeconds + "]";
+        }
     }
 
     /** Python rag-service 的连接参数（单机基线 127.0.0.1，UD-08）。 */

@@ -1,9 +1,9 @@
-"""gRPC 服务端拦截器骨架（P02）：trace 透传 + 结构化日志。
+"""gRPC 服务端拦截器：trace 透传、结构化日志和 P16 强制认证。
 
 设计取舍：
 
-* **只做两件事**：从 metadata 取 ``x-request-id``（兼容 ``x-trace-id``，都没有就生成）、
-  记录一次调用的方法名/耗时/状态。HMAC 校验是 P13 的事，这里**不**假装做了鉴权。
+* **追踪日志**：从 metadata 取 ``x-request-id``（仅日志兼容 ``x-trace-id``）、
+  记录一次调用的方法名/耗时/状态。HmacInterceptor 单独处理认证。
 * **不改请求/响应内容**：拦截器只观察，不篡改，避免给后续阶段埋雷。
 * **trace_id 用 contextvar 传递**：不通过函数参数层层透传，业务代码用
   :func:`current_trace_id` 随取随用。
@@ -14,17 +14,22 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hmac
 import logging
+import re
 import time
 import uuid
 from typing import Any
 
 import grpc
 
+from app.common.hmac_auth import canonical, payload_digest, sign
+from app.common.nonce_cache import NonceCache
+
 logger = logging.getLogger("rag_service.grpc")
 
 # 契约名是 ``x-request-id``（03 §5.1 / T-22，P13 的 HMAC 签名也用它）；
-# ``x-trace-id`` 是 P02 的临时叫法，保留回落，避免旧脚本/直连调用失效。
+# 旧 trace 名只用于记录日志，不能替代签名所需的 x-request-id。
 TRACE_ID_KEY = "x-request-id"
 LEGACY_TRACE_ID_KEY = "x-trace-id"
 
@@ -50,6 +55,104 @@ def _metadata_to_dict(metadata: Any) -> dict[str, str]:
     return result
 
 
+class HmacInterceptor(grpc.aio.ServerInterceptor):
+    """在进入业务 handler 前验签。客户端流只预读首帧，后续仍按需消费。"""
+
+    def __init__(self, settings):
+        self._key_id = settings.hmac_key_id
+        self._secret = settings.hmac_secret
+        self._skew = settings.hmac_clock_skew_seconds
+        # 秒级时间戳两端都包含边界，额外保留一秒。
+        self._nonces = NonceCache(2 * self._skew + 1, settings.nonce_cache_max)
+
+    async def _headers(self, context, upload=False):
+        names = {"x-key-id", "x-request-id", "x-nonce", "x-timestamp", "x-signature"}
+        if upload:
+            names.add("x-file-sha256")
+        headers = {}
+        for key, value in context.invocation_metadata():
+            if key in names:
+                if key in headers:
+                    await context.abort(grpc.StatusCode.UNAUTHENTICATED, "duplicate auth header")
+                headers[key] = value
+        if headers.keys() != names:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing auth header")
+        if (headers["x-key-id"] != self._key_id
+                or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", headers["x-request-id"])
+                or not re.fullmatch(r"[0-9a-f]{32}", headers["x-nonce"])
+                or not re.fullmatch(r"[1-9][0-9]{0,11}", headers["x-timestamp"])
+                or not re.fullmatch(r"[0-9a-f]{64}", headers["x-signature"])
+                or (upload and not re.fullmatch(r"[0-9a-f]{64}", headers["x-file-sha256"]))):
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "invalid auth header")
+        return headers
+
+    async def _verify(self, method, request, headers, context):
+        timestamp, nonce = headers["x-timestamp"], headers["x-nonce"]
+        if abs(int(time.time()) - int(timestamp)) > self._skew:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "clock skew")
+        if request.trace_id != headers["x-request-id"]:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "trace mismatch")
+        digest = payload_digest(method, request, headers.get("x-file-sha256", ""))
+        expected = sign(self._secret, canonical(method, timestamp, nonce, request.trace_id, digest))
+        if not hmac.compare_digest(expected, headers["x-signature"]):
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "invalid signature")
+        try:
+            fresh = await self._nonces.consume(nonce)
+        except OverflowError:
+            logger.error("nonce cache full")
+            await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "nonce cache full")
+            return
+        if not fresh:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "replay")
+
+    async def intercept_service(self, continuation, handler_call_details):
+        handler = await continuation(handler_call_details)
+        if handler is None:
+            return None
+        method = handler_call_details.method.removeprefix("/")
+        codecs = dict(request_deserializer=handler.request_deserializer,
+                      response_serializer=handler.response_serializer)
+
+        async def unary(request, context):
+            await self._verify(method, request, await self._headers(context), context)
+            return await handler.unary_unary(request, context)
+
+        async def chat(request, context):
+            await self._verify(method, request, await self._headers(context), context)
+            async for frame in handler.unary_stream(request, context):
+                yield frame
+
+        async def upload(request_iterator, context):
+            headers = await self._headers(context, upload=True)
+            stream = aiter(request_iterator)
+            first = await anext(stream, None)
+            if first is None or not first.HasField("meta") or first.meta.size_bytes <= 0:
+                await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid upload declaration")
+            await self._verify(method, first, headers, context)
+
+            async def checked():
+                frame = first
+                while frame is not None:
+                    if (frame.trace_id != first.trace_id or frame.document_id != first.document_id
+                            or (frame.file_name and frame.file_name != first.file_name)
+                            or (frame is not first and frame.HasField("meta"))):
+                        await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "inconsistent upload frame")
+                    if frame.is_last and frame.sha256 != headers["x-file-sha256"]:
+                        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, "upload digest mismatch")
+                    yield frame
+                    frame = await anext(stream, None)
+
+            return await handler.stream_unary(checked(), context)
+
+        if handler.unary_unary:
+            return grpc.unary_unary_rpc_method_handler(unary, **codecs)
+        if handler.unary_stream:
+            return grpc.unary_stream_rpc_method_handler(chat, **codecs)
+        if handler.stream_unary:
+            return grpc.stream_unary_rpc_method_handler(upload, **codecs)
+        raise RuntimeError("unsupported RPC streaming mode")
+
+
 class TraceLogInterceptor(grpc.aio.ServerInterceptor):
     """入口拦截器：注入 trace_id，并记录每次调用的耗时与终态。"""
 
@@ -60,6 +163,8 @@ class TraceLogInterceptor(grpc.aio.ServerInterceptor):
             or metadata.get(LEGACY_TRACE_ID_KEY)
             or uuid.uuid4().hex
         )
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", trace_id):
+            trace_id = uuid.uuid4().hex
         method = handler_call_details.method or "<unknown>"
 
         token = _current_trace_id.set(trace_id)
