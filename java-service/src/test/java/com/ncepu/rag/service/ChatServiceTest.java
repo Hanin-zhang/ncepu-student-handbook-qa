@@ -72,7 +72,7 @@ class ChatServiceTest {
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(), auditService,
-                titleService);
+                titleService, mock(DailyQuotaService.class));
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
@@ -454,6 +454,6 @@ class ChatServiceTest {
                 new AppProperties.Chat(500, 10),
                 new AppProperties.Cors("http://localhost:5173"),
                 new AppProperties.Upload(1024 * 1024, "md,txt", 524288),
-                new AppProperties.RateLimit(true, 20, 10));
+                new AppProperties.DailyQuota(true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));
     }
 }

@@ -20,6 +20,8 @@ def _digest(fields) -> str:
 def payload_digest(method: str, request, file_sha256: str = "") -> str:
     if method == "rag.RagService/HealthCheck":
         return _digest([("deep", int(request.deep))])
+    if method == "rag.RagService/PreviewDocument":
+        return _digest([("document_id", request.document_id), ("original", int(request.original))])
     if method == "rag.RagService/DeleteDocument":
         return _digest([("document_id", request.document_id), ("operator_id", request.operator_id)])
     if method == "rag.RagService/IngestDocument":

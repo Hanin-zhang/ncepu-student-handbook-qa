@@ -27,7 +27,7 @@ from pathlib import Path
 # 这里仍按白名单校验：契约上要求 UUID，但 Python 不该假设调用方一定守规矩。
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-_ALLOWED_SUFFIXES = frozenset({".md", ".txt"})
+_ALLOWED_SUFFIXES = frozenset({".md", ".txt", ".pdf", ".docx"})
 
 _CHUNK_SIZE = 1 << 20  # 算摘要时每次读 1 MB，避免整文件进内存
 
@@ -46,7 +46,7 @@ def sha256_of_file(path: Path) -> str:
 
 
 def _safe_doc_id(doc_id: str) -> str:
-    if not doc_id or not _DOC_ID_RE.match(doc_id) or doc_id in {".", ".."}:
+    if not doc_id or not _DOC_ID_RE.fullmatch(doc_id) or doc_id.endswith("."):
         raise FileStoreError(f"非法的 document_id：{doc_id!r}（只允许字母数字 . _ -，长度 ≤64）")
     return doc_id
 
@@ -55,7 +55,7 @@ def _safe_suffix(file_name: str) -> str:
     suffix = Path(file_name).suffix.lower()
     if suffix not in _ALLOWED_SUFFIXES:
         raise FileStoreError(
-            f"不支持的文件扩展名：{file_name!r}（一期只支持 {' / '.join(sorted(_ALLOWED_SUFFIXES))}）"
+            f"不支持的文件扩展名：{file_name!r}（支持 {' / '.join(sorted(_ALLOWED_SUFFIXES))}）"
         )
     return suffix
 
@@ -112,6 +112,7 @@ class IncomingFile:
         self._fh = None  # 延迟到 begin() 打开，构造阶段不做 IO
         self._written = 0
         self._promoted = False
+        self.cleanup_failed = False
 
     # ------------------------------------------------------------- 上下文管理
     def __enter__(self) -> "IncomingFile":
@@ -205,16 +206,17 @@ class IncomingFile:
         try:
             self.part_path.unlink(missing_ok=True)
         except OSError:
-            pass
+            self.cleanup_failed = True
 
     def cleanup_final(self) -> None:
         """删除已经落盘的正式文件（入库处理失败时用），并把空目录一并清掉。"""
         try:
             if self._promoted:
+                (self.doc_dir / 'preview.json').unlink(missing_ok=True)
                 self.final_path.unlink(missing_ok=True)
                 self._promoted = False
         except OSError:
-            pass
+            self.cleanup_failed = True
         self._remove_dir_if_empty()
 
     def _remove_dir_if_empty(self) -> None:
@@ -228,10 +230,19 @@ class IncomingFile:
 def remove_document_dir(root: str | Path, doc_id: str) -> bool:
     """按 ``doc_id`` 删掉整份原文目录（P10 的删除链路复用），返回是否真的删了东西。"""
     doc_dir = Path(root) / _safe_doc_id(doc_id)
-    if not doc_dir.exists():
+    try:
+        doc_dir.lstat()
+    except FileNotFoundError:
         return False
+    # 不跟随目录链接，也不将权限错误误判为目录已不存在。
+    if doc_dir.is_symlink() or doc_dir.resolve().parent != Path(root).resolve():
+        raise FileStoreError("原文目录不在预期存储位置")
     shutil.rmtree(doc_dir, ignore_errors=False)
-    return True
+    try:
+        doc_dir.lstat()
+    except FileNotFoundError:
+        return True
+    raise FileStoreError("原文目录清理后仍存在")
 
 
 def iter_document_files(root: str | Path) -> Iterator[Path]:

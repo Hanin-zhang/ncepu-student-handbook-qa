@@ -33,6 +33,7 @@ service RagService {
   // 流式类型：Client Streaming
   // 【源：技术文档 §7.2、§8.1】【源：PRD FR-07】
   rpc IngestDocument(stream DocumentChunk) returns (IngestResult);
+  rpc PreviewDocument(PreviewRequest) returns (stream PreviewPart);
 
   // 删除文档：同时清理向量与原文件
   // 流式类型：Unary
@@ -199,7 +200,7 @@ message DocumentMeta {
   string source      = 3; // 来源说明
   string permission  = 4; // 权限标记，一期仅落库不参与过滤【UD-07】
   string uploader_id = 5; // 上传人，供审计
-  string mime_type   = 6; // text/markdown 或 text/plain
+  string mime_type   = 6; // 按文件扩展名填写标准 MIME
   int64  size_bytes  = 7; // 整文件字节数，供 Python 侧校验是否收全
 }
 
@@ -227,6 +228,13 @@ message ChunkBrief {
   int32  token_count     = 5; // 该块 Token 数，供分块参数调优
 }
 
+message PreviewRequest {
+  string document_id = 1;
+  bool original = 2;
+  string trace_id = 3;
+}
+message PreviewPart { bytes data = 1; }
+
 message IngestResult {
   bool      success     = 1; // 是否成功
   string    document_id = 2; // 回显
@@ -243,6 +251,7 @@ message IngestResult {
   // 管理后台的「分块预览」将无内容可显示（见 02 §6.2.7）。
   // 【设计裁决：S2 §7.2 未定义该字段，属对一期契约的补充，依据 02 §6.2.7 的用途反推】
   repeated ChunkBrief chunks = 8;
+  string parse_warning = 9;
 }
 
 // ===========================================================================

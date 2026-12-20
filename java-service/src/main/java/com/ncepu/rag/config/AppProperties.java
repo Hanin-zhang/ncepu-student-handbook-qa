@@ -11,6 +11,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 
 /**
  * 配置项脚手架（03 §9.1 的 Java 侧全量环境变量）。
@@ -36,7 +37,7 @@ public record AppProperties(
         @Valid @NotNull Chat chat,
         @Valid @NotNull Cors cors,
         @Valid @NotNull Upload upload,
-        @Valid @NotNull RateLimit rateLimit) {
+        @Valid @NotNull DailyQuota dailyQuota) {
 
     /** 与 Python 侧共享的服务间认证参数（NFR-04）。 */
     public record Hmac(
@@ -141,10 +142,11 @@ public record AppProperties(
             @Min(1) long chunkBytes) {
     }
 
-    /** 限流阈值（FR-42，建议值待确认 Q-14）。 */
-    public record RateLimit(
+    /** P17 每日提问次数。ZoneId 在启动绑定时校验。 */
+    public record DailyQuota(
             boolean enabled,
-            @Min(1) int chatPerMin,
-            @Min(1) int loginPerMin) {
+            @Min(1) int limit,
+            @NotNull ZoneId timezone,
+            boolean adminExempt) {
     }
 }

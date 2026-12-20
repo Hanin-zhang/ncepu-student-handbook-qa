@@ -53,8 +53,10 @@ class JwtServiceTest {
     @DisplayName("test_jwt_tampered：篡改签名后必须被拒绝")
     void tamperedTokenRejected() {
         String token = service(3600).issue(alice());
-        char last = token.charAt(token.length() - 1);
-        String tampered = token.substring(0, token.length() - 1) + (last == 'A' ? 'B' : 'A');
+        // 改签名首字符，确保解码后的签名字节发生变化，避免只改到 Base64URL 尾部填充位。
+        int start = token.lastIndexOf('.') + 1;
+        String tampered = token.substring(0, start) + (token.charAt(start) == 'A' ? 'B' : 'A')
+                + token.substring(start + 1);
 
         assertThatThrownBy(() -> service(3600).parse(tampered))
                 .isInstanceOf(JwtException.class);

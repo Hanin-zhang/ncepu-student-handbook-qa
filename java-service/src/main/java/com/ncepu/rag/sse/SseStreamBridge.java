@@ -87,6 +87,7 @@ public class SseStreamBridge {
     SseEmitter start(ChatContext ctx, SseSink customSink) {
         SseEmitter emitter = new SseEmitter(settings.sseTimeoutMs());
         AtomicBoolean closed = new AtomicBoolean(false);
+        AtomicBoolean timedOut = new AtomicBoolean(false);
         AtomicBoolean finished = new AtomicBoolean(false);
         AtomicBoolean doneSent = new AtomicBoolean(false);
         CountDownLatch terminal = new CountDownLatch(1);
@@ -102,6 +103,7 @@ public class SseStreamBridge {
         });
 
         emitter.onTimeout(() -> {
+            timedOut.set(true);
             closed.set(true);
             terminal.countDown();
             cancel(callRef, "sse timeout");
@@ -132,7 +134,7 @@ public class SseStreamBridge {
         }, settings.heartbeatMs(), settings.heartbeatMs(), TimeUnit.MILLISECONDS);
 
         sseExecutor.execute(() -> runStream(ctx, sender, closed, finished, doneSent,
-                terminal, callRef, heartbeat));
+                terminal, callRef, heartbeat, timedOut));
         return emitter;
     }
 
@@ -141,7 +143,7 @@ public class SseStreamBridge {
     private void runStream(ChatContext ctx, SseSender sender, AtomicBoolean closed,
                            AtomicBoolean finished, AtomicBoolean doneSent,
                            CountDownLatch terminal, AtomicReference<RagChatCall> callRef,
-                           ScheduledFuture<?> heartbeat) {
+                           ScheduledFuture<?> heartbeat, AtomicBoolean timedOut) {
 
         StringBuilder answer = new StringBuilder();
         List<Citation> citations = new ArrayList<>();
@@ -261,10 +263,13 @@ public class SseStreamBridge {
             // 否则会留下一条 content 为空、status=OK 的“成功”记录，P10 的日志会失真。
             if (closed.get() && error[0] == null && refusal[0] == null) {
                 error[0] = ErrorInfo.newBuilder()
-                        .setCode("CLIENT_DISCONNECTED")
-                        .setMessage("客户端在流结束前断开")
+                        .setCode(timedOut.get() ? "SSE_TIMEOUT" : "CLIENT_DISCONNECTED")
+                        .setMessage(timedOut.get() ? "SSE 响应超时" : "客户端在流结束前断开")
                         .build();
             }
+            // 在 HTTP 流结束前提交退次，客户端读到 EOF 后即可查询最新额度。
+            chatService.finish(ctx, new ChatOutcome(
+                    answer.toString(), citations, refusal[0], error[0]));
             sender.awaitDrainThenComplete();
             RagChatCall call = callRef.get();
             if (call != null) {
@@ -275,8 +280,6 @@ public class SseStreamBridge {
                     // 已关闭/已取消：无需再处理。
                 }
             }
-            chatService.finish(ctx, new ChatOutcome(
-                    answer.toString(), citations, refusal[0], error[0]));
         }
     }
 

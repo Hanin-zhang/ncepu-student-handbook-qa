@@ -95,7 +95,7 @@ class StructureAwareChunker:
         若整个节共用一条 `section_path`，就会出现"同一路径对应 20 个块、无法定位到具体条目"。
         分组后每块带上所在小节，路径才有区分度。
         """
-        self._carry_clause = ""  # 条款续接只在同一节内生效
+        self._carry_clause = sec.clause if sec.locator else ""  # 二进制文档已在解析阶段按条款划界
         out: list[Chunk] = []
         for subsection, blocks in self._group_by_subsection(sec.blocks):
             path = f"{sec.section_path} > {subsection}" if subsection else sec.section_path
@@ -167,7 +167,7 @@ class StructureAwareChunker:
                     version=meta.version,
                     source=meta.source,
                     permission=meta.permission,
-                    clause=self._clause_of(piece),
+                    clause=sec.clause if sec.locator else self._clause_of(piece),
                     chunk_index=start_index + offset,
                     text=text,
                     token_count=self.counter.count(text),

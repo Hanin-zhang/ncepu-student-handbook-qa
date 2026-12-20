@@ -27,10 +27,12 @@ public class ConfigSummaryLogger implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         log.info("配置校验通过: rag={}:{}, tlsEnabled={}, tlsCaPath={}, hmacKeyId={}, "
                         + "jwtExpireSeconds={}, sseTimeoutMs={}, sseHeartbeatMs={}, "
-                        + "uploadMaxBytes={}, uploadAllowedExt={}, ratelimitEnabled={}",
+                        + "uploadMaxBytes={}, uploadAllowedExt={}, dailyQuotaEnabled={}, "
+                        + "dailyQuotaLimit={}, timezone={}, adminExempt={}",
                 props.rag().host(), props.rag().port(), props.rag().tls().enabled(),
                 props.rag().tls().caPath(), props.hmac().keyId(),
                 props.jwt().expireSeconds(), props.sse().timeoutMs(), props.sse().heartbeatMs(),
-                props.upload().maxBytes(), props.upload().allowedExt(), props.rateLimit().enabled());
+                props.upload().maxBytes(), props.upload().allowedExt(), props.dailyQuota().enabled(),
+                props.dailyQuota().limit(), props.dailyQuota().timezone(), props.dailyQuota().adminExempt());
     }
 }

@@ -53,6 +53,7 @@ public class AuditService {
      * detail 只放状态、消息 id 与计数，不放问题/答案正文。
      */
     public static final String CHAT_FINISH_FAIL = "CHAT_FINISH_FAIL";
+    public static final String DOC_DELETE = "DOC_DELETE";
 
     private final AuditLogMapper mapper;
     private final ObjectMapper json;

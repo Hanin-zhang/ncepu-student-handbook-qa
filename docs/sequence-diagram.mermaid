@@ -114,19 +114,19 @@ sequenceDiagram
 
     U->>J: DELETE /api/admin/documents/id
     J->>J: 校验 ADMIN 角色 查 doc_document 存在且状态允许删除
-    J->>J: doc_document 状态置 DELETING
-    J->>P: gRPC DeleteDocument document_id 与 trace_id
-    P->>Q: 按 payload.doc_id 过滤删除全部点 wait 为 true
-    Q-->>P: 删除点数 affected
+    J->>J: 按主键和旧状态登记本次操作并置 DELETING
+    J->>P: gRPC DeleteDocument document_id operator_id trace_id
+    P->>Q: 按 doc_id 计数并清理向量 wait 为 true
+    Q-->>P: 再次计数确认无残留
     P->>FS: 删除 storage/documents/doc_id 目录
     FS-->>P: 删除结果
     alt 任一环节失败
         P-->>J: OperationResult success false 带 ErrorInfo
-        J->>J: 状态回退 FAILED 保留原因 供重试
+    J->>J: 按操作 ID 置 DELETE_FAILED 保留原因供手动重试
         J-->>U: 提示删除失败
     else 全部成功
         P-->>J: OperationResult success true affected_chunks
-        J->>J: doc_document 状态 DELETED 记录审计日志
+    J->>J: 事务内置 DELETED 并清除分块清单 提交后记审计
         J-->>U: 列表移除该文档
     end
 

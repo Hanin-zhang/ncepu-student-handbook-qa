@@ -122,15 +122,16 @@ def test_health_check_reports_service_identity(settings: Settings) -> None:
     assert list(response.dependencies) == []
 
 
-def test_unimplemented_rpcs_abort_with_unimplemented(settings: Settings) -> None:
-    """未实现的 RPC 必须返回 UNIMPLEMENTED，而不是假装成功。"""
+def test_delete_invalid_path_rejected_before_storage(settings: Settings) -> None:
+    """非法 ID 在接触向量或原文之前拒绝。"""
     import grpc
 
     service = RagService(settings)
 
     class _Ctx:
         async def abort(self, code, details=""):
+            assert code == grpc.StatusCode.INVALID_ARGUMENT
             raise grpc.aio.AbortError(code, details)
 
     with pytest.raises(grpc.aio.AbortError):
-        asyncio.run(service.DeleteDocument(pb2.DeleteDocumentRequest(document_id="d1"), _Ctx()))
+        asyncio.run(service.DeleteDocument(pb2.DeleteDocumentRequest(document_id="../bad"), _Ctx()))

@@ -135,13 +135,13 @@ public class DocumentService {
         }
 
         // ① 扩展名白名单：不通过时**不发任何 gRPC**，Python 全程收不到请求。
-        //    记录仍留在库里（PENDING → UNSUPPORTED），后台能查到"曾有人传过 .docx"。
+        //    记录仍留在库里（PENDING → UNSUPPORTED），后台能查到"曾有人传过 .doc"。
         if (!allowedExtensions().contains(extension)) {
             updateStatus(document, DocumentStatus.UNSUPPORTED,
-                    "暂不支持该格式，请转为 .md/.txt 后重试");
+                    "暂不支持该格式，请检查允许的文件类型");
             return new UploadResult(
                     ErrorCodes.DOC_UNSUPPORTED,
-                    "暂不支持该格式（" + extension + "），请转为 .md/.txt 后重试",
+                    "暂不支持该格式（" + extension + "），请检查允许的文件类型",
                     document.getId(),
                     DocumentStatus.UNSUPPORTED.name(),
                     0,
@@ -192,16 +192,26 @@ public class DocumentService {
             int code = ErrorCodes.fromGrpcStatus(exc.getStatus());
             log.warn("IngestDocument 失败 doc_id={} status={} code={}",
                     document.getId(), exc.getStatus().getCode(), code);
+            if (DocumentStatus.PROCESSING.name().equals(document.getStatus())
+                    && exc.getStatus().getCode() != io.grpc.Status.Code.FAILED_PRECONDITION) {
+                return cleanupFailed(document, "入库中断，资源清理未确认，请手动清理", effectiveTraceId);
+            }
             markFailed(document, "RAG 服务返回错误：" + exc.getStatus().getDescription());
             return failure(code, "文档入库失败：" + safeDescription(exc), document.getId(),
                     DocumentStatus.FAILED.name(), effectiveTraceId);
         } catch (RuntimeException exc) {
             log.error("IngestDocument 异常 doc_id={}", document.getId(), exc);
+            if (DocumentStatus.PROCESSING.name().equals(document.getStatus())) {
+                return cleanupFailed(document, "入库中断，资源清理未确认，请手动清理", effectiveTraceId);
+            }
             markFailed(document, "RAG 调用失败：" + exc.getMessage());
             return failure(ErrorCodes.DOC_INGEST_FAILED, "文档入库失败（RAG 调用异常）",
                     document.getId(), DocumentStatus.FAILED.name(), effectiveTraceId);
         }
 
+        if ("CLEANUP_FAILED".equals(result.getError().getCode())) {
+            return cleanupFailed(document, result.getMessage(), effectiveTraceId);
+        }
         if (!result.getSuccess()) {
             int code = mapIngestErrorCode(result.getError().getCode());
             String message = result.getMessage().isBlank()
@@ -216,13 +226,11 @@ public class DocumentService {
 
         // ② 清单自洽：chunks.size() 必须等于 chunk_count，否则宁可按失败处理，
         //    也不能出现「文档 SUCCESS 但清单缺行」的半成品。
-        if (result.getChunksCount() != result.getChunkCount()) {
+        if (result.getChunksCount() != result.getChunkCount() || result.getChunkCount() <= 0) {
             String message = "分块清单与 chunk_count 不一致："
                     + result.getChunksCount() + " != " + result.getChunkCount();
             log.error("{} doc_id={}", message, document.getId());
-            markFailed(document, message);
-            return failure(ErrorCodes.DOC_INGEST_FAILED, message, document.getId(),
-                    DocumentStatus.FAILED.name(), effectiveTraceId);
+            return compensate(document, message, effectiveTraceId);
         }
 
         for (ChunkBrief brief : result.getChunksList()) {
@@ -230,9 +238,7 @@ public class DocumentService {
                 String message = "分块清单存在空字段（section_path / qdrant_point_id）";
                 log.error("{} doc_id={} chunk_index={}", message, document.getId(),
                         brief.getChunkIndex());
-                markFailed(document, message);
-                return failure(ErrorCodes.DOC_INGEST_FAILED, message, document.getId(),
-                        DocumentStatus.FAILED.name(), effectiveTraceId);
+                return compensate(document, message, effectiveTraceId);
             }
         }
 
@@ -240,14 +246,19 @@ public class DocumentService {
             persistSuccess(document, result);
         } catch (RuntimeException exc) {
             log.error("落库成功状态失败 doc_id={}", document.getId(), exc);
-            markFailed(document, "保存入库结果失败：" + exc.getMessage());
-            return failure(ErrorCodes.DOC_INGEST_FAILED, "保存入库结果失败",
-                    document.getId(), DocumentStatus.FAILED.name(), effectiveTraceId);
+            // 提交结果不明时先确认状态，避免补偿误删已提交的文档。
+            DocDocument saved = documentMapper.selectById(document.getId());
+            if (saved != null && DocumentStatus.SUCCESS.name().equals(saved.getStatus())) {
+                return failure(ErrorCodes.DOC_INGEST_FAILED, "入库状态已变化，请刷新核对",
+                        document.getId(), saved.getStatus(), effectiveTraceId);
+            }
+            return compensate(document, "保存入库结果失败", effectiveTraceId);
         }
 
         return new UploadResult(
                 0,
-                "入库成功，共 " + result.getChunkCount() + " 个分块",
+                "入库成功，共 " + result.getChunkCount() + " 个分块"
+                        + (result.getParseWarning().isBlank() ? "" : "。注意：" + result.getParseWarning()),
                 document.getId(),
                 DocumentStatus.SUCCESS.name(),
                 result.getChunkCount(),
@@ -255,6 +266,28 @@ public class DocumentService {
     }
 
     // ------------------------------------------------------------------ 入库结果落库
+
+    private UploadResult cleanupFailed(DocDocument doc, String message, String trace) {
+        updateStatus(doc, DocumentStatus.CLEANUP_FAILED, truncate(message, 500));
+        return failure(ErrorCodes.DOC_INGEST_FAILED, message, doc.getId(), doc.getStatus(), trace);
+    }
+
+    // 每次上传独立 UUID。仅补偿本次上传，不触碰其他版本或同名文档。
+    private UploadResult compensate(DocDocument doc, String reason, String trace) {
+        boolean cleaned = false;
+        try {
+            var response = ragClient.deleteDocument(com.ncepu.rag.grpc.DeleteDocumentRequest.newBuilder()
+                    .setDocumentId(doc.getId()).setOperatorId(String.valueOf(doc.getUploaderId()))
+                    .setTraceId(trace).build());
+            cleaned = response != null && response.getSuccess() && !response.hasError()
+                    && trace.equals(response.getTraceId());
+        } catch (RuntimeException ex) {
+            log.warn("入库补偿失败 doc_id={} trace_id={}", doc.getId(), trace, ex);
+        }
+        if (!cleaned) return cleanupFailed(doc, reason + "，资源清理未确认，请手动清理", trace);
+        markFailed(doc, reason);
+        return failure(ErrorCodes.DOC_INGEST_FAILED, reason, doc.getId(), doc.getStatus(), trace);
+    }
 
     private void persistSuccess(DocDocument document, IngestResult result) {
         DocumentStatus current = DocumentStatus.parse(document.getStatus());
@@ -410,6 +443,8 @@ public class DocumentService {
         return switch (extension) {
             case "md" -> "text/markdown";
             case "txt" -> "text/plain";
+            case "pdf" -> "application/pdf";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
             default -> "application/octet-stream";
         };
     }

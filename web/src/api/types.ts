@@ -25,8 +25,10 @@ export const ErrorCode = {
   STATE_CONFLICT: 1006,
   DUPLICATE: 1007,
   QUESTION_TOO_LONG: 4001,
+  DAILY_QUOTA_EXHAUSTED: 4002,
   DOC_UNSUPPORTED: 2001,
-  DOC_INGEST_FAILED: 2002
+  DOC_INGEST_FAILED: 2002,
+  DOC_DELETE_FAILED: 2003
 } as const
 
 export interface LoginResp {
@@ -54,6 +56,14 @@ export interface ModelItem {
 export interface ModelList {
   defaultModel: string | null
   models: ModelItem[]
+}
+
+export interface DailyQuota {
+  enabled: boolean
+  dailyLimit: number
+  usedCount: number
+  remainingCount: number
+  resetAt: string | null
 }
 
 export interface SessionItem {
@@ -113,6 +123,12 @@ export interface DocumentItem {
   errorMessage: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface DocumentDeleteResult {
+  documentId: string
+  status: 'DELETED'
+  affectedChunks: number
 }
 
 export interface DocumentChunk {

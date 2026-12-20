@@ -24,9 +24,7 @@ import java.util.Locale;
  * <p>与 {@link DocumentService} 分开是刻意的：上传/入库是一条有状态、有事务边界的链路，
  * 而这里只有只读查询，混在一起会让上传流程更难读。
  *
- * <p>列表**默认不排除 DELETED**：一期还没有删除接口，但状态枚举里有它；
- * 显式传 {@code status=DELETED} 才能查到，默认展示「全部未删除」的语义会更符合后台直觉——
- * 这里采用后者的简化：全部返回，由前端按 status 过滤。若后续需要隐藏，改一行 eq 即可。
+ * <p>默认隐藏已删除文档，显式按 DELETED 筛选时保留只读记录。
  */
 @Service
 public class DocumentQueryService {
@@ -46,18 +44,15 @@ public class DocumentQueryService {
         validatePage(page, size);
         String normalized = normalizeStatus(status);
 
-        var query = Wrappers.<DocDocument>query();
-        if (normalized != null) {
-            query.eq("status", normalized);
-        }
-
+        var query = Wrappers.<DocDocument>query()
+                .ne(normalized == null, "status", DocumentStatus.DELETED.name())
+                .eq(normalized != null, "status", normalized);
         long total = documentMapper.selectCount(query);
         if (total == 0) {
             return new PageResult<>(List.of(), 0, page, size);
         }
 
-        List<DocDocument> rows = documentMapper.selectList(Wrappers.<DocDocument>query()
-                .eq(normalized != null, "status", normalized)
+        List<DocDocument> rows = documentMapper.selectList(query
                 .orderByDesc("created_at")
                 .orderByDesc("id")
                 .last("LIMIT " + size + " OFFSET " + (long) (page - 1) * size));

@@ -32,6 +32,16 @@ public class DocDocument {
     private Long uploaderId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private String deleteAttemptId;
+    private Long deletedBy;
+    private LocalDateTime deletedAt;
+
+    public String getDeleteAttemptId() { return deleteAttemptId; }
+    public void setDeleteAttemptId(String deleteAttemptId) { this.deleteAttemptId = deleteAttemptId; }
+    public Long getDeletedBy() { return deletedBy; }
+    public void setDeletedBy(Long deletedBy) { this.deletedBy = deletedBy; }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
 
     public String getId() {
         return id;

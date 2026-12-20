@@ -86,9 +86,22 @@ class HmacLocalIT {
                 assertThat(last.getFinished()).isTrue();
                 assertThat(last.getTraceId()).hasSize(32);
             }
-            var error = assertThrows(StatusRuntimeException.class, () -> client.deleteDocument(
-                    DeleteDocumentRequest.newBuilder().setDocumentId("p16-demo").setOperatorId("8").build()));
-            assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
+            var deletion = DeleteDocumentRequest.newBuilder().setDocumentId("p16-demo").setOperatorId("8").build();
+            var removed = client.deleteDocument(deletion);
+            assertThat(removed.getSuccess()).isTrue();
+            assertThat(removed.getAffectedChunks()).isEqualTo(result.getChunkCount());
+            var repeated = client.deleteDocument(deletion);
+            assertThat(repeated.getSuccess()).isTrue();
+            assertThat(repeated.getAffectedChunks()).isZero();
+            var after = client.chat(asyncRequest);
+            boolean finishedAfterDelete = false;
+            while (after.hasNext()) {
+                var frame = after.next();
+                assertThat(frame.hasError()).isFalse();
+                assertThat(frame.getCitationsCount()).isZero();
+                finishedAfterDelete = frame.getFinished();
+            }
+            assertThat(finishedAfterDelete).isTrue();
         } finally {
             channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         }

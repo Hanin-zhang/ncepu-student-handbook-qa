@@ -21,6 +21,7 @@ import com.ncepu.rag.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -66,6 +67,7 @@ public class ChatService {
     private static final int MAX_SNIPPET_LEN = 512;
     private static final String REFUSAL_PREFIX = "REFUSAL_REASON_";
 
+    private final DailyQuotaService quotaService;
     private final SessionService sessionService;
     private final ChatMessageMapper messageMapper;
     private final ChatCitationMapper citationMapper;
@@ -83,7 +85,9 @@ public class ChatService {
             TransactionTemplate transactionTemplate,
             AppProperties props,
             AuditService auditService,
-            com.ncepu.rag.title.TitleService titleService) {
+            com.ncepu.rag.title.TitleService titleService,
+            DailyQuotaService quotaService) {
+        this.quotaService = quotaService;
         this.sessionService = sessionService;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
@@ -154,7 +158,7 @@ public class ChatService {
 
         try {
             ChatContext chat = transactionTemplate.execute(status -> {
-                long assistantId = insertTurn(user.userId(), sessionId, question, finalTrace, modelId);
+                long assistantId = insertTurn(user, sessionId, question, finalTrace, modelId);
                 sessionService.touch(sessionId, question, titleMissing);
                 ChatRequest grpcRequest = buildRequest(
                         user, sessionId, question, finalTrace, modelId, snapshot, assistantId,
@@ -167,14 +171,19 @@ public class ChatService {
                 titleService.submit(sessionId, question);
             }
             return chat;
-        } catch (DuplicateKeyException exc) {
-            // 并发窗口：预检查时还不存在，插入时被另一条同 trace 请求抢先。
-            // 事务已回滚，重查后按终态处理；不要在这里再插一次。
-            log.warn("并发同 trace 落库冲突 trace={}，改为重查", finalTrace);
+        } catch (DuplicateKeyException | DailyQuotaExceededException | PessimisticLockingFailureException exc) {
+            // 上一请求可能刚拿到最后一次额度。回滚后重查，优先按同 trace 的结果回放或返回 409。
+            // 豁免用户不锁额度行，并发插入同一唯一键也可能触发 InnoDB 死锁。
             List<ChatMessage> rows = loadByTrace(finalTrace);
             ChatMessage concurrentAssistant = findRole(rows, ChatRole.ASSISTANT);
             ChatMessage concurrentUser = findRole(rows, ChatRole.USER);
             if (concurrentAssistant == null || concurrentUser == null) {
+                if (exc instanceof DailyQuotaExceededException exhausted) {
+                    throw exhausted;
+                }
+                if (exc instanceof PessimisticLockingFailureException) {
+                    throw new ChatException(ErrorCodes.STATE_CONFLICT, "并发请求冲突，请重试");
+                }
                 throw new ChatException(ErrorCodes.INTERNAL_ERROR, "并发写入问答记录失败，请重试");
             }
             if (!question.equals(nullToEmpty(concurrentUser.getContent()))) {
@@ -185,8 +194,11 @@ public class ChatService {
     }
 
     /** 先写 USER（OK），再写 ASSISTANT（PENDING），返回 ASSISTANT 的自增 id。 */
-    private long insertTurn(long userId, long sessionId, String question,
+    private long insertTurn(AuthUser user, long sessionId, String question,
                             String traceId, String modelId) {
+        long userId = user.userId();
+        // 固定写入顺序：先按账号锁定当天额度，再竞争消息唯一键。重复 trace 会回滚本次扣减。
+        var quotaDate = quotaService.reserve(user);
         ChatMessage userMessage = new ChatMessage();
         userMessage.setSessionId(sessionId);
         userMessage.setUserId(userId);
@@ -197,6 +209,7 @@ public class ChatService {
         messageMapper.insert(userMessage);
 
         ChatMessage assistant = new ChatMessage();
+        assistant.setQuotaDate(quotaDate);
         assistant.setSessionId(sessionId);
         assistant.setUserId(userId);
         assistant.setRole(ChatRole.ASSISTANT.name());
@@ -213,6 +226,9 @@ public class ChatService {
 
     private ChatContext replayOrConflict(AuthUser user, ChatSession session, String question,
                                          String modelId, String traceId, ChatMessage assistant) {
+        if (!user.userId().equals(assistant.getUserId()) || !session.getId().equals(assistant.getSessionId())) {
+            throw new ChatException(ErrorCodes.STATE_CONFLICT, "trace 已被其他会话占用，请更换后重试");
+        }
         ChatMessageStatus status = parseStatus(assistant.getStatus());
         switch (status) {
             case PENDING -> throw new ChatException(ErrorCodes.STATE_CONFLICT,
@@ -339,6 +355,9 @@ public class ChatService {
                     log.debug("消息已被收尾或不存在，跳过 message_id={} trace_id={}",
                             ctx.assistantMessageId(), ctx.traceId());
                     return;
+                }
+                if (status == ChatMessageStatus.ERROR && !"CLIENT_DISCONNECTED".equals(outcome.error().getCode())) {
+                    quotaService.refund(ctx.assistantMessageId());
                 }
                 if (status == ChatMessageStatus.OK && !outcome.citations().isEmpty()) {
                     citationMapper.insert(toCitationRows(ctx.assistantMessageId(), outcome.citations()));

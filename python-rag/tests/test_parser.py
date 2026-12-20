@@ -71,13 +71,13 @@ def test_parser_empty_doc() -> None:
 
 
 def test_parser_unsupported_ext() -> None:
-    """⑤ 注册表对 .pdf/.docx 抛 UnsupportedFormatError（NFR-14 的分发能力）。
+    """⑤ 注册表对未支持格式 抛 UnsupportedFormatError（NFR-14 的分发能力）。
 
-    这条与「HTTP 侧前置拒绝」是两条独立路径：上传 .pdf 由 Java 按扩展名白名单
+    这条与「HTTP 侧前置拒绝」是两条独立路径：上传 .doc 由 Java 按扩展名白名单
     直接拦下（P05 验收），Python 根本收不到请求；这里验证的是解析器注册表本身。
     """
     registry = ParserRegistry()
-    for name in ("a.pdf", "b.docx", "c.markdown", "d"):
+    for name in ("a.xls", "b.doc", "c.markdown", "d"):
         with pytest.raises(UnsupportedFormatError):
             registry.parse(b"whatever", name)
     # 支持的两种能正常解析

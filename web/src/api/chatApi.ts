@@ -1,5 +1,7 @@
 import { request, requestVoid } from './client'
-import type { MessageItem, PageResult, SessionItem, SessionMemoryResp, SessionTitleResp } from './types'
+import type { DailyQuota, MessageItem, PageResult, SessionItem, SessionMemoryResp, SessionTitleResp } from './types'
+
+export const getDailyQuota = () => request<DailyQuota>('/api/chat/quota')
 
 export const listSessions = (page = 1, size = 50) =>
   request<PageResult<SessionItem>>('/api/sessions', { query: { page, size } })

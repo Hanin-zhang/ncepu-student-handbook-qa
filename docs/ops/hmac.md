@@ -1,6 +1,6 @@
 # P16 服务间认证与本地联调
 
-Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。四个 RPC 共用同一套认证，包含健康检查。网页、SSE 和 JWT 接口保持原样。P16 只完成 `DeleteDocument` 的认证，业务仍返回 `UNIMPLEMENTED`，由 P18 实现。
+Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。五个 RPC 共用同一套认证，包含健康检查。网页、SSE 和 JWT 接口保持原样。P18 已接入 [文档删除与手动重试](../P18-实现说明.md)。
 
 ## 配置和兼容性
 
@@ -27,6 +27,7 @@ Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。四个 RPC 共
 | RPC | 摘要字段顺序 |
 |---|---|
 | HealthCheck | `deep` |
+| PreviewDocument | `document_id, original`（原始 PDF 为 1，解析快照为 0） |
 | DeleteDocument | `document_id, operator_id` |
 | IngestDocument | `document_id, file_name, size_bytes, sha256, title, version, source, permission, uploader_id, mime_type` |
 | Chat | `user_id, session_id, model_id, question, banned_words_version, banned_words_digest, memory_enabled, history_count`，逐轮 `role, content`，`roles_count`，逐项 `user_role`，`has_retrieval`。存在检索选项时追加 `top_k, score_threshold, mode` |
@@ -73,4 +74,4 @@ mvn -f java-service/pom.xml test
 python scripts/verify_p16.py
 ```
 
-[联调脚本](../../scripts/verify_p16.py) 只监听本机随机端口，使用临时证书、一次性密钥、内存 Qdrant 和固定的 Embedding / LLM 响应。脚本运行签名健康检查、跨语言固定样例、多帧上传、200 次连续问答、可取消异步入口、删除认证和错误凭据测试。无需启动 MySQL，也不访问线上项目。真实模型效果和整站浏览器流程不属于该脚本的验证范围。
+[联调脚本](../../scripts/verify_p16.py) 只监听本机随机端口，使用临时证书、一次性密钥、内存 Qdrant 和固定的 Embedding / LLM 响应。脚本运行签名健康检查、跨语言固定样例、多帧上传、200 次连续问答、可取消异步入口、签名删除、重复删除、删除后检索和错误凭据测试。无需启动 MySQL，也不访问线上项目。真实模型效果和整站浏览器流程不属于该脚本的验证范围。

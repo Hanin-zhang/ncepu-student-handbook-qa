@@ -1,11 +1,14 @@
 package com.ncepu.rag.controller;
 
+import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.dto.DailyQuotaView;
 import com.ncepu.rag.dto.ChatReq;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.ChatContext;
 import com.ncepu.rag.service.ChatService;
+import com.ncepu.rag.service.DailyQuotaService;
 import com.ncepu.rag.sse.SseStreamBridge;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -13,6 +16,7 @@ import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,9 +41,18 @@ public class ChatController {
     private final ChatService chatService;
     private final SseStreamBridge sseStreamBridge;
 
-    public ChatController(ChatService chatService, SseStreamBridge sseStreamBridge) {
+    private final DailyQuotaService quotaService;
+
+    public ChatController(ChatService chatService, SseStreamBridge sseStreamBridge,
+                          DailyQuotaService quotaService) {
+        this.quotaService = quotaService;
         this.chatService = chatService;
         this.sseStreamBridge = sseStreamBridge;
+    }
+
+    @GetMapping("/api/chat/quota")
+    public ApiResponse<DailyQuotaView> quota(HttpServletRequest request) {
+        return ApiResponse.ok(quotaService.current(CurrentUser.require()), TraceId.fromRequest(request));
     }
 
     @PostMapping("/api/chat")

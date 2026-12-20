@@ -25,7 +25,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
  * <p>作用域限定在 {@link AdminDocumentController}，避免和 P08 的全局
  * {@code GlobalExceptionHandler} 抢同一批异常。
  */
-@RestControllerAdvice(assignableTypes = AdminDocumentController.class)
+@RestControllerAdvice(assignableTypes = {AdminDocumentController.class, AdminPreviewController.class})
 public class AdminDocumentExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
@@ -34,9 +34,11 @@ public class AdminDocumentExceptionHandler {
     @ExceptionHandler(ChatException.class)
     public ResponseEntity<ApiResponse<Void>> handleChat(ChatException exc,
                                                         HttpServletRequest request) {
+        String trace = request.getAttribute(TraceId.class.getName()) instanceof String value
+                ? value : TraceId.fromRequest(request);
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(exc.getCode()))
-                .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), TraceId.fromRequest(request)));
+                .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), trace));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -70,7 +72,7 @@ public class AdminDocumentExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exc,
                                                               HttpServletRequest request) {
-        log.error("文档上传接口未捕获异常", exc);
+        log.error("文档接口未捕获异常", exc);
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(ErrorCodes.INTERNAL_ERROR))
                 .body(ApiResponse.fail(
