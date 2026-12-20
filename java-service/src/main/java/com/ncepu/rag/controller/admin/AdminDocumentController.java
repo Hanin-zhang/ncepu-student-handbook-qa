@@ -75,12 +75,16 @@ public class AdminDocumentController {
      */
     @PostMapping(consumes = "multipart/form-data")
     public ResponseEntity<ApiResponse<UploadResult>> upload(
+            org.springframework.web.multipart.MultipartHttpServletRequest multipart,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "version", required = false) String version,
             @RequestParam(value = "source", required = false) String source,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
 
+        if (multipart.getMultiFileMap().values().stream().mapToInt(java.util.List::size).sum() != 1) {
+            throw new com.ncepu.rag.service.ChatException(ErrorCodes.PARAM_INVALID, "每次只允许上传一个文件");
+        }
         // 上传人只能来自 JWT（P08）：请求头可伪造，用它写 uploader_id 会让审计失真。
         long uploaderId = CurrentUser.require().userId();
 

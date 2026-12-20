@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue'
 import DocumentDeleteDialog from '@/components/DocumentDeleteDialog.vue'
 import PaginationBar from '@/components/PaginationBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -9,11 +9,14 @@ import { usePaged } from '@/utils/usePaged'
 import { formatBytes, formatTime } from '@/utils/format'
 import type { DocumentDeleteResult, DocumentDetail, DocumentItem, PageResult } from '@/api/types'
 
+const DocumentPreview = defineAsyncComponent(() => import('@/components/DocumentPreview.vue'))
+const preview = ref<DocumentItem | null>(null)
+const dragging = ref(false)
 const MAX_BYTES = 10 * 1024 * 1024
-const ALLOWED_EXT = ['md', 'txt']
+const ALLOWED_EXT = ['md', 'txt', 'pdf', 'docx']
 const LABELS: Record<string, string> = {
   PENDING: '待处理', UPLOADING: '上传中', PROCESSING: '入库中', SUCCESS: '已入库',
-  FAILED: '入库失败', DELETING: '删除中', DELETE_FAILED: '删除失败', DELETED: '已删除', UNSUPPORTED: '格式不支持'
+  CLEANUP_FAILED: '清理待确认', FAILED: '入库失败', DELETING: '删除中', DELETE_FAILED: '删除失败', DELETED: '已删除', UNSUPPORTED: '格式不支持'
 }
 
 const paged = usePaged<DocumentItem>()
@@ -30,7 +33,7 @@ const detailErr = ref<string | null>(null)
 
 const STATUS_TAG: Record<string, string> = {
   SUCCESS: 'ok',
-  FAILED: 'err',
+  CLEANUP_FAILED: 'err', FAILED: 'err',
   UNSUPPORTED: 'warn',
   PROCESSING: 'brand',
   UPLOADING: 'brand',
@@ -126,15 +129,26 @@ function pickFile() {
 
 async function onFileChosen(e: Event) {
   const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files || [])
   input.value = ''
-  if (!file) return
+  await uploadFiles(files)
+}
+
+async function uploadFiles(files: File[]) {
+  dragging.value = false
+  if (uploading.value || files.length === 0) return
+  if (files.length !== 1) {
+    uploadMsg.value = null
+    uploadErr.value = '请每次只上传一份文档'
+    return
+  }
+  const file = files[0]
 
   uploadMsg.value = null
   uploadErr.value = null
   const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
   if (!ALLOWED_EXT.includes(ext)) {
-    uploadErr.value = `暂不支持 .${ext}，请转为 .md / .txt`
+    uploadErr.value = `暂不支持 .${ext}，请选择 PDF、DOCX、MD 或 TXT`
     return
   }
   if (file.size > MAX_BYTES) {
@@ -161,6 +175,7 @@ async function onFileChosen(e: Event) {
     await load()
   } catch (err) {
     uploadErr.value = err instanceof ApiError ? err.message : '上传失败'
+    await load()
   } finally {
     uploading.value = false
   }
@@ -217,11 +232,19 @@ onUnmounted(() => {
           <input v-model="form.source" placeholder="可选" />
         </label>
       </div>
-      <div class="upload-action">
+      <div class="upload-action" :class="{ dragging }" @dragover.prevent="dragging = true"
+           @dragleave.self="dragging = false" @drop.prevent="uploadFiles(Array.from($event.dataTransfer?.files || []))">
+        <svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 12V6a2 2 0 012-2h12l8 8v14a2 2 0 01-2 2H7a2 2 0 01-2-2V12M19 4v8h8M11 19l5-5 5 5m-5-5v10"/>
+        </svg>
+        <div class="drop-copy">
+          <strong>{{ dragging ? '松开以上传文件' : '拖入一份文档，或选择文件上传' }}</strong>
+          <span>PDF · DOCX · MD · TXT　每份 ≤ 10 MB，暂不支持扫描件或混合扫描文档</span>
+        </div>
         <button class="primary" :disabled="uploading" @click="pickFile">
-          {{ uploading ? '上传中…' : '选择文件上传（.md / .txt，≤10MB）' }}
+          {{ uploading ? '正在上传与解析…' : '选择文件上传' }}
         </button>
-        <input ref="fileInput" type="file" accept=".md,.txt" hidden @change="onFileChosen" />
+        <input ref="fileInput" type="file" accept=".md,.txt,.pdf,.docx" hidden @change="onFileChosen" />
       </div>
       <div v-if="uploadMsg" class="upload-ok">{{ uploadMsg }}</div>
       <div v-if="uploadErr" class="upload-err">{{ uploadErr }}</div>
@@ -244,7 +267,7 @@ onUnmounted(() => {
       <EmptyState
         v-if="!paged.items.value.length && !paged.loading.value"
         :text="status ? '没有符合条件的文档' : '还没有文档'"
-        :hint="status ? '试试其他状态' : '用上方的上传区传一份 .md / .txt 试试'"
+        :hint="status ? '试试其他状态' : '可上传 PDF、DOCX、MD 或 TXT 文档'"
       />
       <div v-else class="table-scroll">
         <table class="records">
@@ -272,12 +295,14 @@ onUnmounted(() => {
               <td data-label="创建时间" class="nowrap">{{ formatTime(d.createdAt) }}</td>
               <td data-label="操作" class="nowrap col-actions">
                 <button class="ghost" :disabled="deleting.has(d.docId)" @click="openDetail(d.docId)">详情</button>
-                <button v-if="['SUCCESS', 'DELETE_FAILED'].includes(d.status)" class="ghost remove"
+                <button v-if="d.status === 'SUCCESS' && /\.(pdf|docx)$/i.test(d.fileName)"
+                        class="ghost" :disabled="deleting.has(d.docId)" @click="preview = d">对照预览</button>
+                <button v-if="['SUCCESS', 'DELETE_FAILED', 'CLEANUP_FAILED'].includes(d.status)" class="ghost remove"
                         :disabled="deleting.has(d.docId)" @click="selected = d">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 6h18m-12 0V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
                   </svg>
-                  {{ deleting.has(d.docId) ? '删除中' : d.status === 'DELETE_FAILED' ? '重新删除' : '删除' }}
+                  {{ deleting.has(d.docId) ? '删除中' : d.status === 'CLEANUP_FAILED' ? '手动清理' : d.status === 'DELETE_FAILED' ? '重新删除' : '删除' }}
                 </button>
               </td>
             </tr>
@@ -295,6 +320,7 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <DocumentPreview v-if="preview" :doc="preview" @close="preview = null" />
     <DocumentDeleteDialog v-if="selected" :document="selected" @cancel="selected = null" @confirm="confirmDelete" />
     <TransitionGroup name="notice" tag="div" class="notices" aria-live="polite">
       <div v-for="n in notices" :key="n.id" class="notice" :class="{ failed: n.failed }">
@@ -387,7 +413,15 @@ onUnmounted(() => {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: var(--s-3);
 }
-.upload-action { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.upload-action {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: var(--s-3);
+  background: #f5f8f3; color: var(--moss); border: 1px dashed #adc0ac; border-radius: 12px;
+  padding: 16px 20px; transition: background-color .2s, border-color .2s;
+}
+.upload-action.dragging { background: #e3efde; border-color: var(--moss); }
+.drop-copy { display: grid; flex: 1 1 230px; gap: 4px; pointer-events: none; }
+.drop-copy strong { font-size: var(--fs-14); }
+.drop-copy span { font-size: var(--fs-12); color: var(--ink-2); }
 .upload-ok { margin-top: var(--s-2); color: var(--ok); font-size: var(--fs-13); }
 .upload-err { margin-top: var(--s-2); color: var(--danger); font-size: var(--fs-13); }
 

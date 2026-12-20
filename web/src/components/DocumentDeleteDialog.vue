@@ -5,6 +5,7 @@ import type { DocumentItem } from '@/api/types'
 const props = defineProps<{ document: DocumentItem }>()
 const emit = defineEmits<{ cancel: []; confirm: [] }>()
 const modal = ref<HTMLDialogElement | null>(null)
+const cleanup = props.document.status === 'CLEANUP_FAILED'
 const retry = props.document.status === 'DELETE_FAILED'
 
 onMounted(() => modal.value?.showModal())
@@ -25,19 +26,19 @@ function close(confirm: boolean) {
           <path d="M3 6h18m-12 0V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
         </svg>
       </span>
-      <h2 id="delete-title">{{ retry ? '重新删除这份文档？' : '删除这份文档？' }}</h2>
+      <h2 id="delete-title">{{ cleanup ? '清理未完成的入库资源？' : retry ? '重新删除这份文档？' : '删除这份文档？' }}</h2>
     </div>
     <div class="file">
       <strong>{{ document.fileName }}</strong>
       <span>版本 {{ document.version }}<i />{{ document.chunkCount ?? 0 }} 个分块</span>
     </div>
-    <p v-if="retry" class="reason">{{ document.errorMessage || '上次删除未完成，将继续清理剩余数据。' }}</p>
+    <p v-if="retry || cleanup" class="reason">{{ document.errorMessage || '上次删除未完成，将继续清理剩余数据。' }}</p>
     <p id="delete-warning">
       原文件和检索向量将被永久清除，<b>无法恢复</b>。<br />历史问答及引用会保留。
     </p>
     <footer>
       <button autofocus @click="close(false)">取消</button>
-      <button class="confirm-delete" @click="close(true)">{{ retry ? '确认重新删除' : '确认删除' }}</button>
+      <button class="confirm-delete" @click="close(true)">{{ cleanup ? '确认清理' : retry ? '确认重新删除' : '确认删除' }}</button>
     </footer>
   </dialog>
 </template>

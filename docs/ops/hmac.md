@@ -1,6 +1,6 @@
 # P16 服务间认证与本地联调
 
-Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。四个 RPC 共用同一套认证，包含健康检查。网页、SSE 和 JWT 接口保持原样。P18 已接入 [文档删除与手动重试](../P18-实现说明.md)。
+Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。五个 RPC 共用同一套认证，包含健康检查。网页、SSE 和 JWT 接口保持原样。P18 已接入 [文档删除与手动重试](../P18-实现说明.md)。
 
 ## 配置和兼容性
 
@@ -27,6 +27,7 @@ Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。四个 RPC 共
 | RPC | 摘要字段顺序 |
 |---|---|
 | HealthCheck | `deep` |
+| PreviewDocument | `document_id, original`（原始 PDF 为 1，解析快照为 0） |
 | DeleteDocument | `document_id, operator_id` |
 | IngestDocument | `document_id, file_name, size_bytes, sha256, title, version, source, permission, uploader_id, mime_type` |
 | Chat | `user_id, session_id, model_id, question, banned_words_version, banned_words_digest, memory_enabled, history_count`，逐轮 `role, content`，`roles_count`，逐项 `user_role`，`has_retrieval`。存在检索选项时追加 `top_k, score_threshold, mode` |

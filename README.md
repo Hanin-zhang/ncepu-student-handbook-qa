@@ -181,7 +181,7 @@ sequenceDiagram
     J->>D: 建记录，状态 PENDING 到 UPLOADING
     J->>P: gRPC IngestDocument（分块流式）
     P->>P: 边收边写盘，校验 sha256 与 seq
-    P->>P: 解析 Markdown，按章节分块
+    P->>P: 按格式解析文档，按章节和条款分块
     P->>L: 批量向量化
     L-->>P: 向量
     P->>Q: 向量化成功后删旧点，再写入新点
@@ -327,6 +327,8 @@ P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/d
 
 P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p18_document_delete.sql)。迁移脚本会自动发现它。本机 MySQL 操作及异常恢复见 [P18 实现说明](docs/P18-实现说明.md)。
 
+P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_document_preview.sql)，更新 Python 和 Web 依赖并重新生成协议桩。旧环境检查 `UPLOAD_ALLOWED_EXT=md,txt,pdf,docx`。详见 [P19 实现说明](docs/P19-实现说明.md)。
+
 **3. 导入手册并验证**
 
 1. 用管理员账号进入[文档管理](http://127.0.0.1:5173/admin/documents)，上传 [学生手册.md](学生手册.md)；
@@ -350,7 +352,7 @@ P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p
 | `AVATAR_STORAGE` | `local` | 切 `oss` 时读取 `OSS_*` 配置 |
 | `TITLE_ENABLED` | `true` | 会话标题自动生成；失败自动降级为规则截断 |
 | `RETRIEVAL_MIN_SCORE` | `0` | `<=0` 视为关闭分数阈值 |
-| `UPLOAD_ALLOWED_EXT` | `md,txt` | 扩展名白名单；不在名单内的文件不会发出 gRPC 调用 |
+| `UPLOAD_ALLOWED_EXT` | `md,txt,pdf,docx` | 扩展名白名单；不在名单内的文件不会发出 gRPC 调用 |
 
 ### 变量清单
 
@@ -504,7 +506,7 @@ P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p
 
 | 项 | 说明 |
 | --- | --- |
-| 文档格式 | 一期仅支持 Markdown / TXT；PDF、DOCX 上传会前置拒绝 |
+| 文档格式 | 每次一份 Markdown、TXT、文本型 PDF 或 DOCX，拒绝扫描和混合扫描件 |
 | 检索策略 | 仅向量检索；BM25、RRF、Reranker 为二期（`RETRIEVAL_MODE_HYBRID` 已在契约中预留） |
 | 权限模型 | 无文档级 ACL 过滤；`query_filter` 恒为 `None` 并有回归测试锁定 |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
@@ -514,7 +516,7 @@ P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p
 
 ### 建议的下一步
 
-1. P19 增加 PDF 和 DOCX 在线解析。
+1. P20 评测向量检索基线并接入 BM25 和 RRF。
 2. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。

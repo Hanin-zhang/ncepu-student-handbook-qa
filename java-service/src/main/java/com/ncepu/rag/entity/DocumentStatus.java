@@ -23,6 +23,7 @@ public enum DocumentStatus {
     FAILED,
     DELETING,
     DELETE_FAILED,
+    CLEANUP_FAILED,
     DELETED,
     UNSUPPORTED;
 
@@ -32,10 +33,11 @@ public enum DocumentStatus {
         Map<DocumentStatus, Set<DocumentStatus>> allowed = new EnumMap<>(DocumentStatus.class);
 
         allowed.put(PENDING, EnumSet.of(UPLOADING, UNSUPPORTED));
-        allowed.put(UPLOADING, EnumSet.of(PROCESSING, FAILED));
-        allowed.put(PROCESSING, EnumSet.of(SUCCESS, FAILED));
+        allowed.put(UPLOADING, EnumSet.of(PROCESSING, FAILED, CLEANUP_FAILED));
+        allowed.put(PROCESSING, EnumSet.of(SUCCESS, FAILED, CLEANUP_FAILED));
         allowed.put(SUCCESS, EnumSet.of(DELETING));
         allowed.put(DELETING, EnumSet.of(DELETED, DELETE_FAILED));
+        allowed.put(CLEANUP_FAILED, EnumSet.of(DELETING));
         allowed.put(DELETE_FAILED, EnumSet.of(DELETING));
         allowed.put(FAILED, EnumSet.of(UPLOADING));
         allowed.put(DELETED, EnumSet.noneOf(DocumentStatus.class));

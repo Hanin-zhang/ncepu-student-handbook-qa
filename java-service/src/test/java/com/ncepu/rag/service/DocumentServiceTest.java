@@ -72,10 +72,10 @@ class DocumentServiceTest {
     }
 
     @Test
-    @DisplayName("test_document_ext_whitelist: .docx 置 UNSUPPORTED 且不发 gRPC")
+    @DisplayName("test_document_ext_whitelist: .doc 置 UNSUPPORTED 且不发 gRPC")
     void unsupportedExtensionNeverCallsGrpc() {
         MockMultipartFile file = new MockMultipartFile(
-                "file", "handbook.docx", "application/octet-stream", "docx".getBytes());
+                "file", "handbook.doc", "application/octet-stream", "docx".getBytes());
 
         UploadResult result = service.upload(file, null, null, null, 0L, null);
 
@@ -212,6 +212,46 @@ class DocumentServiceTest {
         verify(documentMapper, never()).insert(any(DocDocument.class));
     }
 
+    @Test
+    void officeUploadsCarryStandardMime() {
+        for (String ext : List.of("pdf", "docx")) {
+            String mime = ext.equals("pdf") ? "application/pdf"
+                    : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            doAnswer(call -> {
+                RagServiceClient.IngestSpec spec = call.getArgument(0);
+                assertThat(spec.meta().getMimeType()).isEqualTo(mime);
+                return successResult(2);
+            }).when(ragClient).ingestDocument(any(), any(), any());
+            var file = new MockMultipartFile("file", "sample." + ext, "application/octet-stream", new byte[]{1,2});
+            assertThat(service.upload(file, null, null, null, 3L, null).status()).isEqualTo("SUCCESS");
+        }
+    }
+
+    @Test
+    void failureAfterVectorWriteCompensatesOnce() {
+        when(ragClient.ingestDocument(any(), any(), any())).thenReturn(successResult(1));
+        when(chunkMetaMapper.upsertBatch(any())).thenThrow(new IllegalStateException("模拟分块写入失败"));
+        when(ragClient.deleteDocument(any())).thenReturn(com.ncepu.rag.grpc.OperationResult.newBuilder()
+                .setSuccess(true).setTraceId("test-p19").build());
+        var file = new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[]{1});
+        UploadResult result = service.upload(file, null, null, null, 3L, "test-p19");
+        assertThat(result.status()).isEqualTo("FAILED");
+        verify(ragClient).deleteDocument(org.mockito.ArgumentMatchers.argThat(req ->
+                req.getDocumentId().equals(result.docId()) && req.getOperatorId().equals("3")));
+    }
+
+    @Test
+    void failedCompensationRequiresManualCleanup() {
+        when(ragClient.ingestDocument(any(), any(), any())).thenReturn(
+                successResult(1).toBuilder().setChunkCount(0).build());
+        when(ragClient.deleteDocument(any())).thenThrow(Status.UNAVAILABLE.asRuntimeException());
+        var file = new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[]{1});
+        var result = service.upload(file, null, null, null, 3L, "test-p19");
+        assertThat(result.status()).isEqualTo("CLEANUP_FAILED");
+        assertThat(result.code()).isNotZero();
+        verify(ragClient).deleteDocument(any());
+    }
+
     private static IngestResult successResult(int ignoredSize) {
         return IngestResult.newBuilder()
                 .setSuccess(true)
@@ -245,7 +285,7 @@ class DocumentServiceTest {
                 new AppProperties.Sse(180_000, 15_000),
                 new AppProperties.Chat(500, 10),
                 new AppProperties.Cors("http://localhost:5173"),
-                new AppProperties.Upload(1024 * 1024, "md,txt", 524_288),
+                new AppProperties.Upload(1024 * 1024, "md,txt,pdf,docx", 524_288),
                 new AppProperties.DailyQuota(true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));
     }
 }

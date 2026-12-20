@@ -40,7 +40,7 @@ _KIND_BY_TOKEN = {
 
 
 class UnsupportedFormatError(ValueError):
-    """该扩展名没有可用解析器（一期只支持 .md/.txt）。"""
+    """该扩展名没有可用解析器。"""
 
 
 class EmptyDocumentError(ValueError):
@@ -68,6 +68,8 @@ class Section:
     section_path: str
     clause: str
     blocks: list[Block] = field(default_factory=list)
+    page: int = 0
+    locator: str = ''
 
     @property
     def text(self) -> str:
@@ -79,6 +81,9 @@ class ParsedDocument:
     file_name: str
     title: str
     sections: list[Section]
+    warnings: list[str] = field(default_factory=list)
+    original_html: str = ''
+    pages: int = 0
 
 
 class BaseParser(ABC):
@@ -99,6 +104,8 @@ class MarkdownParser(BaseParser):
         return file_name.lower().endswith((".md", ".txt"))
 
     def parse(self, raw: bytes, file_name: str) -> ParsedDocument:
+        if raw.startswith((b'%PDF-', b'PK\x03\x04')) or b'\x00' in raw:
+            raise UnsupportedFormatError('内容与文本格式不符，请使用原始扩展名')
         text = raw.decode("utf-8", errors="replace")
         if not text.strip():
             raise EmptyDocumentError(f"{file_name} 内容为空")
@@ -200,7 +207,8 @@ class ParserRegistry:
     """按扩展名分发（NFR-14）。新增格式 = 实现 BaseParser + register。"""
 
     def __init__(self, parsers: list[BaseParser] | None = None) -> None:
-        self._parsers: list[BaseParser] = parsers or [MarkdownParser()]
+        from app.rag.binary import PdfParser, DocxParser
+        self._parsers: list[BaseParser] = parsers or [MarkdownParser(), PdfParser(), DocxParser()]
 
     def register(self, parser: BaseParser) -> None:
         self._parsers.insert(0, parser)
@@ -210,7 +218,7 @@ class ParserRegistry:
             if parser.supports(file_name):
                 return parser
         raise UnsupportedFormatError(
-            f"不支持的格式：{file_name}（一期只支持 .md / .txt）"
+            f"不支持的格式：{file_name}（支持 .md / .txt / .pdf / .docx）"
         )
 
     def parse(self, raw: bytes, file_name: str) -> ParsedDocument:

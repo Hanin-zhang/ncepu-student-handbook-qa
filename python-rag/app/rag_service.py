@@ -24,7 +24,9 @@ IngestDocument 的错误分两类，不要混：
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from app.rag.ingest import CleanupFailed, rollback_vectors
 import threading
 import time
 import uuid
@@ -135,6 +137,7 @@ class RagService(pb2_grpc.RagServiceServicer):
         # RLock：_get_retriever 持有锁时还会调用 _ensure_ingest_dependencies，
         # 后者内部也要拿同一把锁；普通 Lock 会自锁。
         self._deps_lock = threading.RLock()
+        self._ingesting = set()
         self._deletions = DocumentDeletionPool(self._get_store, self._file_store)
 
         # P06：Skill 在启动时加载；缺失/为空直接失败（FR-28），不静默用空 prompt。
@@ -291,12 +294,22 @@ class RagService(pb2_grpc.RagServiceServicer):
 
                 # 3) 解析/分块/向量入库。全是同步阻塞代码，必须挪出事件循环，
                 #    否则一个文档的 Embedding 会卡住同进程的所有问答 RPC。
-                chunks, outcome = await asyncio.to_thread(
-                    self._process_document,
-                    stored,
-                    state.meta,
-                    state.file_name,
-                )
+                self._ingesting.add(stored.doc_id)
+                worker = asyncio.create_task(asyncio.to_thread(
+                    self._process_document, stored, state.meta, state.file_name))
+                try:
+                    chunks, outcome, warning = await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    # RPC 取消不会终止同步写入。等最后一次写入完成再补偿。
+                    try:
+                        await worker
+                    except Exception:
+                        logger.exception("取消入库时工作线程失败 doc_id=%s", stored.doc_id)
+                    else:
+                        await asyncio.to_thread(rollback_vectors, self._store, stored.doc_id)
+                    raise
+                finally:
+                    self._ingesting.discard(stored.doc_id)
 
                 briefs = [
                     pb2.ChunkBrief(
@@ -328,6 +341,7 @@ class RagService(pb2_grpc.RagServiceServicer):
                     message=f"入库成功，共 {outcome.chunk_count} 个分块",
                     chunk_count=outcome.chunk_count,
                     chunks=briefs,
+                    parse_warning=warning,
                     trace_id=trace_id,
                     elapsed_ms=elapsed_ms,
                 )
@@ -336,6 +350,11 @@ class RagService(pb2_grpc.RagServiceServicer):
                 raise
             except asyncio.CancelledError:
                 raise
+            except CleanupFailed:
+                logger.exception("向量补偿失败 trace_id=%s", trace_id)
+                await self._discard(state)
+                return self._failure(state, trace_id, started, "CLEANUP_FAILED",
+                                     "入库失败，向量清理未确认，请手动清理", retryable=False)
             except UnsupportedFormatError as exc:
                 await self._discard(state)
                 return self._failure(
@@ -492,6 +511,8 @@ class RagService(pb2_grpc.RagServiceServicer):
         if receiver is None:
             raise _IngestAbort(grpc.StatusCode.INVALID_ARGUMENT, "请求流为空")
         if not seen_last:
+            receiver.abort()
+            receiver.cleanup_final()
             raise _IngestAbort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 "请求流在 is_last=true 之前结束（文件可能被截断）",
@@ -510,8 +531,6 @@ class RagService(pb2_grpc.RagServiceServicer):
     # --------------------------------------------------------------- 处理
     def _process_document(self, stored, meta: pb2.DocumentMeta, file_name: str):
         """解析 → 分块 → 向量化 → 按 doc_id 整篇替换。同步函数，调用方放线程里跑。"""
-        self._ensure_ingest_dependencies()
-
         raw = stored.path.read_bytes()
         parsed = self._parser_registry.parse(raw, file_name)
 
@@ -541,13 +560,29 @@ class RagService(pb2_grpc.RagServiceServicer):
         # 也不会因为向量库没起而影响配置自检。
         from app.rag.ingest import replace_document_chunks
 
+        if (parsed.pages or parsed.original_html) and any(
+                c.token_count > self._settings.chunk_max_tokens for c in chunks):
+            raise EmptyDocumentError("单行或表格内容过长，无法安全切分，请缩短后再上传")
+        if len(chunks) > 5000:
+            raise EmptyDocumentError("超过 5000 个分块，请拆分文件")
+        if parsed.pages or parsed.original_html:
+            preview = json.dumps({
+                'pages': parsed.pages, 'html': parsed.original_html, 'warnings': parsed.warnings,
+                'sections': [dict(page=s.page, path=s.section_path, clause=s.clause, text=s.text,
+                                  table=s.blocks[0].kind == 'table')
+                             for s in parsed.sections],
+            }, ensure_ascii=False).encode('utf8')
+            if len(preview) > 12 * 1024**2:
+                raise EmptyDocumentError("解析结果过大，请拆分文件")
+            stored.path.with_name('preview.json').write_bytes(preview)
+        self._ensure_ingest_dependencies()
         outcome = replace_document_chunks(
             chunks=chunks,
             embedder=self._embedder,
             store=self._store,
             batch_size=self._settings.embedding_batch_size,
         )
-        return chunks, outcome
+        return chunks, outcome, parsed.warnings[0] if parsed.warnings else ''
 
     def _ensure_ingest_dependencies(self) -> None:
         if self._embedder is not None and self._store is not None:
@@ -593,6 +628,8 @@ class RagService(pb2_grpc.RagServiceServicer):
         retryable: bool,
     ) -> pb2.IngestResult:
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        if state is not None and state.receiver.cleanup_failed:
+            code, message, retryable = "CLEANUP_FAILED", "入库失败，文件清理未确认，请手动清理", False
         logger.warning(
             "ingest failed code=%s doc_id=%s message=%s trace_id=%s",
             code,
@@ -614,6 +651,18 @@ class RagService(pb2_grpc.RagServiceServicer):
             elapsed_ms=elapsed_ms,
         )
 
+    async def PreviewDocument(self, request, context):
+        try:
+            folder = self._file_store.document_dir(request.document_id)
+            path = folder / ('original.pdf' if request.original else 'preview.json')
+            if folder.is_symlink() or path.is_symlink() or folder.resolve().parent != self._file_store.root.resolve():
+                raise FileStoreError('文档路径异常')
+            with path.open('rb') as src:
+                while part := await asyncio.to_thread(src.read, 128 * 1024):
+                    yield pb2.PreviewPart(data=part)
+        except (FileStoreError, OSError):
+            await context.abort(grpc.StatusCode.NOT_FOUND, '预览文件不可用')
+
     async def DeleteDocument(self, request, context) -> pb2.OperationResult:
         doc_id = request.document_id
         trace = _resolve_trace_id(request.trace_id)
@@ -622,6 +671,8 @@ class RagService(pb2_grpc.RagServiceServicer):
         except FileStoreError:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "非法文档 ID")
         try:
+            if doc_id in self._ingesting:
+                raise DeleteBusy
             result = await self._deletions.delete(doc_id, trace)
             logger.info("delete doc_id=%s operator_id=%s success=%s affected_chunks=%d trace_id=%s",
                         doc_id, request.operator_id, result.success, result.affected_chunks, trace)

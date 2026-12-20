@@ -73,7 +73,7 @@ public class DocumentDeletionService {
             throw conflict();
         }
 
-        boolean retry = from == DELETE_FAILED;
+        boolean retry = from == DELETE_FAILED || from == CLEANUP_FAILED;
         OperationResult result;
         try {
             result = rag.deleteDocument(DeleteDocumentRequest.newBuilder()

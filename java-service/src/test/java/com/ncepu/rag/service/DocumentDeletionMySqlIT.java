@@ -94,6 +94,32 @@ class DocumentDeletionMySqlIT {
     }
 
     @Test
+    void cleanupAfterIngestFailureNeedsAdminAndCanOnlyRunOnce() throws Exception {
+        String id = create("CLEANUP_FAILED");
+        assertThat(delete(id, "STUDENT").statusCode()).isEqualTo(403);
+        when(rag.deleteDocument(any())).thenAnswer(call -> ok(call.getArgument(0), 1));
+        assertThat(delete(id, "ADMIN").statusCode()).isEqualTo(200);
+        assertThat(delete(id, "ADMIN").statusCode()).isEqualTo(200);
+        assertThat(queries.detail(id).status()).isEqualTo("DELETED");
+        verify(rag).deleteDocument(any());
+    }
+
+    @Test
+    void previewRequiresAdminAndSuccessfulIngest() throws Exception {
+        String id = create("SUCCESS");
+        String failed = create("FAILED");
+        for (String role : List.of("STUDENT", "ADMIN")) {
+            var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                    + "/api/admin/documents/" + (role.equals("ADMIN") ? failed : id) + "/preview"))
+                    .header("Authorization", "Bearer " + jwt.issue(new AuthUser(8L, "tester", "tester", List.of(role))))
+                    .GET().build();
+            var res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            assertThat(res.statusCode()).isEqualTo(role.equals("ADMIN") ? 409 : 403);
+        }
+        verify(rag, never()).preview(anyString(), anyBoolean(), anyString());
+    }
+
+    @Test
     void concurrentAndRepeatedDeletesAffectOnlyOneDocument() throws Exception {
         String id = create("SUCCESS");
         String other = create("SUCCESS");

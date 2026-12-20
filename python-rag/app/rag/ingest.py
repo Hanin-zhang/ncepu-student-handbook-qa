@@ -8,6 +8,19 @@ from app.rag.chunker import Chunk
 from app.store.qdrant_store import QdrantStore
 
 
+class CleanupFailed(RuntimeError):
+    """按文档补偿失败，交由管理端人工确认。"""
+
+
+def rollback_vectors(store, doc_id):
+    try:
+        store.delete_by_doc(doc_id)
+        if store.count_by_doc(doc_id):
+            raise RuntimeError("仍有向量残留")
+    except Exception as exc:
+        raise CleanupFailed("向量清理未确认，请手动清理") from exc
+
+
 class Embedder(Protocol):
     dimension: int
 
@@ -90,16 +103,15 @@ def replace_document_chunks(
     # 重传/重切后旧点必须整体清掉，否则多出来的旧块会成为孤儿点（P03 §8.7）。
     store.delete_by_doc(chunks[0].doc_id)
 
-    count = store.upsert_chunks(
-        chunks=chunks,
-        vectors=vectors,
-        batch_size=batch_size,
-    )
-
-    return IngestOutcome(
-        chunk_count=count,
-        point_ids=tuple(store.point_ids_for(chunks)),
-    )
+    try:
+        count = store.upsert_chunks(chunks=chunks, vectors=vectors, batch_size=batch_size)
+        point_ids = tuple(store.point_ids_for(chunks))
+        if count != len(chunks) or len(point_ids) != count:
+            raise ValueError("分块写入数量不符")
+        return IngestOutcome(chunk_count=count, point_ids=point_ids)
+    except Exception:
+        rollback_vectors(store, chunks[0].doc_id)
+        raise
 
 
 def retrieve_chunks(

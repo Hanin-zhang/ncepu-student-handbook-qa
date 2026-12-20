@@ -23,6 +23,11 @@ final class HmacPayloadBuilder {
         return HmacSigner.sha256(fields.toString());
     }
 
+    static String preview(com.ncepu.rag.grpc.PreviewRequest request) {
+        return new HmacPayloadBuilder().put("document_id", request.getDocumentId())
+                .put("original", request.getOriginal() ? 1 : 0).digest();
+    }
+
     static String health(HealthRequest request) {
         return new HmacPayloadBuilder().put("deep", request.getDeep() ? 1 : 0).digest();
     }

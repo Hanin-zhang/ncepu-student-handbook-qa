@@ -27,7 +27,7 @@ from pathlib import Path
 # 这里仍按白名单校验：契约上要求 UUID，但 Python 不该假设调用方一定守规矩。
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-_ALLOWED_SUFFIXES = frozenset({".md", ".txt"})
+_ALLOWED_SUFFIXES = frozenset({".md", ".txt", ".pdf", ".docx"})
 
 _CHUNK_SIZE = 1 << 20  # 算摘要时每次读 1 MB，避免整文件进内存
 
@@ -55,7 +55,7 @@ def _safe_suffix(file_name: str) -> str:
     suffix = Path(file_name).suffix.lower()
     if suffix not in _ALLOWED_SUFFIXES:
         raise FileStoreError(
-            f"不支持的文件扩展名：{file_name!r}（一期只支持 {' / '.join(sorted(_ALLOWED_SUFFIXES))}）"
+            f"不支持的文件扩展名：{file_name!r}（支持 {' / '.join(sorted(_ALLOWED_SUFFIXES))}）"
         )
     return suffix
 
@@ -112,6 +112,7 @@ class IncomingFile:
         self._fh = None  # 延迟到 begin() 打开，构造阶段不做 IO
         self._written = 0
         self._promoted = False
+        self.cleanup_failed = False
 
     # ------------------------------------------------------------- 上下文管理
     def __enter__(self) -> "IncomingFile":
@@ -205,16 +206,17 @@ class IncomingFile:
         try:
             self.part_path.unlink(missing_ok=True)
         except OSError:
-            pass
+            self.cleanup_failed = True
 
     def cleanup_final(self) -> None:
         """删除已经落盘的正式文件（入库处理失败时用），并把空目录一并清掉。"""
         try:
             if self._promoted:
+                (self.doc_dir / 'preview.json').unlink(missing_ok=True)
                 self.final_path.unlink(missing_ok=True)
                 self._promoted = False
         except OSError:
-            pass
+            self.cleanup_failed = True
         self._remove_dir_if_empty()
 
     def _remove_dir_if_empty(self) -> None:

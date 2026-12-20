@@ -82,7 +82,7 @@
 
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
-| `file` | file | 是 | 扩展名 `md` / `txt`（`UPLOAD_ALLOWED_EXT`），≤10 MB（`UPLOAD_MAX_BYTES`） |
+| `file` | file | 是 | 单个文件，扩展名 `md` / `txt` / `pdf` / `docx`（`UPLOAD_ALLOWED_EXT`），≤10 MB（`UPLOAD_MAX_BYTES`） |
 | `title` | string | 否 | 文档标题；空则取**去掉扩展名的文件名** |
 | `version` | string | 否 | 版本号；空则默认 `v1` |
 | `source` | string | 否 | 来源说明；空则取文件名 |
@@ -100,13 +100,19 @@
 | 0 | 200 | 成功 | `SUCCESS` |
 | 1001 | 400 | 文件为空 / 超过业务上限（10 MB） | **不建记录**（参数问题在落库前拦掉） |
 | — | **413** | 超过 `max-file-size`（同为 10 MB）时由 Tomcat 在进 Controller 前拒绝 | —（**无统一响应体**，见下） |
-| 2001 | 400 | 扩展名不在白名单 | `UNSUPPORTED`（记录保留，后台可查“曾有人传过 .docx”） |
+| 2001 | 400 | 扩展名不在白名单 | `UNSUPPORTED`（记录保留，后台可查“曾有人传过 .doc”） |
 | 2002 | 500 | Python 入库失败 | `FAILED` + `errorMessage` |
 
-上传是**同步**的：接口返回时状态已是终态（`SUCCESS`/`FAILED`/`UNSUPPORTED`），不需要再轮询。
+上传是**同步**的：接口返回时状态已是终态（`SUCCESS`/`FAILED`/`UNSUPPORTED`/`CLEANUP_FAILED`），不需要再轮询。
 
 ⚠️ **413 没有 JSON body**：`spring.servlet.multipart.max-file-size` 与业务上限同为 10 MB，超限时 Tomcat 先拒绝，
 返回 413 纯文本。前端应在选择文件时按 `file.size > 10MB` 预校验，避免依赖响应体文案。
+
+### P19 解析及对照预览
+
+只上传一个文件，多文件返回 400。疑似纯扫描、混合扫描、加密、损坏或无有效正文时整份拒绝。上传成功时首条解析警告追加到 message。入库失败且资源清理未确认返回 2002 和 `CLEANUP_FAILED`，通过 R-13 手动清理。
+
+`GET /api/admin/documents/{id}/preview` 限 ADMIN 和 `SUCCESS`。成功时直接返回 JSON，字段为 `pages`、`warnings`、`html` 和 `sections[]`。段包含 `page`、`path`、`clause`、`text` 和 `table`。DOCX 的页码为 0，HTML 需在展示前按标签白名单过滤。PDF 可加 `?original=true` 取回 application/pdf。两种响应都禁止缓存。文档或预览不存在返回 404，状态不允许返回 409。详见 [实现说明](../P19-实现说明.md)。
 
 ## 4. 文档列表与详情
 
@@ -115,7 +121,7 @@
 `GET /api/admin/documents?page=1&size=20&status=SUCCESS`
 
 `status` 可选，取值全集：
-`PENDING` / `UPLOADING` / `PROCESSING` / `SUCCESS` / `FAILED` / `DELETING` / `DELETE_FAILED` / `DELETED` / `UNSUPPORTED`；
+`PENDING` / `UPLOADING` / `PROCESSING` / `SUCCESS` / `FAILED` / `DELETING` / `DELETE_FAILED` / `CLEANUP_FAILED` / `DELETED` / `UNSUPPORTED`；
 大小写不敏感，非法值返回 `1001`。不传时列表和总数均排除 `DELETED`。显式传 `status=DELETED` 可以查看已删除记录。
 
 `items[]` 字段：
@@ -244,7 +250,7 @@
 
 1. `R-01` 登录 → 存 token → `R-02` 拿 `roles`，非 `ADMIN` 直接提示；
 2. `R-11` 文档列表（先跑通分页与空态）；
-3. `R-10` 上传（先测 `.md` 成功、`.docx` 得 2001、超 10MB 得 1001）；
+3. `R-10` 上传（先测 `.md` 成功、`.docx` 成功、`.doc` 得 2001、超 10MB 得 1001）；
 4. `R-12` 详情抽屉：渲染 `chunks` 表格，断言 `chunks.length === chunkCount`；
 5. `R-14` 日志：`refused` 三态（全部/是/否）+ 时间区间；
 6. `R-20` 审计：`action` 下拉 + `detail` 折叠 JSON；
@@ -278,7 +284,7 @@
 }
 ```
 
-- `SUCCESS` 可删除，`DELETE_FAILED` 可手动重试。其余未完成状态和上传失败返回 409。不存在返回 404。
+- `SUCCESS` 可删除，`DELETE_FAILED` 可手动重试，`CLEANUP_FAILED` 可手动清理。其余未完成状态和上传失败返回 409。不存在返回 404。
 - `affectedChunks` 表示本次成功清理前该文档的向量数。之前已清空向量的重试会返回 0。重复删除已完成文档也返回 0，不再调用 Python。
 - 失败或超时请刷新列表，查看状态与 `errorMessage`。仅在管理员确认后重新发起 DELETE。错误码见上表。
 - 成功保留文档行及历史问答引用，清除分块清单、向量和原文件。见 [P18 实现说明](../P18-实现说明.md)。

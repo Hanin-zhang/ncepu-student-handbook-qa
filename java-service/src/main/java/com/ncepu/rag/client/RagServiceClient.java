@@ -141,6 +141,23 @@ public class RagServiceClient implements ChatStreamer {
                 .healthCheck(req);
     }
 
+    public byte[] preview(String id, boolean original, String trace) {
+        var req = com.ncepu.rag.grpc.PreviewRequest.newBuilder().setDocumentId(id)
+                .setOriginal(original).setTraceId(trace).build();
+        var parts = withTrace(blockingStub, trace)
+                .withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.preview(req))
+                .withDeadlineAfter(unaryTimeoutMs, TimeUnit.MILLISECONDS).previewDocument(req);
+        var output = new java.io.ByteArrayOutputStream();
+        while (parts.hasNext()) {
+            var bytes = parts.next().getData();
+            if (output.size() + bytes.size() > 12 * 1024 * 1024)
+                throw Status.RESOURCE_EXHAUSTED.asRuntimeException();
+            output.writeBytes(bytes.toByteArray());
+        }
+        if (output.size() == 0) throw Status.NOT_FOUND.asRuntimeException();
+        return output.toByteArray();
+    }
+
     /** 单次带签名的删除 RPC，超时由管理员核对后手动重试。 */
     public OperationResult deleteDocument(DeleteDocumentRequest request) {
         String trace = TraceId.normalizeOrNew(request.getTraceId());

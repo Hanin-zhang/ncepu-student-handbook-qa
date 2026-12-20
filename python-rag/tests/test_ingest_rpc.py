@@ -231,6 +231,9 @@ def test_ingest_truncated_stream_aborts(service, settings: Settings):
     assert context.aborted[0] == grpc.StatusCode.INVALID_ARGUMENT
 
 
+    assert not (Path(settings.doc_storage_dir) / doc_id).exists()
+
+
 def test_ingest_empty_document_returns_business_failure(service, store: QdrantStore, settings: Settings):
     data = b"no headings here\n"
     doc_id = "66666666-6666-6666-6666-666666666666"
@@ -258,6 +261,85 @@ def test_ingest_incremental_does_not_touch_other_docs(service, store: QdrantStor
     assert store.count_by_doc(doc_two) == second.chunk_count
 
 
+def test_partial_write_is_rolled_back(service, store, monkeypatch):
+    original = store.upsert_chunks
+
+    def fail_after_write(**kwargs):
+        original(**kwargs)
+        raise RuntimeError("partial upsert")
+
+    monkeypatch.setattr(store, 'upsert_chunks', fail_after_write)
+    result, _ = _ingest(service, _frames(MARKDOWN.encode(), "partial"))
+    assert not result.success and store.count_by_doc("partial") == 0
+    assert not service._file_store.document_dir("partial").exists()
+
+
+def test_late_upload_completion_after_cancel_cannot_leave_vectors(service, store, monkeypatch):
+    import threading
+    entered = threading.Event()
+    finish = threading.Event()
+    original = store.upsert_chunks
+
+    def delayed(**kwargs):
+        entered.set()
+        assert finish.wait(6)
+        return original(**kwargs)
+
+    monkeypatch.setattr(store, 'upsert_chunks', delayed)
+
+    async def run():
+        task = asyncio.create_task(_call(service, _frames(MARKDOWN.encode(), "late")))
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        with pytest.raises(Aborted):
+            await service.DeleteDocument(pb2.DeleteDocumentRequest(document_id='late'), FakeContext())
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert store.count_by_doc('late') == 0
+    assert not service._file_store.document_dir('late').exists()
+
+
+def test_unconfirmed_rollback_is_not_reported_as_clean(service, store, monkeypatch):
+    original = store.delete_by_doc
+    def partial(**kwargs):
+        def unavailable(doc_id):
+            raise RuntimeError('offline')
+        monkeypatch.setattr(store, 'delete_by_doc', unavailable)
+        raise RuntimeError('partial')
+    monkeypatch.setattr(store, 'upsert_chunks', partial)
+    result, _ = _ingest(service, _frames(MARKDOWN.encode(), 'cleanup'))
+    assert not result.success and result.error.code == 'CLEANUP_FAILED'
+    monkeypatch.setattr(store, 'delete_by_doc', original)
+
+
+def test_upload_docx_preview_and_delete(service, store):
+    import io
+    import json
+    import docx
+    doc = docx.Document()
+    doc.add_heading('第一章 学籍', level=1)
+    doc.add_paragraph('第一条 学生应及时注册。')
+    doc.add_paragraph('第二条 新生办理入学手续。')
+    buf = io.BytesIO()
+    doc.save(buf)
+    result, _ = _ingest(service, _frames(buf.getvalue(), "p19", file_name="中文.DOCX"))
+    assert result.success and [c.clause for c in result.chunks] == ['第一条', '第二条']
+
+    async def read():
+        request = pb2.PreviewRequest(document_id='p19')
+        parts = [part.data async for part in service.PreviewDocument(request, FakeContext())]
+        return json.loads(b''.join(parts))
+
+    data = asyncio.run(read())
+    assert '学籍' in data['html'] and len(data['sections']) == 2
+    deleted = asyncio.run(service.DeleteDocument(pb2.DeleteDocumentRequest(document_id='p19'), FakeContext()))
+    assert deleted.success and not service._file_store.document_dir("p19").exists()
+
+
 def test_ingest_unsupported_extension_rejected(service, settings: Settings):
     data = b"whatever"
     doc_id = "99999999-9999-9999-9999-999999999999"
@@ -266,7 +348,7 @@ def test_ingest_unsupported_extension_rejected(service, settings: Settings):
     with pytest.raises(Aborted):
         asyncio.run(
             service.IngestDocument(
-                _aiter(_frames(data, doc_id, file_name="handbook.docx")), context
+                _aiter(_frames(data, doc_id, file_name="handbook.doc")), context
             )
         )
 

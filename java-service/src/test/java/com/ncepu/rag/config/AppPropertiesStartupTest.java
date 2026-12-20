@@ -202,7 +202,7 @@ class AppPropertiesStartupTest {
             assertThat(p.rag().tls().enabled()).isTrue();
             assertThat(p.sse().timeoutMs()).isEqualTo(180_000);
             assertThat(p.sse().heartbeatMs()).isEqualTo(15_000);
-            assertThat(p.upload().allowedExt()).isEqualTo("md,txt");
+            assertThat(p.upload().allowedExt()).isEqualTo("md,txt,pdf,docx");
             assertThat(p.upload().maxBytes()).isEqualTo(10_485_760L);
             assertThat(p.dailyQuota()).isEqualTo(new AppProperties.DailyQuota(
                     true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));

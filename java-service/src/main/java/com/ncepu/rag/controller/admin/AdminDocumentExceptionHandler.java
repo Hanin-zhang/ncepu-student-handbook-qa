@@ -25,7 +25,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
  * <p>作用域限定在 {@link AdminDocumentController}，避免和 P08 的全局
  * {@code GlobalExceptionHandler} 抢同一批异常。
  */
-@RestControllerAdvice(assignableTypes = AdminDocumentController.class)
+@RestControllerAdvice(assignableTypes = {AdminDocumentController.class, AdminPreviewController.class})
 public class AdminDocumentExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
