@@ -141,7 +141,7 @@ public class RagServiceClient implements ChatStreamer {
                 .healthCheck(req);
     }
 
-    /** P16 只接通签名通道；P18 再开放管理端删除业务。 */
+    /** 单次带签名的删除 RPC，超时由管理员核对后手动重试。 */
     public OperationResult deleteDocument(DeleteDocumentRequest request) {
         String trace = TraceId.normalizeOrNew(request.getTraceId());
         var normalized = request.toBuilder().setTraceId(trace).build();

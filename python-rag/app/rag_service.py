@@ -9,7 +9,7 @@
   降级为空 CITATION + FINISHED（不调 LLM、不产生 REFUSAL）。
 * ``IngestDocument``：**P05 实现**——边收边写、``seq`` 断档检测、摘要/大小校验、
   解析分块、向量入库，并回传 ``IngestResult.chunks`` 供 Java 落 ``doc_chunk_meta``。
-* ``DeleteDocument``：仍显式 ``UNIMPLEMENTED``（P10）。
+* ``DeleteDocument``：P18 按文档清理并核对向量和原文件。
 
 IngestDocument 的错误分两类，不要混：
 
@@ -55,6 +55,7 @@ from app.rag.pipeline import run_chat
 from app.rag.retriever import VectorRetriever
 from app.rag.skill_loader import Skill, load_skill
 from app.rag.tokenizer import CharRatioCounter
+from app.store.deletion import DeleteBusy, DeleteQueueFull, DocumentDeletionPool
 from app.store.file_store import FileStore, FileStoreError, IncomingFile
 from app.store.memory_store import MemoryStore
 
@@ -134,6 +135,7 @@ class RagService(pb2_grpc.RagServiceServicer):
         # RLock：_get_retriever 持有锁时还会调用 _ensure_ingest_dependencies，
         # 后者内部也要拿同一把锁；普通 Lock 会自锁。
         self._deps_lock = threading.RLock()
+        self._deletions = DocumentDeletionPool(self._get_store, self._file_store)
 
         # P06：Skill 在启动时加载；缺失/为空直接失败（FR-28），不静默用空 prompt。
         # P07：移除 ENABLE_SKILL 开关，配置恒定加载；Guard 与 Skill 同生命周期。
@@ -555,6 +557,11 @@ class RagService(pb2_grpc.RagServiceServicer):
                 from app.rag.embedding import create_embedder
 
                 self._embedder = create_embedder(self._settings)
+            self._get_store()
+
+    def _get_store(self) -> QdrantStore:
+        # 删除不依赖 Embedding，也不能在向量服务故障时创建一个空集合冒充删除成功。
+        with self._deps_lock:
             if self._store is None:
                 from app.store.qdrant_store import QdrantStore
 
@@ -564,6 +571,7 @@ class RagService(pb2_grpc.RagServiceServicer):
                     collection_name=self._settings.qdrant_collection,
                     skill_name=self._settings.skill_name,
                 )
+            return self._store
 
     # --------------------------------------------------------------- 辅助
     @staticmethod
@@ -606,9 +614,22 @@ class RagService(pb2_grpc.RagServiceServicer):
             elapsed_ms=elapsed_ms,
         )
 
-    # -------------------------------------------------------- 未实现的 RPC
     async def DeleteDocument(self, request, context) -> pb2.OperationResult:
-        await context.abort(
-            grpc.StatusCode.UNIMPLEMENTED,
-            "DeleteDocument 已完成服务间认证，删除业务计划在 P18 实现",
-        )
+        doc_id = request.document_id
+        trace = _resolve_trace_id(request.trace_id)
+        try:
+            self._file_store.document_dir(doc_id)  # 触碰向量之前必须通过路径校验
+        except FileStoreError:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "非法文档 ID")
+        try:
+            result = await self._deletions.delete(doc_id, trace)
+            logger.info("delete doc_id=%s operator_id=%s success=%s affected_chunks=%d trace_id=%s",
+                        doc_id, request.operator_id, result.success, result.affected_chunks, trace)
+            return result
+        except DeleteBusy:
+            await context.abort(grpc.StatusCode.ALREADY_EXISTS, "该文档正在清理")
+        except DeleteQueueFull:
+            await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "删除队列已满")
+
+    def close(self) -> None:
+        self._deletions.close()

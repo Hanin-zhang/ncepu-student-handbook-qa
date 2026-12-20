@@ -325,6 +325,8 @@ bash scripts/dev-up.sh
 
 P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/db/p17_daily_quota.sql)，上面的迁移脚本会自动发现它。使用本机 MySQL 时请参阅 [P17 实现说明](docs/P17-实现说明.md)。
 
+P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p18_document_delete.sql)。迁移脚本会自动发现它。本机 MySQL 操作及异常恢复见 [P18 实现说明](docs/P18-实现说明.md)。
+
 **3. 导入手册并验证**
 
 1. 用管理员账号进入[文档管理](http://127.0.0.1:5173/admin/documents)，上传 [学生手册.md](学生手册.md)；
@@ -493,7 +495,7 @@ P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/d
 | 项 | 现状 | 证据 |
 | --- | --- | --- |
 | nonce 缓存 | 仅在 Python 单进程生命周期内生效，重启会清空，多进程间不共享 | [P16 说明](docs/ops/hmac.md) |
-| 文档删除 | **未实现**。gRPC `DeleteDocument` 显式返回 `UNIMPLEMENTED`；管理端删除为逻辑删除（`status=DELETED`，行保留） | [`rag_service.py`](python-rag/app/rag_service.py)、[`DocumentStatus.java`](java-service/src/main/java/com/ncepu/rag/entity/DocumentStatus.java) |
+| 文档删除 | **P18 已完成本地联调**。保留文档行和历史引用，清理向量、原文件与分块清单，删除失败可手动重试 | [P18 实现说明](docs/P18-实现说明.md) |
 | 提问额度 | 每日次数已实现，暂缓通用分钟限流，原验证码冷却和窗口限制保留 | [P17 实现说明](docs/P17-实现说明.md) |
 | 客户端 mTLS | 当前是**单向 TLS**：Java 校验服务端证书，Python 不校验客户端证书 | [`GrpcClientConfig.java`](java-service/src/main/java/com/ncepu/rag/client/GrpcClientConfig.java)、[`__main__.py`](python-rag/app/__main__.py) |
 | 作者身份 | 贡献图显示 3 个作者，其中两个为同一人不同设备 | `LKH-Arch` 与 `LAPTOP-...\ASUS` 邮箱相同 |
@@ -512,7 +514,7 @@ P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/d
 
 ### 建议的下一步
 
-1. P18 实现 `DeleteDocument`，逻辑删除业务记录并清理向量和原文件。
+1. P19 增加 PDF 和 DOCX 在线解析。
 2. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。

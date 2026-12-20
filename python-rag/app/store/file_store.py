@@ -46,7 +46,7 @@ def sha256_of_file(path: Path) -> str:
 
 
 def _safe_doc_id(doc_id: str) -> str:
-    if not doc_id or not _DOC_ID_RE.match(doc_id) or doc_id in {".", ".."}:
+    if not doc_id or not _DOC_ID_RE.fullmatch(doc_id) or doc_id.endswith("."):
         raise FileStoreError(f"非法的 document_id：{doc_id!r}（只允许字母数字 . _ -，长度 ≤64）")
     return doc_id
 
@@ -228,10 +228,19 @@ class IncomingFile:
 def remove_document_dir(root: str | Path, doc_id: str) -> bool:
     """按 ``doc_id`` 删掉整份原文目录（P10 的删除链路复用），返回是否真的删了东西。"""
     doc_dir = Path(root) / _safe_doc_id(doc_id)
-    if not doc_dir.exists():
+    try:
+        doc_dir.lstat()
+    except FileNotFoundError:
         return False
+    # 不跟随目录链接，也不将权限错误误判为目录已不存在。
+    if doc_dir.is_symlink() or doc_dir.resolve().parent != Path(root).resolve():
+        raise FileStoreError("原文目录不在预期存储位置")
     shutil.rmtree(doc_dir, ignore_errors=False)
-    return True
+    try:
+        doc_dir.lstat()
+    except FileNotFoundError:
+        return True
+    raise FileStoreError("原文目录清理后仍存在")
 
 
 def iter_document_files(root: str | Path) -> Iterator[Path]:

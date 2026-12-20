@@ -27,7 +27,8 @@ export const ErrorCode = {
   QUESTION_TOO_LONG: 4001,
   DAILY_QUOTA_EXHAUSTED: 4002,
   DOC_UNSUPPORTED: 2001,
-  DOC_INGEST_FAILED: 2002
+  DOC_INGEST_FAILED: 2002,
+  DOC_DELETE_FAILED: 2003
 } as const
 
 export interface LoginResp {
@@ -122,6 +123,12 @@ export interface DocumentItem {
   errorMessage: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface DocumentDeleteResult {
+  documentId: string
+  status: 'DELETED'
+  affectedChunks: number
 }
 
 export interface DocumentChunk {

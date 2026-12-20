@@ -65,6 +65,7 @@ async def verify(folder: Path) -> int:
         return 0
     finally:
         await server.stop(0)
+        service.close()
         store.close()
 
 

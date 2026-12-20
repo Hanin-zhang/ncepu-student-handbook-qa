@@ -39,9 +39,13 @@
 | 1002 | 401 | 未带/带错 token；**登录时用户名或密码错误也是 1002**（不是 1001） |
 | 1003 | 403 | 已登录但无权限（STUDENT 访问 `/api/admin/**`） |
 | 1004 | 404 | 资源不存在（如文档详情 `id` 不存在） |
-| 1006 | 409 | 状态冲突（同 trace 请求处理中等，管理端基本用不到） |
+| 1006 | 409 | 文档状态不允许删除，或同一文档正在清理，请刷新后查看 |
 | 2001 | 400 | 上传格式不支持（扩展名不在白名单，或文件超过大小上限） |
 | 2002 | 500 | 上传后入库失败（Python 侧失败，记录仍会留下 `FAILED` 状态） |
+| 2003 | 500 | 删除失败，包括清理不完整或最终结果写入失败 |
+| 3001 | 503 | 删除服务不可用或队列已满 |
+| 3002 | 504 | 删除超时，结果未确认 |
+| 3004 | 500 | 删除服务认证失败，检查服务配置 |
 
 前端统一处理建议：401 → 跳登录；403 → 提示无权限；其余把 `message` 直接展示（后端文案已是中文可读）。
 
@@ -111,8 +115,8 @@
 `GET /api/admin/documents?page=1&size=20&status=SUCCESS`
 
 `status` 可选，取值全集：
-`PENDING` / `UPLOADING` / `PROCESSING` / `SUCCESS` / `FAILED` / `DELETING` / `DELETED` / `UNSUPPORTED`；
-大小写不敏感，非法值 `1001`。不传 = 不过滤。
+`PENDING` / `UPLOADING` / `PROCESSING` / `SUCCESS` / `FAILED` / `DELETING` / `DELETE_FAILED` / `DELETED` / `UNSUPPORTED`；
+大小写不敏感，非法值返回 `1001`。不传时列表和总数均排除 `DELETED`。显式传 `status=DELETED` 可以查看已删除记录。
 
 `items[]` 字段：
 
@@ -190,7 +194,7 @@
 | `traceId` | string? | 追踪号 |
 | `createdAt` | string | 时间 |
 
-`action` 取值（大小写不敏感）：`LOGIN`、`LOGIN_FAIL`、`PROFILE_UPDATE`、`CHAT_FINISH_FAIL`。
+`action` 取值（大小写不敏感）：`LOGIN`、`LOGIN_FAIL`、`PROFILE_UPDATE`、`CHAT_FINISH_FAIL`、`DOC_DELETE`。
 后续新增动作不需要前端改代码——按字符串原样展示即可。
 
 ## 6. 健康检查
@@ -261,12 +265,23 @@
 | 8 | 认为健康接口非 200 就是挂了 | 依赖挂了也是 200 + `DEGRADED` |
 | 9 | 超 10MB 上传期待 1001 的 JSON | 实际是 **413 且无 body**，前端要按 `file.size` 预校验 |
 
-## 11. 一期不做
+## 11. R-13 删除文档
 
-**R-13 删除文档**（含 Python `DeleteDocument`、Qdrant 向量删除、原文件删除）延至二期：
+`DELETE /api/admin/documents/{id}`，仅 ADMIN，无请求体。操作人从登录身份取得。服务端等待清理和数据库事务完成后才返回 HTTP 200。
 
-- 口径已定：`doc_document` **逻辑删除**（`status=DELETED`，行保留），二期不再讨论；
-- P10 验收①②③ 与 3 条删除用例同步移出。
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": { "documentId": "d886fd1a-2786-43ba-94f3-18f370401521", "status": "DELETED", "affectedChunks": 12 },
+  "traceId": "b5a47474af254fb9a9edbbe093fcde4f"
+}
+```
+
+- `SUCCESS` 可删除，`DELETE_FAILED` 可手动重试。其余未完成状态和上传失败返回 409。不存在返回 404。
+- `affectedChunks` 表示本次成功清理前该文档的向量数。之前已清空向量的重试会返回 0。重复删除已完成文档也返回 0，不再调用 Python。
+- 失败或超时请刷新列表，查看状态与 `errorMessage`。仅在管理员确认后重新发起 DELETE。错误码见上表。
+- 成功保留文档行及历史问答引用，清除分块清单、向量和原文件。见 [P18 实现说明](../P18-实现说明.md)。
 
 ## 12. 契约冻结与变更
 

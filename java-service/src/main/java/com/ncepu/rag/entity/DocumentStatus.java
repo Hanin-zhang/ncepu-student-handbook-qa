@@ -22,6 +22,7 @@ public enum DocumentStatus {
     SUCCESS,
     FAILED,
     DELETING,
+    DELETE_FAILED,
     DELETED,
     UNSUPPORTED;
 
@@ -34,7 +35,8 @@ public enum DocumentStatus {
         allowed.put(UPLOADING, EnumSet.of(PROCESSING, FAILED));
         allowed.put(PROCESSING, EnumSet.of(SUCCESS, FAILED));
         allowed.put(SUCCESS, EnumSet.of(DELETING));
-        allowed.put(DELETING, EnumSet.of(DELETED, FAILED));
+        allowed.put(DELETING, EnumSet.of(DELETED, DELETE_FAILED));
+        allowed.put(DELETE_FAILED, EnumSet.of(DELETING));
         allowed.put(FAILED, EnumSet.of(UPLOADING));
         allowed.put(DELETED, EnumSet.noneOf(DocumentStatus.class));
         allowed.put(UNSUPPORTED, EnumSet.noneOf(DocumentStatus.class));

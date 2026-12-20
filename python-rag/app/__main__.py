@@ -74,11 +74,6 @@ def create_secure_server(settings: Settings, service: RagService, address: str) 
     return server, server.add_secure_port(address, credentials)
 
 
-def _build_server(settings: Settings) -> grpc.aio.Server:
-    server, _ = create_secure_server(settings, RagService(settings), f"0.0.0.0:{settings.grpc_port}")
-    return server
-
-
 async def _serve(settings: Settings) -> int:
     """
     启动 gRPC 服务并运行，处理系统信号实现优雅退出。
@@ -90,7 +85,8 @@ async def _serve(settings: Settings) -> int:
         进程退出码，0 表示正常退出
     """
     # 第一步：构建服务器实例
-    server = _build_server(settings)
+    service = RagService(settings)
+    server, _ = create_secure_server(settings, service, f"0.0.0.0:{settings.grpc_port}")
     # 第二步：启动服务（端口开始监听）
     await server.start()
 
@@ -119,11 +115,11 @@ async def _serve(settings: Settings) -> int:
             pass
 
     # 阻塞等待停止事件（服务正常运行时一直停在这里）
-    await stop_event.wait()
-
-    # 收到停止信号后，优雅关闭服务
-    # grace=3：给正在处理中的流式请求预留3秒收尾时间，避免联调时被强制切断连接
-    await server.stop(grace=3)
+    try:
+        await stop_event.wait()
+    finally:
+        await server.stop(grace=3)
+        await asyncio.to_thread(service.close)
     logger.info("已停止")
     return 0
 

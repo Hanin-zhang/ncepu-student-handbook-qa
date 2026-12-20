@@ -46,7 +46,7 @@ public final class ErrorCodes {
     /** 文档入库失败（摘要不符、解析失败、向量化失败）。HTTP 500。 */
     public static final int DOC_INGEST_FAILED = 2002;
 
-    /** 文档删除失败。HTTP 500（P10）。 */
+    /** 文档删除失败。HTTP 500（P18）。 */
     public static final int DOC_DELETE_FAILED = 2003;
 
     /** RAG 服务不可用（连不上 / Python 没起来）。HTTP 503。 */

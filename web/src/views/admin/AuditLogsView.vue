@@ -10,7 +10,7 @@ import type { AuditLogItem, PageResult } from '@/api/types'
 
 const paged = usePaged<AuditLogItem>()
 const filters = reactive({ action: '', userId: '', from: '', to: '' })
-const ACTIONS = ['LOGIN', 'LOGIN_FAIL', 'PROFILE_UPDATE', 'CHAT_FINISH_FAIL']
+const ACTIONS = ['LOGIN', 'LOGIN_FAIL', 'PROFILE_UPDATE', 'CHAT_FINISH_FAIL', 'DOC_DELETE']
 
 function load() {
   return paged.run(() =>

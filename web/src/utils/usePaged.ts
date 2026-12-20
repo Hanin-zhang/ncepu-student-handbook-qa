@@ -22,20 +22,25 @@ export function usePaged<T>() {
   const size = ref(loadSize())
   const loading = ref(false)
   const error = ref<string | null>(null)
+  let revision = 0
 
   async function run(loader: () => Promise<{ items: T[]; total: number }>) {
+    // 状态刷新和手动翻页可能重叠，旧请求不得覆盖新页面。
+    const current = ++revision
     loading.value = true
     error.value = null
     try {
       const res = await loader()
+      if (current !== revision) return
       items.value = res.items
       total.value = res.total
     } catch (e) {
+      if (current !== revision) return
       error.value = e instanceof ApiError ? e.message : '加载失败'
       items.value = []
       total.value = 0
     } finally {
-      loading.value = false
+      if (current === revision) loading.value = false
     }
   }
 
