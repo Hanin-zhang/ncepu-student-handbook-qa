@@ -210,7 +210,9 @@ class IncomingFile:
     def cleanup_final(self) -> None:
         """删除已经落盘的正式文件（入库处理失败时用），并把空目录一并清掉。"""
         try:
-            self.final_path.unlink(missing_ok=True)
+            if self._promoted:
+                self.final_path.unlink(missing_ok=True)
+                self._promoted = False
         except OSError:
             pass
         self._remove_dir_if_empty()

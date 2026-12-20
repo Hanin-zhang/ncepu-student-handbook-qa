@@ -1,0 +1,48 @@
+{
+  "secret": "fixture-only-p16",
+  "timestamp": "1764172800",
+  "nonce": "0123456789abcdef0123456789abcdef",
+  "trace": "p16-A_1",
+  "cases": [
+    {
+      "method": "HealthCheck",
+      "proto_hex": "0a077031362d415f311001",
+      "file_sha256": "",
+      "digest": "bcc05eed69e8b985f67d005527a8bacedc968bb7738c27211d65d347440cd17c",
+      "canonical": "v1\nrag.RagService/HealthCheck\n1764172800\n0123456789abcdef0123456789abcdef\np16-A_1\nbcc05eed69e8b985f67d005527a8bacedc968bb7738c27211d65d347440cd17c",
+      "signature": "75fef14bce245cf2545991c5a890f5e897eaf6cf071c6ba73555f9be0e770940"
+    },
+    {
+      "method": "DeleteDocument",
+      "proto_hex": "0a05646f632d4112077031362d415f311a023432",
+      "file_sha256": "",
+      "digest": "8b2b61b9c7ee5a76a55daf15487ce4857a25bf45803562b3c12253dcbda94d34",
+      "canonical": "v1\nrag.RagService/DeleteDocument\n1764172800\n0123456789abcdef0123456789abcdef\np16-A_1\n8b2b61b9c7ee5a76a55daf15487ce4857a25bf45803562b3c12253dcbda94d34",
+      "signature": "4f66473f7086689deb666690294d0f71e2083ce566a6eb4377f90a1219fe796e"
+    },
+    {
+      "method": "Chat",
+      "proto_hex": "22077031362d415f31",
+      "file_sha256": "",
+      "digest": "8437eace0c27749d8bade0da4084657ab70455f9f27eb9d769459f7c141ba53a",
+      "canonical": "v1\nrag.RagService/Chat\n1764172800\n0123456789abcdef0123456789abcdef\np16-A_1\n8437eace0c27749d8bade0da4084657ab70455f9f27eb9d769459f7c141ba53a",
+      "signature": "be3ce7ad8c2ff87a15859cf39bd08de59f9669360b6dedefaba9b54745d3f748"
+    },
+    {
+      "method": "Chat",
+      "proto_hex": "0a01381201731a11e8bdace4b893e4b89aefbc9f0af09f998222077031362d415f312a0e0a04757365721206e4bda0e5a5bd3209080515cdcccc3d18013a0753545544454e543a0541444d494e42120a03e4be8b1204424f54481a05455841435448075203676c6d5801",
+      "file_sha256": "",
+      "digest": "802e34648ed7189f843473e6c79131ba5192070db1841768c31846bd1f841bc8",
+      "canonical": "v1\nrag.RagService/Chat\n1764172800\n0123456789abcdef0123456789abcdef\np16-A_1\n802e34648ed7189f843473e6c79131ba5192070db1841768c31846bd1f841bc8",
+      "signature": "88224344367f4bfa4050dbf8fbd1fedc456d4ed13df750e35c6b4dc510945b50"
+    },
+    {
+      "method": "IngestDocument",
+      "proto_hex": "0a05646f632d411a09e6898be5868c2e6d643a2b0a06e6898be5868c120276311a04746573742203414c4c2a0138320d746578742f6d61726b646f776e380342077031362d415f31",
+      "file_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "digest": "264dfb8bd74b8b3044f0237646fb2dccb65a817e2de98087928dc4b8deec2a72",
+      "canonical": "v1\nrag.RagService/IngestDocument\n1764172800\n0123456789abcdef0123456789abcdef\np16-A_1\n264dfb8bd74b8b3044f0237646fb2dccb65a817e2de98087928dc4b8deec2a72",
+      "signature": "4f851fe5757abdd26b67143e24ed11904c2f2ed36e29a38d9e8347f9b43cffdd"
+    }
+  ]
+}

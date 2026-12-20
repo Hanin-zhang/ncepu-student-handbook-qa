@@ -74,10 +74,10 @@ class Settings(BaseSettings):
     grpc_tls_key_path: str = Field(...)   # 必填 · Secret
 
     # ---- 服务间 HMAC ----
-    hmac_key_id: str = Field(...)         # 必填，与 Java 一致
-    hmac_secret: str = Field(...)         # 必填 · Secret，与 Java 一致
-    hmac_clock_skew_seconds: int = 60
-    nonce_cache_max: int = 20000
+    hmac_key_id: str = Field(..., pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    hmac_secret: str = Field(..., pattern=r"\S", repr=False)
+    hmac_clock_skew_seconds: int = Field(default=60, ge=1, le=600)
+    nonce_cache_max: int = Field(default=20000, ge=1)
 
     # ---- Qdrant ----
     qdrant_url: str = Field(...)          # 必填
@@ -231,6 +231,10 @@ def load_settings() -> Settings:
                 missing.append(FIELD_TO_ENV.get(field, field.upper()))
             else:
                 message = str(err.get("msg", "")).replace("Value error, ", "")
+                if err["loc"] and err["loc"][0] in {
+                    "hmac_key_id", "hmac_secret", "hmac_clock_skew_seconds", "nonce_cache_max"
+                }:
+                    message = f"{err['loc'][0].upper()} 配置无效"
                 if message:
                     others.append(message)
 

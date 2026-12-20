@@ -93,7 +93,7 @@
 | 并发模型 | JDK 21 虚拟线程 | `SPRING_THREADS_VIRTUAL_ENABLED=true`；SSE driver、标题生成、审计写入均显式使用 `Thread.ofVirtual()` |
 | 持久层 | MyBatis-Plus · MySQL 8.0 | 11 张表：用户/角色/会话/消息/引用/文档/分块/违禁词/审计/邮箱验证码 |
 | 安全 | Spring Security + JWT（jjwt）· BCrypt | stateless，401/403 统一出口 |
-| 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 4 个 RPC，TLS 强制 |
+| 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 4 个 RPC，强制 TLS 和 HMAC 验签 |
 | 后端（AI） | Python 3.11 · grpcio 1.62.3 · pydantic 2.8 | 解析、分块、检索、生成、边界守卫 |
 | 向量库 | Qdrant 1.9.2 | collection 按向量维度自动创建，payload 建索引 |
 | Embedding | DashScope `qwen3.7-text-embedding`（1024 维） | 云端默认；本地 BGE 为可选分支，一期未启用 |
@@ -112,7 +112,7 @@ flowchart LR
   W -->|"HTTP / SSE"| J["Spring Boot · 认证与会话"]
   J -->|"SSE 答案与引用"| W
   J <-->|"账号、历史与审计"| D[("MySQL")]
-  J <-->|"gRPC · TLS"| P["Python · 文档与检索"]
+  J <-->|"gRPC · TLS + HMAC"| P["Python · 文档与检索"]
   P <-->|"文档向量与可选偏好"| Q[("Qdrant")]
   P <-->|"文本向量化"| V["Embedding 服务"]
   P <-->|"携带检索结果生成回答"| M["语言模型"]
@@ -137,7 +137,7 @@ sequenceDiagram
     B->>J: POST /api/chat
     J->>D: 校验会话归属，写 USER 与 ASSISTANT(PENDING)
     J-->>B: event: started
-    J->>P: gRPC Chat (TLS)
+    J->>P: gRPC Chat (TLS + HMAC)
     P->>P: Guard 校验违禁词与超范围
     alt 命中拦截
         P-->>J: REFUSAL + FINISHED
@@ -366,7 +366,8 @@ bash scripts/dev-up.sh
 | `RAG_TLS_CA_PATH` | Java 侧信任的 CA 证书 |
 | `RAG_TLS_OVERRIDE_AUTHORITY` | 用 IP 连接只签域名的证书时填写 |
 | `GRPC_TLS_CERT_PATH` / `GRPC_TLS_KEY_PATH` | Python 侧服务端证书与私钥 |
-| `HMAC_KEY_ID` / `HMAC_SECRET` | 已纳入配置校验，**验签逻辑尚未实现**（见「已知限制」） |
+| `HMAC_KEY_ID` / `HMAC_SECRET` | P16 两端必填且一致，见 [签名契约与本地联调](docs/ops/hmac.md) |
+| `HMAC_CLOCK_SKEW_SECONDS` / `NONCE_CACHE_MAX` | 允许时钟偏差（默认 60 秒）及 Python 单进程 nonce 容量（默认 20000 条） |
 | `RAG_CHAT_TIMEOUT_MS` / `RAG_INGEST_TIMEOUT_MS` | 问答与入库超时，默认 180s / 300s |
 
 **检索与分块（Python）**
@@ -482,13 +483,13 @@ bash scripts/dev-up.sh
 
 ## 已知限制 & 待办
 
-> 本节依据代码与 `docs/04-开发排期表.md` 的实际状态整理。原 README 把链路写作「TLS + HMAC」，与代码不符，已在此更正。
+> P16 已接入服务间认证。以下限制按仓库代码记录，线上版本单独核对。
 
 ### P0 · 影响对外描述或正确性
 
 | 项 | 现状 | 证据 |
 | --- | --- | --- |
-| HMAC-SHA256 验签与 nonce 防重放 | **未实现**。仅有配置项与注释，代码中不存在签名/验签逻辑 | `HMAC_KEY_ID` / `HMAC_SECRET` 在两侧均为必填；[`interceptors.py`](python-rag/app/interceptors.py) 注释明确「HMAC 校验是 P13 的事，这里不假装做了鉴权」 |
+| nonce 缓存 | 仅在 Python 单进程生命周期内生效，重启会清空，多进程间不共享 | [P16 说明](docs/ops/hmac.md) |
 | 文档删除 | **未实现**。gRPC `DeleteDocument` 显式返回 `UNIMPLEMENTED`；管理端删除为逻辑删除（`status=DELETED`，行保留） | [`rag_service.py`](python-rag/app/rag_service.py)、[`DocumentStatus.java`](java-service/src/main/java/com/ncepu/rag/entity/DocumentStatus.java) |
 | 限流 | **未实现**。`RATELIMIT_*` 仅被配置绑定与启动日志引用，无过滤器 | `java-service/src/main/java` 中不存在 `RateLimitFilter` |
 | 客户端 mTLS | 当前是**单向 TLS**：Java 校验服务端证书，Python 不校验客户端证书 | [`GrpcClientConfig.java`](java-service/src/main/java/com/ncepu/rag/client/GrpcClientConfig.java)、[`__main__.py`](python-rag/app/__main__.py) |
@@ -508,10 +509,9 @@ bash scripts/dev-up.sh
 
 ### 建议的下一步
 
-1. 补 P13：`HmacClientInterceptor`（必须挂在 Channel 层）+ Python 侧验签与 `nonce_cache`，并加入跨语言 canonical 黄金用例；
-2. 补 P14：`RateLimitFilter` + 令牌桶，阈值全部外置；
-3. 实现 `DeleteDocument`（含 Qdrant 向量与原文件清理），替换逻辑删除口径；
-4. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
+1. P17 接入 `RateLimitFilter` 和令牌桶，阈值外置。
+2. P18 实现 `DeleteDocument`，逻辑删除业务记录并清理向量和原文件。
+3. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。
 

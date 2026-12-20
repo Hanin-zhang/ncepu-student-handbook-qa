@@ -343,6 +343,8 @@ public class SseStreamBridge {
     private static String transportCode(Status status) {
         return switch (status.getCode()) {
             case UNAVAILABLE -> "RAG_UNAVAILABLE";
+            case RESOURCE_EXHAUSTED -> ErrorCodes.fromGrpcStatus(status) == ErrorCodes.RAG_UNAVAILABLE
+                    ? "RAG_UNAVAILABLE" : "RAG_ERROR";
             case DEADLINE_EXCEEDED -> "RAG_TIMEOUT";
             case UNAUTHENTICATED, PERMISSION_DENIED -> "RAG_AUTH_FAILED";
             default -> "RAG_ERROR";

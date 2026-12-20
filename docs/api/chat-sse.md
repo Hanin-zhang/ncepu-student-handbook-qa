@@ -83,7 +83,7 @@ SSE 与数据库使用**同一份去前缀取值**，前端看不到 proto 枚�
 | `LLM_INTERRUPTED` | Python | 已产出部分正文后中断 |
 | `RAG_UNAVAILABLE` | Java | 连不上 rag-service |
 | `RAG_TIMEOUT` | Java | gRPC deadline / 等待流终止超时 |
-| `RAG_AUTH_FAILED` | Java | 服务间认证失败（P13 启用） |
+| `RAG_AUTH_FAILED` | Java | 服务间认证失败（P16 启用，见 [HMAC 排障](../ops/hmac.md)） |
 | `RAG_ERROR` | Java | 其它 RAG 异常 |
 | `CLIENT_DISCONNECTED` | Java | 客户端断开，仅用于落库状态；不会发给已断开的客户端 |
 
