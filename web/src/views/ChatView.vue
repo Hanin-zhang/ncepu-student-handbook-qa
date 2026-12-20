@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useDailyQuota } from '@/composables/useDailyQuota'
 import { useRouter } from 'vue-router'
 import SessionSidebar from '@/components/chat/SessionSidebar.vue'
 import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
@@ -12,13 +13,14 @@ import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useModelStore } from '@/stores/models'
-import type { MessageItem as ApiMessage, SessionItem } from '@/api/types'
+import { ErrorCode, type MessageItem as ApiMessage, type SessionItem } from '@/api/types'
 
 const auth = useAuthStore()
 const models = useModelStore()
 const router = useRouter()
 
 const MAX_LEN = 500
+const { quota, exhausted, resetLabel, refreshQuota, applyQuota } = useDailyQuota()
 
 const sessions = ref<SessionItem[]>([])
 const sessionsLoading = ref(false)
@@ -71,7 +73,8 @@ const activeSession = computed(() => sessions.value.find((s) => s.sessionId === 
 /** 会话级模型；没有会话时用清单里的默认模型。 */
 const currentModel = computed(() => activeSession.value?.modelId ?? models.list.defaultModel ?? null)
 const conversationBusy = computed(() => streaming.value || creatingSession.value || memorySaving.value)
-const canSend = computed(() => !conversationBusy.value && !conversationLoading.value && draft.value.trim().length > 0)
+const canSend = computed(() => !exhausted.value && !conversationBusy.value
+  && !conversationLoading.value && draft.value.trim().length > 0)
 
 function toUi(m: ApiMessage): UiMessage {
   return {
@@ -339,7 +342,8 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
 }
 
 async function send() {
-  const question = draft.value.trim()
+  const originalDraft = draft.value
+  const question = originalDraft.trim()
   if (!canSend.value) return
   if ([...question].length > MAX_LEN) {
     inputError.value = `问题超过 ${MAX_LEN} 字，请缩短`
@@ -375,7 +379,6 @@ async function send() {
   messages.value.push(placeholder)
   // 必须用数组里的那个（Vue 会包一层 Proxy），直接改原始对象不会触发渲染
   const live = messages.value[messages.value.length - 1]
-  draft.value = ''
   streaming.value = true
   thinkingSeconds.value = 0
   window.clearInterval(thinkingTimer)
@@ -388,8 +391,21 @@ async function send() {
   controller = new AbortController()
   try {
     await streamChat(sessionId, question, newTraceId(), controller.signal, {
-      onEvent: (ev) => handleEvent(ev, live),
-      onPrepareError: (err) => {
+      onEvent: (ev) => {
+        if (ev.event === 'started') {
+          if (draft.value === originalDraft) draft.value = ''
+          void refreshQuota()
+        }
+        handleEvent(ev, live)
+      },
+      onPrepareError: (err, snapshot) => {
+        if (err.code === ErrorCode.DAILY_QUOTA_EXHAUSTED) {
+          // 服务器没有创建这轮消息，移除两个临时气泡，保留输入框里的草稿。
+          messages.value.splice(-2)
+          if (snapshot) applyQuota(snapshot)
+          else banner.value = err.message
+          return
+        }
         live.status = 'ERROR'
         live.errorCode = String(err.code)
         live.errorMessage = err.message
@@ -406,6 +422,7 @@ async function send() {
     streaming.value = false
     window.clearInterval(thinkingTimer)
     controller = null
+    void refreshQuota()
     await loadSessions()
     await scrollToBottom()
   }
@@ -559,6 +576,13 @@ onMounted(async () => {
             <div class="composer-left">
               <span v-if="inputError" class="input-error" role="alert">{{ inputError }}</span>
               <span class="count">{{ [...draft].length }}/{{ MAX_LEN }}</span>
+              <span v-if="quota?.enabled" class="quota" :class="{ low: quota.remainingCount <= 3 }" role="status">
+                <template v-if="exhausted">
+                  今日次数已用完，{{ resetLabel }}恢复
+                  <button type="button" class="quota-refresh" @click="refreshQuota">刷新</button>
+                </template>
+                <template v-else>今日还可提问 {{ quota.remainingCount }} / {{ quota.dailyLimit }} 次</template>
+              </span>
             </div>
             <div class="composer-right">
               <ModelPicker
@@ -836,7 +860,10 @@ onMounted(async () => {
   gap: var(--s-3);
   margin-top: var(--s-2);
 }
-.composer-left { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+.composer-left { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-3); min-width: 0; }
+.quota { color: var(--ink-2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.quota.low { color: var(--danger); }
+.quota-refresh { border: 0; background: transparent; color: var(--moss); cursor: pointer; text-decoration: underline; }
 .composer-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); min-width: 0; }
 .input-error { color: var(--danger); font-size: var(--fs-12); }
 .count { color: color-mix(in srgb, var(--ink-2) 80%, var(--paper)); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }

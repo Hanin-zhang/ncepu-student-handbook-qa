@@ -1,4 +1,4 @@
-import { ApiResponse, Citation, ErrorCode } from './types'
+import { type ApiResponse, type Citation, type DailyQuota, ErrorCode } from './types'
 import { ApiError, authHeaders } from './client'
 
 /** SSE 七帧（docs/api/chat-sse.md §3）。 */
@@ -14,7 +14,7 @@ export type SseEvent =
 export interface StreamHandlers {
   onEvent: (e: SseEvent) => void
   /** 流建立前的失败（HTTP 4xx/5xx + JSON），不是 SSE error 帧 */
-  onPrepareError?: (err: ApiError) => void
+  onPrepareError?: (err: ApiError, quota?: DailyQuota) => void
 }
 
 function parseFrame(raw: string): SseEvent | null {
@@ -46,7 +46,7 @@ export async function streamChat(
 ): Promise<void> {
   const resp = await fetch('/api/chat', {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
+    headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Trace-Id': traceId }),
     body: JSON.stringify({ sessionId, question }),
     signal
   })
@@ -65,7 +65,8 @@ export async function streamChat(
       payload?.traceId ?? ''
     )
     if (payload?.code === ErrorCode.UNAUTHORIZED) throw err
-    handlers.onPrepareError?.(err)
+    handlers.onPrepareError?.(err, payload?.code === ErrorCode.DAILY_QUOTA_EXHAUSTED
+      ? payload.data as DailyQuota : undefined)
     return
   }
 

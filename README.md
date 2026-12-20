@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | 后端（业务） | Java 21 · Spring Boot 3.5.16 · Maven | 认证、会话、文档、审计、SSE 网关 |
 | 并发模型 | JDK 21 虚拟线程 | `SPRING_THREADS_VIRTUAL_ENABLED=true`；SSE driver、标题生成、审计写入均显式使用 `Thread.ofVirtual()` |
-| 持久层 | MyBatis-Plus · MySQL 8.0 | 11 张表：用户/角色/会话/消息/引用/文档/分块/违禁词/审计/邮箱验证码 |
+| 持久层 | MyBatis-Plus · MySQL 8.0 | 12 张表：用户/角色/会话/消息/引用/文档/分块/违禁词/审计/邮箱验证码/每日提问额度 |
 | 安全 | Spring Security + JWT（jjwt）· BCrypt | stateless，401/403 统一出口 |
 | 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 4 个 RPC，强制 TLS 和 HMAC 验签 |
 | 后端（AI） | Python 3.11 · grpcio 1.62.3 · pydantic 2.8 | 解析、分块、检索、生成、边界守卫 |
@@ -323,6 +323,8 @@ bash scripts/dev-up.sh
 
 两份 Compose 文件分别启动 MySQL 与 Qdrant；`dev-up.sh` 启动 Python gRPC、Java 与前端，日志写入 `.dev-logs/`。按 Ctrl+C 停止脚本管理的进程，Compose 容器单独管理。
 
+P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/db/p17_daily_quota.sql)，上面的迁移脚本会自动发现它。使用本机 MySQL 时请参阅 [P17 实现说明](docs/P17-实现说明.md)。
+
 **3. 导入手册并验证**
 
 1. 用管理员账号进入[文档管理](http://127.0.0.1:5173/admin/documents)，上传 [学生手册.md](学生手册.md)；
@@ -393,7 +395,7 @@ bash scripts/dev-up.sh
 | `LLM_TIMEOUT_CONNECT` / `LLM_TIMEOUT_FIRST_TOKEN` / `LLM_TIMEOUT_TOTAL` | 三段超时 |
 | `MODELS_CONFIG_PATH` | 模型注册表路径，默认 `config/models.yaml` |
 
-**上传与限流**
+**上传与每日提问额度**
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -401,7 +403,8 @@ bash scripts/dev-up.sh
 | `UPLOAD_MAX_REQUEST_BYTES` | 20971520 | multipart 总上限，必须大于单文件上限 |
 | `UPLOAD_CHUNK_BYTES` | 524288 | gRPC 分块大小 |
 | `SSE_TIMEOUT_MS` / `SSE_HEARTBEAT_MS` | 180000 / 15000 | SSE 超时与心跳 |
-| `RATELIMIT_ENABLED` / `RATELIMIT_CHAT_PER_MIN` / `RATELIMIT_LOGIN_PER_MIN` | `true` / 20 / 10 | 已纳入配置，**限流过滤器尚未实现** |
+| `CHAT_DAILY_QUOTA_ENABLED` / `CHAT_DAILY_QUOTA_LIMIT` | `true` / 30 | 按账号限制每日提问次数，跨会话和模型共享 |
+| `CHAT_DAILY_QUOTA_TIMEZONE` / `CHAT_DAILY_QUOTA_ADMIN_EXEMPT` | `Asia/Shanghai` / `true` | 自然日时区与管理员豁免 |
 
 **会话标题（Java）**
 
@@ -491,7 +494,7 @@ bash scripts/dev-up.sh
 | --- | --- | --- |
 | nonce 缓存 | 仅在 Python 单进程生命周期内生效，重启会清空，多进程间不共享 | [P16 说明](docs/ops/hmac.md) |
 | 文档删除 | **未实现**。gRPC `DeleteDocument` 显式返回 `UNIMPLEMENTED`；管理端删除为逻辑删除（`status=DELETED`，行保留） | [`rag_service.py`](python-rag/app/rag_service.py)、[`DocumentStatus.java`](java-service/src/main/java/com/ncepu/rag/entity/DocumentStatus.java) |
-| 限流 | **未实现**。`RATELIMIT_*` 仅被配置绑定与启动日志引用，无过滤器 | `java-service/src/main/java` 中不存在 `RateLimitFilter` |
+| 提问额度 | 每日次数已实现，暂缓通用分钟限流，原验证码冷却和窗口限制保留 | [P17 实现说明](docs/P17-实现说明.md) |
 | 客户端 mTLS | 当前是**单向 TLS**：Java 校验服务端证书，Python 不校验客户端证书 | [`GrpcClientConfig.java`](java-service/src/main/java/com/ncepu/rag/client/GrpcClientConfig.java)、[`__main__.py`](python-rag/app/__main__.py) |
 | 作者身份 | 贡献图显示 3 个作者，其中两个为同一人不同设备 | `LKH-Arch` 与 `LAPTOP-...\ASUS` 邮箱相同 |
 
@@ -509,9 +512,8 @@ bash scripts/dev-up.sh
 
 ### 建议的下一步
 
-1. P17 接入 `RateLimitFilter` 和令牌桶，阈值外置。
-2. P18 实现 `DeleteDocument`，逻辑删除业务记录并清理向量和原文件。
-3. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
+1. P18 实现 `DeleteDocument`，逻辑删除业务记录并清理向量和原文件。
+2. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。
 

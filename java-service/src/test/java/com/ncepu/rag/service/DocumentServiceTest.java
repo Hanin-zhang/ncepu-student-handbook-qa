@@ -246,6 +246,6 @@ class DocumentServiceTest {
                 new AppProperties.Chat(500, 10),
                 new AppProperties.Cors("http://localhost:5173"),
                 new AppProperties.Upload(1024 * 1024, "md,txt", 524_288),
-                new AppProperties.RateLimit(true, 20, 10));
+                new AppProperties.DailyQuota(true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));
     }
 }

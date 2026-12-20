@@ -204,7 +204,8 @@ class AppPropertiesStartupTest {
             assertThat(p.sse().heartbeatMs()).isEqualTo(15_000);
             assertThat(p.upload().allowedExt()).isEqualTo("md,txt");
             assertThat(p.upload().maxBytes()).isEqualTo(10_485_760L);
-            assertThat(p.rateLimit().chatPerMin()).isEqualTo(20);
+            assertThat(p.dailyQuota()).isEqualTo(new AppProperties.DailyQuota(
+                    true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));
         }
     }
 

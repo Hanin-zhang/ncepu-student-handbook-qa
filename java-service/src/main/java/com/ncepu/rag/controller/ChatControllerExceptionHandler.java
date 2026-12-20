@@ -3,8 +3,10 @@ package com.ncepu.rag.controller;
 import com.ncepu.rag.common.ApiResponse;
 import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.dto.DailyQuotaView;
 import com.ncepu.rag.security.AuthException;
 import com.ncepu.rag.service.ChatException;
+import com.ncepu.rag.service.DailyQuotaExceededException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +35,15 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 public class ChatControllerExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ChatControllerExceptionHandler.class);
+
+    @ExceptionHandler(DailyQuotaExceededException.class)
+    public ResponseEntity<ApiResponse<DailyQuotaView>> handleQuota(
+            DailyQuotaExceededException exception, HttpServletRequest request) {
+        return ResponseEntity.status(ErrorCodes.httpStatus(exception.getCode()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(ApiResponse.fail(exception.getCode(), exception.getMessage(),
+                        TraceId.fromRequest(request), exception.quota()));
+    }
 
     @ExceptionHandler(ChatException.class)
     public ResponseEntity<ApiResponse<Void>> handleChat(

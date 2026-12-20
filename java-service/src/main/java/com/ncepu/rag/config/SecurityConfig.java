@@ -17,7 +17,9 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.header.HeaderWriterFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -98,6 +100,15 @@ public class SecurityConfig {
                 // JWT 只通过 Authorization Header 传递，不使用 Cookie。
                 // 因此关闭 CSRF；若未来改用 Cookie，必须重新启用 CSRF。
                 .csrf(AbstractHttpConfigurer::disable)
+
+                // SSE 快速回放可能与过滤器退出并发提交响应。提前写完安全头，避免两个线程修改 Tomcat 响应头。
+                .headers(headers -> headers.withObjectPostProcessor(new ObjectPostProcessor<HeaderWriterFilter>() {
+                    @Override
+                    public <O extends HeaderWriterFilter> O postProcess(O filter) {
+                        filter.setShouldWriteHeadersEagerly(true);
+                        return filter;
+                    }
+                }))
 
                 // 无状态会话。
                 .sessionManagement(session ->

@@ -145,10 +145,11 @@ app:
     max-bytes: ${UPLOAD_MAX_BYTES:10485760}      # 10 MB，建议值待确认
     allowed-ext: ${UPLOAD_ALLOWED_EXT:md,txt}
     chunk-bytes: ${UPLOAD_CHUNK_BYTES:524288}    # 512 KB，建议值
-  ratelimit:
-    enabled: ${RATELIMIT_ENABLED:true}
-    chat-per-min: ${RATELIMIT_CHAT_PER_MIN:20}   # 建议值待确认 Q-14
-    login-per-min: ${RATELIMIT_LOGIN_PER_MIN:10} # 建议值待确认 Q-14
+  daily-quota:
+    enabled: ${CHAT_DAILY_QUOTA_ENABLED:true}
+    limit: ${CHAT_DAILY_QUOTA_LIMIT:30}
+    timezone: ${CHAT_DAILY_QUOTA_TIMEZONE:Asia/Shanghai}
+    admin-exempt: ${CHAT_DAILY_QUOTA_ADMIN_EXEMPT:true}
 
 # 审计异步写库（P08）：固定线程池 + 有界队列；队列满丢弃并计数，不阻塞业务线程
 audit:

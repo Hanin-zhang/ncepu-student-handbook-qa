@@ -64,6 +64,9 @@ public final class ErrorCodes {
     /** 问题过长。HTTP 400（P09 启用）。 */
     public static final int QUESTION_TOO_LONG = 4001;
 
+    /** 每日提问次数耗尽（P17）。 */
+    public static final int DAILY_QUOTA_EXHAUSTED = 4002;
+
     /** 未分类的内部错误。HTTP 500。 */
     public static final int INTERNAL_ERROR = 5001;
 
@@ -79,7 +82,7 @@ public final class ErrorCodes {
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;
             case STATE_CONFLICT, DUPLICATE_RESOURCE -> 409;
-            case RATE_LIMITED -> 429;
+            case RATE_LIMITED, DAILY_QUOTA_EXHAUSTED -> 429;
             case RAG_UNAVAILABLE -> 503;
             case RAG_TIMEOUT -> 504;
             case UPSTREAM_MODEL_UNAVAILABLE -> 502;

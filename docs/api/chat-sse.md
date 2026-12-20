@@ -35,10 +35,17 @@
 | 会话不存在 / 已删除 | 404 | 1004 |
 | 同一 trace 正在处理中，或上次失败 | 409 | 1006 |
 | 问题超过长度上限 | 400 | 4001 |
+| 今日提问次数耗尽（P17） | 429 | 4002 |
 | 未预期错误 | 500 | 5001 |
 
 > 控制器不写 `produces=text/event-stream`，异常响应显式 `application/json`；
 > 即使请求头只有 `Accept: text/event-stream`，也不会变成 406。
+
+### 2.1 每日提问次数（P17）
+
+登录后调用 `GET /api/chat/quota` 查询自己的额度。返回 `code=0`，`data` 含 `enabled`、`dailyLimit`、`usedCount`、`remainingCount`、`resetAt`。最后一项为带时区偏移的 ISO 8601 时间。关闭限制或用户豁免时，`enabled=false`，次数为 0，重置时间为空。
+
+超限时 `POST /api/chat` 在第一帧前返回 HTTP 429 和业务码 4002，`data` 同样携带额度快照。客户端保留草稿，按重置时间刷新。相同用户、会话、问题和 trace 的已完成请求仍可回放。详见 [P17 实现说明](../P17-实现说明.md)。
 
 ## 3. 七个帧
 
@@ -85,7 +92,8 @@ SSE 与数据库使用**同一份去前缀取值**，前端看不到 proto 枚�
 | `RAG_TIMEOUT` | Java | gRPC deadline / 等待流终止超时 |
 | `RAG_AUTH_FAILED` | Java | 服务间认证失败（P16 启用，见 [HMAC 排障](../ops/hmac.md)） |
 | `RAG_ERROR` | Java | 其它 RAG 异常 |
-| `CLIENT_DISCONNECTED` | Java | 客户端断开，仅用于落库状态；不会发给已断开的客户端 |
+| `CLIENT_DISCONNECTED` | Java | 客户端中途断开，计次，不向断开的连接发送 |
+| `SSE_TIMEOUT` | Java | 服务端 SSE 超时，退次，仅用于收尾 |
 
 ### 4.3 `citations[]`
 

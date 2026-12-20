@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -32,6 +33,15 @@ public class ChatMessage {
     private String traceId;
     private Integer latencyMs;
     private LocalDateTime createdAt;
+    private LocalDate quotaDate;
+
+    public LocalDate getQuotaDate() {
+        return quotaDate;
+    }
+
+    public void setQuotaDate(LocalDate quotaDate) {
+        this.quotaDate = quotaDate;
+    }
 
     public Long getId() {
         return id;

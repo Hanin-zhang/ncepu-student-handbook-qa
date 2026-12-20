@@ -5,62 +5,74 @@ import com.ncepu.rag.entity.ChatMessage;
 import com.ncepu.rag.entity.ChatMessageStatus;
 import com.ncepu.rag.entity.ChatRole;
 import com.ncepu.rag.mapper.ChatMessageMapper;
+import com.ncepu.rag.service.DailyQuotaService;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/**
- * 启动时清理僵尸 PENDING（P09）。
- *
- * <p>进程被 {@code kill -9} 或收尾失败时，ASSISTANT 行会停在 PENDING；同一条 trace
- * 的重试会一直 409。启动时把超过阈值的 PENDING 置 ERROR，给重试让路。
- *
- * <p>两个刻意的选择：
- * <ul>
- *   <li><b>异步执行</b>（虚拟线程）：数据库不可用时，同步执行会阻塞启动最多
- *       {@code hikari.connection-timeout}；异步只留一条 WARN，不拖慢服务。</li>
- *   <li><b>失败不抛</b>：清理是运维兜底，不是启动前置条件。</li>
- * </ul>
- *
- * <p>只清 ASSISTANT 行：USER 行插入时就是 OK，不存在僵尸。
- */
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/** 启动时和运行中兜底清理 PENDING。快速重启时，刚遗留的消息可能尚未达到阈值。 */
 @Component
 public class ChatPendingSweeper implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ChatPendingSweeper.class);
-
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofVirtual().name("chat-pending-sweeper").factory());
     private final ChatMessageMapper messageMapper;
-    private final AppProperties props;
+    private final DailyQuotaService quotaService;
+    private final TransactionTemplate transactions;
+    private final long staleMinutes;
 
-    public ChatPendingSweeper(ChatMessageMapper messageMapper, AppProperties props) {
+    public ChatPendingSweeper(ChatMessageMapper messageMapper, AppProperties props,
+                              DailyQuotaService quotaService, TransactionTemplate transactions) {
         this.messageMapper = messageMapper;
-        this.props = props;
+        this.quotaService = quotaService;
+        this.transactions = transactions;
+        // 定时扫描不能误收仍在等待 gRPC 的流。
+        this.staleMinutes = Math.max(props.chat().pendingStaleMinutes(),
+                (props.rag().timeouts().chatMs() + 5_000L) / 60_000L + 1);
     }
 
     @Override
     public void run(ApplicationArguments args) {
-        Thread.ofVirtual().name("chat-pending-sweeper").start(this::sweep);
+        scheduler.scheduleWithFixedDelay(this::sweep, 0, 1, TimeUnit.MINUTES);
+    }
+
+    @PreDestroy
+    void stop() {
+        scheduler.shutdownNow();
     }
 
     void sweep() {
-        int minutes = props.chat().pendingStaleMinutes();
         try {
-            // minutes 来自 @Min(1) 的配置，拼进 SQL 不存在注入面；
-            // 用 NOW(3) 而不是 Java 时间，避免 JVM 与 DB 时区不一致误杀新记录。
-            int affected = messageMapper.update(null, Wrappers.<ChatMessage>update()
+            var stale = messageMapper.selectList(Wrappers.<ChatMessage>query()
+                    .select("id")
                     .eq("role", ChatRole.ASSISTANT.name())
                     .eq("status", ChatMessageStatus.PENDING.name())
-                    .apply("created_at < DATE_SUB(NOW(3), INTERVAL " + minutes + " MINUTE)")
-                    .set("status", ChatMessageStatus.ERROR.name()));
-
-            if (affected > 0) {
-                log.warn("启动清理僵尸 PENDING {} 条（阈值 {} 分钟）", affected, minutes);
+                    .apply("created_at < DATE_SUB(NOW(3), INTERVAL {0} MINUTE)", staleMinutes)
+                    .orderByAsc("created_at")
+                    .last("LIMIT 100"));
+            for (ChatMessage message : stale) {
+                transactions.executeWithoutResult(tx -> {
+                    int affected = messageMapper.update(null, Wrappers.<ChatMessage>update()
+                            .eq("id", message.getId())
+                            .eq("status", ChatMessageStatus.PENDING.name())
+                            .set("status", ChatMessageStatus.ERROR.name()));
+                    if (affected == 1) {
+                        quotaService.refund(message.getId());
+                        log.warn("清理过期 PENDING message_id={}", message.getId());
+                    }
+                });
             }
         } catch (RuntimeException exc) {
-            // 无库/库未就绪：只提示，不影响服务启动。
-            log.warn("启动清理僵尸 PENDING 失败（忽略）：{}", exc.toString());
+            log.warn("清理过期 PENDING 失败，下轮重试：{}", exc.toString());
         }
     }
 }
