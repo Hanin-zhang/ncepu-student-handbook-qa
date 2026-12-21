@@ -93,8 +93,6 @@ jobs:
           file: ${{ matrix.name == 'java' && 'java-service' || matrix.name == 'python' && 'python-rag' || 'web' }}/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          # 读取 image-cache.yml 在 main 上预热的层。各发布 tag 之间无法直接共享缓存。
-          cache-from: type=gha,scope=${{ matrix.name }}
           # 不再推 sha-<commit> 标签（不可读）；提交 SHA 完整记录在 revision label 里，
           # 回滚用 <版本号>-<打包时间> 标签，人眼可辨。
           labels: |
