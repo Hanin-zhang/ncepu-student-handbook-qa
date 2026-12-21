@@ -324,7 +324,15 @@ bash scripts/dev-up.sh
 
 两份 Compose 文件分别启动 MySQL 与 Qdrant；`dev-up.sh` 启动 Python gRPC、Java 与前端，日志写入 `.dev-logs/`。按 Ctrl+C 停止脚本管理的进程，Compose 容器单独管理。
 
-P17 需要先执行 [每日提问额度迁移](java-service/src/main/resources/db/p17_daily_quota.sql)，上面的迁移脚本会自动发现它。使用本机 MySQL 时请参阅 [P17 实现说明](docs/P17-实现说明.md)。
+**使用本机 MySQL** 时，跳过启动 MySQL 容器的命令，将上面的 `--apply` 换成以下命令。先建好目标库并确认根目录 `.env` 的 `JAVA_DB_URL`、`JAVA_DB_USER`、`JAVA_DB_PASSWORD` 指向有建表和修改表权限的本地账号。
+
+```bash
+bash scripts/db-migrate.sh --local
+```
+
+本机模式只连接 `127.0.0.1` 或 `localhost`。脚本按文件名顺序执行 [db 目录](java-service/src/main/resources/db) 下未登记的 SQL，成功后写入 `schema_migration`。首次接入手工建过表的库时，由各 SQL 检查已有结构。失败时脚本停止，修复后重跑会跳过已登记文件。
+
+P17 的 [每日提问额度迁移](java-service/src/main/resources/db/p17_daily_quota.sql) 会随上述命令执行。详见 [P17 实现说明](docs/P17-实现说明.md)。
 
 P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p18_document_delete.sql)。迁移脚本会自动发现它。本机 MySQL 操作及异常恢复见 [P18 实现说明](docs/P18-实现说明.md)。
 
@@ -486,6 +494,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 - 一个功能或一组关联修复对应一个 PR，标题与提交信息同风格；
 - PR 应包含：改动范围、验证方式（跑了哪些测试 / 如何手工验证）、对现有行为的影响；
 - 涉及配置、部署、接口契约的改动，必须同步 `.env.example` 与 `docs/`。
+- 每次改库必须同步在 [db 目录](java-service/src/main/resources/db) 新增可重复执行的 `.sql` 迁移。已登记的文件不会重跑，后续修正需使用新文件名。
 
 **待补齐（当前缺失）**
 

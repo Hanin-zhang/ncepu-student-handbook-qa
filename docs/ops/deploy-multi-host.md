@@ -137,21 +137,21 @@ titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线�
 | 打 tag `v1.0.0` | 构建 3 个镜像（java/python/web）→ 两台全量部署 |
 | Actions 手动触发 `target=java` | 只部署 Java 主机（java-app + web） |
 | `target=web` | 只部署 Web（与 Java 同机，等价于 java） |
-| 手动触发 `run_migrations=true` | Java 部署后执行 `db-migrate.sh --apply` |
+| 手动触发 `run_migrations=true` | Java 部署后额外复跑一次 `db-migrate.sh --apply` |
 
 ### 4.2 首次部署（重要）
 
-数据库里**已有表**（开发时建的），但 `schema_migration` 表是新的。直接 `--apply` 会重复执行
-`CREATE TABLE` / `ALTER TABLE` 而报错。首次要**基线登记**：
+Java 主机每次部署都会同步 `java-service/src/main/resources/db/*.sql` 和 `scripts/db-migrate.sh`。MySQL 就绪后，CD 在启动 Java 前执行以下迁移。空库按文件名顺序执行全部 SQL，后续按 `schema_migration` 跳过已登记文件。
 
 ```bash
 ssh <java 主机>
 cd /opt/student-rag/java
-bash db-migrate.sh --baseline     # 只登记，不执行
-bash db-migrate.sh --apply        # 之后再跑，只会执行新增脚本
+bash db-migrate.sh --apply
 ```
 
-全新空库则跳过 baseline，直接 `--apply`。
+已有业务表但无迁移记录时，Compose 默认假定 P09 及之前的结构完整，自动登记这些文件，P11 及以后仍逐个执行。手动 `--baseline` 也只登记 P09 及之前的脚本。如果仅建过部分表，首次迁移前在主机 `.env` 设置 `AUTO_BASELINE=0`，让幂等 SQL 补齐缺失结构。
+
+本机直连 MySQL 使用仓库根目录的 `bash scripts/db-migrate.sh --local`，默认逐个执行未登记的 SQL，不做自动基线。
 
 ### 4.3 回滚
 
