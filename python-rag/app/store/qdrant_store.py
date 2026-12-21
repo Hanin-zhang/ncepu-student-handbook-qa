@@ -269,7 +269,21 @@ class QdrantStore:
 
         return result.count
 
-    
+    def iter_payloads(self, page_size: int = 256):
+        """仅遍历本知识库，重建关键词索引不需要下载向量。"""
+        if not self.client.collection_exists(self.collection_name):
+            return
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name, limit=page_size, offset=offset,
+                with_payload=True, with_vectors=False,
+            )
+            for point in points:
+                yield point.payload
+            if offset is None:
+                break
+
     def search(
         self,
         query_vector,

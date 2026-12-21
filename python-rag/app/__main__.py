@@ -89,6 +89,8 @@ async def _serve(settings: Settings) -> int:
     server, _ = create_secure_server(settings, service, f"0.0.0.0:{settings.grpc_port}")
     # 第二步：启动服务（端口开始监听）
     await server.start()
+    if service.keyword_index:
+        service.keyword_index.start()
 
     # 打印启动信息，分别输出到日志和标准输出
     logger.info(

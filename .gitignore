@@ -36,3 +36,5 @@ java-service/storage/
 
 # 本地 Qdrant 数据
 .dev-data/
+
+.codebase-memory

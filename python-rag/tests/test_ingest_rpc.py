@@ -354,3 +354,31 @@ def test_ingest_unsupported_extension_rejected(service, settings: Settings):
 
     assert context.aborted is not None
     assert context.aborted[0] == grpc.StatusCode.INVALID_ARGUMENT
+
+
+def test_bm25_delete_sync(service, store):
+    """真实 RPC 编排 + 本地 Qdrant，覆盖新增、同一 ID 替换和删除。"""
+    index = service.keyword_index
+    index.start()
+
+    def search(word):
+        assert index.wait_for(index.read()[2], 10)
+        current, excluded, _ = index.read()
+        return current.search(word, 5, excluded)
+
+    try:
+        for doc, text in [("a", "国家励志奖学金"), ("b", "勤工助学")]:
+            result, _ = _ingest(service, _frames(("# 测试\n\n" + text).encode(), doc))
+            assert result.success
+        assert search("励志")[0].doc_id == "a"
+        assert len(list(store.iter_payloads(page_size=1))) == 2
+        result, _ = _ingest(service, _frames("# 测试\n\n退役士兵".encode(), "a"))
+        assert result.success
+        assert not search("励志")
+        assert search("退役士兵")[0].doc_id == "a"
+        req = pb2.DeleteDocumentRequest(document_id="a")
+        assert asyncio.run(service.DeleteDocument(req, FakeContext())).success
+        assert not search("退役士兵")
+        assert search("勤工助学")[0].doc_id == "b"
+    finally:
+        service.close()

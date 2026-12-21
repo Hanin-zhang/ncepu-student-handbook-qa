@@ -119,6 +119,8 @@ public record AppProperties(
             @Min(1000) long heartbeatMs) {
     }
 
+    public enum SearchMode { VECTOR, HYBRID }
+
     /**
      * 问答入参约束（FR-23）。
      *
@@ -128,7 +130,8 @@ public record AppProperties(
      */
     public record Chat(
             @Min(1) int questionMaxLen,
-            @Min(1) int pendingStaleMinutes) {
+            @Min(1) int pendingStaleMinutes,
+            @NotNull SearchMode retrievalMode) {
     }
 
     /** CORS 白名单，禁止 {@code *} 与 credentials 共存（NFR-11）。 */

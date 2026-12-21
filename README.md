@@ -120,6 +120,7 @@ flowchart LR
 
 - **入库**：管理员上传文档，Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。详见[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
 - **问答**：Java 校验会话归属并加载历史，Python 只取最近两组完整问答参与追问改写；结合当前问题与可识别主题检索后，结果流式返回。详见 [SSE 事件](docs/api/chat-sse.md)与 [gRPC 契约](proto/rag_service.proto)。
+- **混合检索** 通过 Java 的 `RETRIEVAL_MODE=HYBRID` 启用。Python 并发查询向量和 BM25，按 RRF 融合。新索引在后台构建，旧快照继续服务。详见 [P20 实现与评测](docs/P20-实现说明.md)。
 - **维护**：前端在 [web](web/)，业务服务在 [java-service](java-service/)，检索生成在 [python-rag](python-rag/)，模型清单见 [config/models.yaml](config/models.yaml)。
 
 ### 问答主链路
@@ -351,7 +352,9 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | `AUTH_EMAIL_ENABLED` | `false` | 关闭时邮箱验证码接口返回参数错误 |
 | `AVATAR_STORAGE` | `local` | 切 `oss` 时读取 `OSS_*` 配置 |
 | `TITLE_ENABLED` | `true` | 会话标题自动生成；失败自动降级为规则截断 |
-| `RETRIEVAL_MIN_SCORE` | `0` | `<=0` 视为关闭分数阈值 |
+| `RETRIEVAL_MODE` | `VECTOR` | Java 选择纯向量或 `HYBRID`，修改后重启 Java |
+| `BM25_ENABLED` | `true` | Python 后台维护内存快照，关闭时使用纯向量 |
+| `RETRIEVAL_MIN_SCORE` | `0` | 仅过滤向量相似度，非正值关闭 |
 | `UPLOAD_ALLOWED_EXT` | `md,txt,pdf,docx` | 扩展名白名单；不在名单内的文件不会发出 gRPC 调用 |
 
 ### 变量清单
@@ -507,7 +510,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | 项 | 说明 |
 | --- | --- |
 | 文档格式 | 每次一份 Markdown、TXT、文本型 PDF 或 DOCX，拒绝扫描和混合扫描件 |
-| 检索策略 | 仅向量检索；BM25、RRF、Reranker 为二期（`RETRIEVAL_MODE_HYBRID` 已在契约中预留） |
+| 检索策略 | P20 已支持 BM25 与 RRF，索引适用于单进程、低频写入。P21 重排尚未接入 |
 | 权限模型 | 无文档级 ACL 过滤；`query_filter` 恒为 `None` 并有回归测试锁定 |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
 | 运维 | 无监控告警、无 Redis Streams、无 K8s 部署 |
@@ -516,7 +519,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 ### 建议的下一步
 
-1. P20 评测向量检索基线并接入 BM25 和 RRF。
+1. P21 在 [P20 评测集](docs/P20-实现说明.md) 上比较向量、混合与重排效果。
 2. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。

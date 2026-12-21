@@ -136,6 +136,7 @@ app:
     timeout-ms: ${SSE_TIMEOUT_MS:180000}
     heartbeat-ms: ${SSE_HEARTBEAT_MS:15000}
   chat:
+    retrieval-mode: ${RETRIEVAL_MODE:VECTOR}
     question-max-len: ${CHAT_QUESTION_MAX_LEN:500}
     # 超过该时长的 PENDING 视为僵尸（进程被 kill / 收尾失败），启动时置 ERROR。
     pending-stale-minutes: ${CHAT_PENDING_STALE_MINUTES:10}

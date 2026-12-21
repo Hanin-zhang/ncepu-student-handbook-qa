@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +30,8 @@ class DocumentDeletionPool:
     WORKERS = 2
     WAITING = 20
 
-    def __init__(self, get_store: Callable[[], QdrantStore], files: FileStore):
+    def __init__(self, get_store: Callable[[], QdrantStore], files: FileStore, index=None):
+        self._index = index
         self._store = get_store
         self._files = files
         self._executor = ThreadPoolExecutor(max_workers=self.WORKERS, thread_name_prefix="doc-delete")
@@ -71,14 +73,15 @@ class DocumentDeletionPool:
     def _clean(self, doc_id: str, trace: str) -> pb2.OperationResult:
         code = "VECTOR_DELETE_FAILED"
         try:
-            store = self._store()
-            count = store.count_by_doc(doc_id)
-            if count:
-                store.delete_by_doc(doc_id)
-                if store.count_by_doc(doc_id) != 0:
-                    raise RuntimeError("清理后仍有向量残留")
-            code = "FILE_DELETE_FAILED"
-            self._files.remove_document(doc_id)
+            with self._index.changing(doc_id, deleting=True) if self._index else nullcontext():
+                store = self._store()
+                count = store.count_by_doc(doc_id)
+                if count:
+                    store.delete_by_doc(doc_id)
+                    if store.count_by_doc(doc_id) != 0:
+                        raise RuntimeError("清理后仍有向量残留")
+                code = "FILE_DELETE_FAILED"
+                self._files.remove_document(doc_id)
         except Exception:
             logger.exception("删除失败 doc_id=%s trace_id=%s code=%s", doc_id, trace, code)
             message = "向量清理未完成" if code == "VECTOR_DELETE_FAILED" else "原文件清理未完成"

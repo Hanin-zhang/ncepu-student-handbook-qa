@@ -116,7 +116,7 @@ def select_chunks_within_budget(
     )
     while used > budget_tokens and len(kept) > 1:
         # 丢掉当前分数最低的一块；不改变其余块的相对顺序。
-        drop = min(range(len(kept)), key=lambda i: kept[i].score)
+        drop = min(range(len(kept)), key=lambda i: (kept[i].score, -i))
         dropped = kept.pop(drop)
         used -= counter.count(dropped.text)
         logger.warning(

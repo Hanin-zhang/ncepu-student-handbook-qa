@@ -71,10 +71,22 @@ class ChatServiceTest {
         titleService = mock(TitleService.class);
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
-                bannedWordService, TestTransactions.template(), props(), auditService,
+                bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
                 titleService, mock(DailyQuotaService.class));
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
+    }
+
+    @Test
+    void hybridModeIsIncludedInChatRequest() {
+        service = new ChatService(sessionService, messageMapper, citationMapper,
+                bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
+                auditService, titleService, mock(DailyQuotaService.class));
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        stubInsertIds();
+        var request = service.prepare(user, new ChatReq("7", "转专业"), "p20").grpcRequest();
+        assertThat(request.getRetrieval().getModeValue()).isEqualTo(2);
     }
 
     // ---------------------------------------------------------------- prepare
@@ -93,6 +105,7 @@ class ChatServiceTest {
         assertThat(ctx.traceId()).isEqualTo("trace-1");
 
         ChatRequest request = ctx.grpcRequest();
+        assertThat(request.getRetrieval().getModeValue()).isEqualTo(1);
         assertThat(request.getUserId()).isEqualTo("1");
         assertThat(request.getSessionId()).isEqualTo("7");
         assertThat(request.getMemoryEnabled()).isFalse();
@@ -443,7 +456,7 @@ class ChatServiceTest {
                 System.nanoTime() - 5_000_000L, null);
     }
 
-    private static AppProperties props() {
+    private static AppProperties props(AppProperties.SearchMode mode) {
         return new AppProperties(
                 new AppProperties.Hmac("k1", "secret", 60),
                 new AppProperties.Rag("127.0.0.1", 50051,
@@ -451,7 +464,7 @@ class ChatServiceTest {
                         new AppProperties.Rag.Timeouts(170000, 300000, 10000)),
                 new AppProperties.Jwt("0123456789abcdef0123456789abcdef", 7200, false),
                 new AppProperties.Sse(180000, 15000),
-                new AppProperties.Chat(500, 10),
+                new AppProperties.Chat(500, 10, mode),
                 new AppProperties.Cors("http://localhost:5173"),
                 new AppProperties.Upload(1024 * 1024, "md,txt", 524288),
                 new AppProperties.DailyQuota(true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));

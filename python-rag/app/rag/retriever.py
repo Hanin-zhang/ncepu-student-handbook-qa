@@ -35,6 +35,14 @@ class RetrievedChunk:
     chunk_index: int
     text: str
     score: float
+    vector_rank: int | None = None
+    keyword_rank: int | None = None
+    vector_score: float | None = None
+    bm25_score: float | None = None
+
+    @property
+    def key(self) -> tuple[str, str, int]:
+        return self.doc_id, self.version, self.chunk_index
 
 
 class VectorRetriever:
@@ -64,7 +72,7 @@ class VectorRetriever:
         if not isinstance(question, str) or not question.strip():
             raise ValueError("查询内容不能为空")
         if mode not in (0, 1):  # 0=UNSPECIFIED（按 VECTOR 处理），1=VECTOR
-            raise ValueError(f"一期只支持向量检索，mode={mode}")
+            raise ValueError(f"VectorRetriever 只接受向量模式，mode={mode}")
         if not math.isfinite(score_threshold):
             score_threshold = 0.0
 
@@ -88,6 +96,10 @@ class VectorRetriever:
     @staticmethod
     def _to_chunk(hit: Any) -> RetrievedChunk:
         payload = getattr(hit, "payload", None) or {}
+        return VectorRetriever.from_payload(payload, float(getattr(hit, "score", 0.0) or 0.0))
+
+    @staticmethod
+    def from_payload(payload: dict, score: float = 0.0) -> RetrievedChunk:
         return RetrievedChunk(
             doc_id=str(payload.get("doc_id") or ""),
             title=str(payload.get("title") or ""),
@@ -97,5 +109,5 @@ class VectorRetriever:
             version=str(payload.get("version") or "v1"),
             chunk_index=int(payload.get("chunk_index") or 0),
             text=str(payload.get("text") or ""),
-            score=float(getattr(hit, "score", 0.0) or 0.0),
+            score=score,
         )

@@ -41,6 +41,7 @@ from app.rag.generator import (
     select_chunks_within_budget,
 )
 from app.rag.guard import Guard, GuardReason
+from app.rag.hybrid_retriever import HybridRetriever
 from app.rag.memory import BULLET_POINTS, CLAUSES_FIRST, explicit_preference, format_answer, format_memories
 from app.rag.retriever import RetrievalError, VectorRetriever
 from app.rag.skill_loader import Skill
@@ -148,7 +149,7 @@ async def run_chat(
     *,
     settings: Settings,
     skill: Skill,
-    retriever: VectorRetriever,
+    retriever: VectorRetriever | HybridRetriever,
     llm,
     trace_id: str,
     guard: Guard | None = None,
@@ -160,11 +161,11 @@ async def run_chat(
         await _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "问题不能为空")
 
     mode = _retrieval_mode(request)
-    if mode not in (0, 1):
+    if mode not in (0, 1, pb2.RETRIEVAL_MODE_HYBRID):
         await _abort(
             context,
             grpc.StatusCode.INVALID_ARGUMENT,
-            f"一期只支持向量检索，retrieval.mode={mode}",
+            f"不支持的检索模式，retrieval.mode={mode}",
         )
 
     roles = _roles_snapshot(request)

@@ -134,6 +134,16 @@ class Settings(BaseSettings):
     llm_qwen_model: str = ""
 
     # ---- 检索与分块（均为建议值，待确认）----
+    bm25_enabled: bool = True
+    bm25_top_k: int = Field(10, ge=1, le=100)
+    hybrid_vector_top_k: int = Field(10, ge=1, le=100)
+    bm25_timeout_ms: int = Field(500, ge=1, le=30000)
+    bm25_k1: float = Field(1.5, gt=0, allow_inf_nan=False)
+    bm25_b: float = Field(0.75, ge=0, le=1)
+    bm25_dict_path: str = ""
+    rrf_k: int = Field(1, ge=1, le=10000)
+    rrf_article_weight: float = Field(1.0, gt=0, le=10)
+    rrf_keyword_weight: float = Field(0.4, gt=0, le=10)
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.0
     retrieval_max_top_k: int = 10         # 客户端 top_k 的硬上限，防 prompt 被撑爆
@@ -205,6 +215,7 @@ class Settings(BaseSettings):
             f"llm_provider={self.llm_provider}",
             f"llm_model={self.llm_model}",
             f"default_llm_model={self.default_llm_model}",
+            f"bm25_enabled={self.bm25_enabled}",
             f"retrieval_top_k={self.retrieval_top_k}",
             f"retrieval_max_top_k={self.retrieval_max_top_k}",
             f"chunk_max_tokens={self.chunk_max_tokens}",

@@ -1,0 +1,133 @@
+version: 1
+source: 学生手册.md
+cases:
+- id: K-01
+  question: 普通高等学校学生管理规定第59条规定了哪个机构受理申诉？
+  expected_section: 第二部分 高校学生管理规定 > 普通高等学校学生管理规定 > 第六章 学生申诉
+  expected_clause: 第五十九条
+  evidence: 学校应当成立学生申诉处理委员会
+  answer_points:
+  - 学生申诉处理委员会
+- id: K-02
+  question: 普通本科学生学籍管理规定第六条规定的学制是几年？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第二章 学制、学习年限与学分
+  expected_clause: 第六条
+  evidence: 学制：四年
+  answer_points:
+  - 四年
+- id: K-03
+  question: 根据本科生学籍管理规定第三十一条，学业可以分阶段完成吗？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第五章 休学与复学
+  expected_clause: 第三十一条
+  evidence: 学生可分阶段完成学业
+  answer_points:
+  - 分阶段
+- id: K-04
+  question: 本科生学籍管理规定第35条，入伍后学校保留学籍到什么时候？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第五章 休学与复学
+  expected_clause: 第三十五条
+  evidence: 保留其学籍至退役后两年
+  answer_points:
+  - 退役后两年
+- id: K-05
+  question: 学籍管理规定第三十八条，哪些课程挂科会被预警？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第六章 降级与退学
+  expected_clause: 第三十八条
+  evidence: 对必修课出现不及格的学生予以警示
+  answer_points:
+  - 必修课
+- id: K-06
+  question: 学籍管理规定第四十一条规定的退学属于处分吗？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第六章 降级与退学
+  expected_clause: 第四十一条
+  evidence: 对学生不是一种处分
+  answer_points:
+  - 处分
+- id: K-07
+  question: 学籍管理规定第47条里准予毕业的前提是什么？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第七章 毕业、结业、肄业与学位
+  expected_clause: 第四十七条
+  evidence: 达到学校毕业要求的，学校准予毕业
+  answer_points:
+  - 成绩合格
+- id: K-08
+  question: 本科生学籍管理规定第五十七条授权谁负责解释？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第八章 附则
+  expected_clause: 第五十七条
+  evidence: 授权教务处、学生处负责解释
+  answer_points:
+  - 教务处
+  - 学生处
+- id: K-09
+  question: 专业分流实施细则第9条，学校依据什么确定分流专业？
+  expected_section: 第三部分 教学管理 > 华北电力大学本科生转专业和大类专业分流实施细则 > 第二章 操作程序
+  expected_clause: 第九条
+  evidence: 根据学生分流志愿、学分绩排名确定学生分流专业
+  answer_points:
+  - 志愿
+  - 学分绩
+- id: K-10
+  question: 考试规范第三十一条把违规分为哪几种？
+  expected_section: 第三部分 教学管理 > 华北电力大学考试规范及考试违规处理办法（2022年修订） > 第四章 考试违规及处理办法
+  expected_clause: 第三十一条
+  evidence: 考试违纪、考试作弊、考试严重作弊三种
+  answer_points:
+  - 考试违纪
+  - 考试作弊
+  - 严重作弊
+- id: K-11
+  question: 学位授予工作细则第十一条对硕士论文的独立性有什么要求？
+  expected_section: 第三部分 教学管理 > 华北电力大学学位授予工作细则（2020年修订） > 第三章 硕士学位
+  expected_clause: 第十一条
+  evidence: 由研究生本人独立完成
+  answer_points:
+  - 独立完成
+- id: K-12
+  question: 学生公寓管理规定第十六条规定谁负责配备宿舍家具？
+  expected_section: 第五部分 日常教育管理 > 华北电力大学学生公寓管理规定 > 第五章 宿舍家具和设施管理使用和保管
+  expected_clause: 第十六条
+  evidence: 由学校资产部门按照标准统一配备和管理
+  answer_points:
+  - 资产部门
+- id: K-13
+  question: 本科生奖学金评定办法第七条里两项国家奖学金由谁出资？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生奖学金评定办法（2022年修订） > 第四章 奖学金评选要求和奖励标准
+  expected_clause: 第七条
+  evidence: 由中央财政出资
+  answer_points:
+  - 中央财政
+- id: K-14
+  question: 本科生国家奖学金评审细则第4条的奖励标准依据是什么？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生国家奖学金评审细则（2026年修订） > 第二章 资助标准和评审条件
+  expected_clause: 第四条
+  evidence: 国家奖学金奖励标准以当年国家最新政策为准
+  answer_points:
+  - 最新政策
+- id: K-15
+  question: 国家励志奖学金评审细则第四条的奖励标准是什么？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生国家励志奖学金评审细则（2026年修订） > 第二章 奖励标准与申请条件
+  expected_clause: 第四条
+  evidence: 国家励志奖学金的奖励标准以当年国家最新政策为准
+  answer_points:
+  - 最新政策
+- id: K-16
+  question: 国家励志奖学金第九条规定多久评审一次？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生国家励志奖学金评审细则（2026年修订） > 第四章 申请和评审
+  expected_clause: 第九条
+  evidence: 国家励志奖学金每学年评审一次
+  answer_points:
+  - 每学年
+- id: K-17
+  question: 国家助学金评审细则第7条说分几个月发放？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生国家助学金评审细则（2026年修订） > 第四章 发放、管理与监督
+  expected_clause: 第七条
+  evidence: 按月足额将本科生国家助学金发放给受助学生
+  answer_points:
+  - '10'
+- id: K-18
+  question: 勤工助学管理办法第二十三条中，聘用10人以上的部门有什么比例要求？
+  expected_section: 第七部分 家庭经济困难学生资助政策 > 华北电力大学学生勤工助学管理办法（2026年修订） > 第四章 校内勤工助学岗位的设置
+  expected_clause: 第二十三条
+  evidence: 家庭经济困难学生的人数占比原则上应不低于60%
+  answer_points:
+  - 60%
