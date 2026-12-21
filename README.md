@@ -457,12 +457,13 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 [`cd.yml`](.github/workflows/cd.yml) 仅由 `v*` 标签或手动触发：
 
-1. **build**：matrix 构建 `java` / `python` / `web` 三个镜像，推送腾讯云 TCR；
+1. **build**：按目标并行构建镜像，推送腾讯云 TCR。发布 tag 构建全部，手动选择 Python 只构建 Python，Java 和 Web 同机配套构建。指定已有 `image_tag` 时跳过构建；
 2. **deploy-python**：同步 compose、幂等建共享网络、拉取镜像（重试 3 次）、重建容器、探活 `50051`；
 3. **deploy-java**：同步 compose / SQL / 迁移脚本，**先执行数据库迁移再启动应用**，轮询 `curl /api/health` 后校验页面。
 
 部署要点：
 
+- [Docker build cache](.github/workflows/image-cache.yml) 在 `main` 的镜像输入变化时预热 BuildKit 缓存，不部署。建议等预热完成再打 tag。缓存未命中时 CD 正常构建，排查方法见[镜像缓存与耗时](docs/ops/deploy-multi-host.md#镜像缓存与耗时)。
 - 服务器目录需预先创建：`/opt/student-rag/python/{certs,storage/documents}`、`/opt/student-rag/java/{certs,storage/avatars,db}`；
 - `storage` 是 bind mount，容器内为非 root 用户：Python 目录属主 `10002`，Java 目录属主 `10001`；
 - CI 的 `rsync` **不建目录、不删文件**（曾因 `--delete` 删掉 `.env`，已永久移除）；
