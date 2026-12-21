@@ -63,6 +63,7 @@ services:
     restart: unless-stopped
     environment:
       JAVA_API_UPSTREAM: http://java-app:8080
+      NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-18m}
     ports:
       - "80:80"
     depends_on:

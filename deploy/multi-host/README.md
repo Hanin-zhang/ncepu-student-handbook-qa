@@ -13,6 +13,9 @@
 
 - **nginx 已包含**：`web` 服务就是 nginx（`web/Dockerfile` 基于 `nginx:alpine`），
   负责三件事：托管前端静态文件、SPA history 回退、把 `/api/` 反代到 `java-app:8080`（关闭缓冲以支持 SSE）。
+- **上传限制**由主机 B 的 `/opt/student-rag/java/.env` 中的 `NGINX_CLIENT_MAX_BODY_SIZE=18m` 控制。
+  Nginx 默认允许 `/api/` 请求体最大 18 MiB，含 multipart 开销。Java 单文件上限仍由 `UPLOAD_MAX_BYTES` 控制。
+  首次启用需要部署包含新模板的 `web` 镜像。以后修改该变量后，重新创建 `web` 容器即可生效。
 - **为什么没有独立 nginx 服务**：前端与反代在同一个容器里更省事，也少一层网络；
   如果以后要独立网关（多前端/统一 TLS/限流），把 `web` 拆成两个容器即可。
 - **负载均衡不是必需品**：当前是单机单实例。

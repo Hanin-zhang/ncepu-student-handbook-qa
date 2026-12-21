@@ -407,7 +407,8 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `UPLOAD_MAX_BYTES` | 10485760 | 单文件上限 |
-| `UPLOAD_MAX_REQUEST_BYTES` | 20971520 | multipart 总上限，必须大于单文件上限 |
+| `UPLOAD_MAX_REQUEST_BYTES` | 20971520 | Java multipart 总上限，必须大于单文件上限 |
+| `NGINX_CLIENT_MAX_BODY_SIZE` | `18m` | Web 容器的 Nginx 对 `/api/` 请求体的上限，含 multipart 开销 |
 | `UPLOAD_CHUNK_BYTES` | 524288 | gRPC 分块大小 |
 | `SSE_TIMEOUT_MS` / `SSE_HEARTBEAT_MS` | 180000 / 15000 | SSE 超时与心跳 |
 | `CHAT_DAILY_QUOTA_ENABLED` / `CHAT_DAILY_QUOTA_LIMIT` | `true` / 30 | 按账号限制每日提问次数，跨会话和模型共享 |
