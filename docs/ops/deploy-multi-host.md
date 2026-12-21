@@ -142,12 +142,9 @@ titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线�
 
 #### 镜像缓存与耗时
 
-[GitHub 的缓存访问规则](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)隔离不同 tag，但允许读取默认分支的缓存。因此 [Docker build cache](../../.github/workflows/image-cache.yml) 在 `main` 上按模块写入 [BuildKit GHA 缓存](https://docs.docker.com/build/cache/backends/gha/)，包括中间构建层。预热任务不绑定生产环境，不登录 TCR，不部署。CD 只读取这些缓存。
+CD 仅在发布时构建镜像，不通过 GitHub Actions 缓存跨任务保存或读取 Docker 构建层。新 runner 上的构建缓存命中率可能为零。Java 采用 [Spring Boot 分层打包](https://docs.spring.io/spring-boot/3.5/reference/packaging/container-images/dockerfiles.html)，TCR 仍可复用内容摘要相同的镜像层。
 
-1. 镜像输入合入 `main` 后自动预热。首次启用、缓存过期或需要刷新时，可在 Actions 中手动选择 `Docker build cache`，从 `main` 执行。预热会占用 Actions 运行时间和缓存空间。
-2. 建议预热完成后再推送发布 tag。提前打 tag、修改依赖或基础镜像更新都可能导致部分重新构建。缓存缺失时仍可发布。
-3. 在各构建任务的 Summary 查看安装依赖、编译、导出和推送耗时。若摘要缺少数据，展开“构建并推送”查看 `importing cache manifest`、`CACHED`、`pushing layers` 和 `pushing manifest`。若推送占主导，优先检查到 TCR 的网络及变动层大小。
-4. Java 采用 [Spring Boot 分层打包](https://docs.spring.io/spring-boot/3.5/reference/packaging/container-images/dockerfiles.html)，首次发布需要推送新依赖层。之后依赖不变时，TCR 可复用该层。Java 主机一次 rsync 同步 Compose、迁移脚本和 SQL。
+在各构建任务的 Summary 查看安装依赖、编译、导出和推送耗时。若摘要缺少数据，展开“构建并推送”查看 `pushing layers` 和 `pushing manifest`。若推送占主导，优先检查到 TCR 的网络及变动层大小。
 
 ### 4.2 首次部署（重要）
 

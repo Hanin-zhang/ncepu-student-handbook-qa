@@ -465,7 +465,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 部署要点：
 
-- [Docker build cache](.github/workflows/image-cache.yml) 在 `main` 的镜像输入变化时预热 BuildKit 缓存，不部署。建议等预热完成再打 tag。缓存未命中时 CD 正常构建，排查方法见[镜像缓存与耗时](docs/ops/deploy-multi-host.md#镜像缓存与耗时)。
+- 镜像仅在发布时按需构建。各阶段的排查方法见[镜像缓存与耗时](docs/ops/deploy-multi-host.md#镜像缓存与耗时)。
 - 服务器目录需预先创建：`/opt/student-rag/python/{certs,storage/documents}`、`/opt/student-rag/java/{certs,storage/avatars,db}`；
 - `storage` 是 bind mount，容器内为非 root 用户：Python 目录属主 `10002`，Java 目录属主 `10001`；
 - CI 的 `rsync` **不建目录、不删文件**（曾因 `--delete` 删掉 `.env`，已永久移除）；
