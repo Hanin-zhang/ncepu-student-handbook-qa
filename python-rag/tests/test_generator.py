@@ -81,6 +81,11 @@ def test_budget_drops_low_score_but_keeps_order() -> None:
     assert [c.chunk_index for c in kept] == [0]
 
 
+def test_budget_tie_preserves_first_rank():
+    chunks = [_chunk(i, "条文" * 50, score=0.25) for i in range(2)]
+    assert select_chunks_within_budget(chunks, budget_tokens=20, fixed_text="") == chunks[:1]
+
+
 def test_build_messages_contains_context_and_system() -> None:
     skill = load_skill("campus-policy-qa")
     messages = build_messages(skill, "转专业？", [_chunk(0, "正文", clause="第五条")])

@@ -73,7 +73,7 @@ export function authHeaders(extra?: Record<string, string>): Record<string, stri
  * 统一请求：
  * - 解析 `{code,data,message,traceId}`；非 0 抛 ApiError
  * - 401 自动走未授权处理（跳令牌页）
- * - 413（上传超大）没有 JSON body，单独给一句可读文案
+ * - 413 可能来自网关或应用，不能据此判断单个文件的大小
  */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', query, body, headers, formData } = options
@@ -89,15 +89,19 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   const resp = await fetch(buildUrl(path, query), init)
 
-  if (resp.status === 413) {
-    throw new ApiError(0, 413, '文件超过 10MB 上限（服务端在解析前就拒绝了）', '')
-  }
-
   let payload: ApiResponse<T> | null = null
   try {
     payload = (await resp.json()) as ApiResponse<T>
   } catch {
-    if (!resp.ok) throw new ApiError(0, resp.status, `请求失败（HTTP ${resp.status}）`, '')
+    // 网关可能返回 HTML，统一在下方按 HTTP 状态处理。
+  }
+
+  if (resp.status === 413) {
+    throw new ApiError(
+      payload?.code ?? 0, 413,
+      payload?.message || '请求体超过服务器大小限制（HTTP 413），请联系管理员检查上传配置。',
+      payload?.traceId || ''
+    )
   }
 
   if (payload && payload.code !== ErrorCode.OK) {

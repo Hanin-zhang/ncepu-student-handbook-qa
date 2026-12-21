@@ -297,13 +297,20 @@ def test_llm_error_maps_to_error_event(settings_factory) -> None:
     assert chunks[-1].event_type == pb2.CHAT_EVENT_FINISHED
 
 
+def test_hybrid_mode_selected(settings_factory):
+    retriever = FakeRetriever([_chunk()])
+    _run(settings_factory(), _request(retrieval=pb2.RetrievalOptions(mode=2)),
+         retriever=retriever, llm=MockLLMProvider(["x"]))
+    assert retriever.calls[0]["mode"] == 2
+
+
 def test_invalid_mode_and_empty_question_abort(settings_factory) -> None:
     retriever = FakeRetriever([_chunk()])
     context = FakeContext()
     with pytest.raises(Aborted):
         _run(
             settings_factory(),
-            _request(retrieval=pb2.RetrievalOptions(mode=pb2.RETRIEVAL_MODE_HYBRID)),
+            _request(retrieval=pb2.RetrievalOptions(mode=999)),
             retriever=retriever,
             llm=MockLLMProvider(["x"]),
             context=context,

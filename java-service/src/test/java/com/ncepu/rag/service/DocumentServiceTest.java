@@ -283,7 +283,7 @@ class DocumentServiceTest {
                         new AppProperties.Rag.Timeouts(180_000, 300_000, 10_000)),
                 new AppProperties.Jwt("jwt-secret", 7200, false),
                 new AppProperties.Sse(180_000, 15_000),
-                new AppProperties.Chat(500, 10),
+                new AppProperties.Chat(500, 10, AppProperties.SearchMode.VECTOR),
                 new AppProperties.Cors("http://localhost:5173"),
                 new AppProperties.Upload(1024 * 1024, "md,txt,pdf,docx", 524_288),
                 new AppProperties.DailyQuota(true, 30, java.time.ZoneId.of("Asia/Shanghai"), true));

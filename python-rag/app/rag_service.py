@@ -24,6 +24,7 @@ IngestDocument 的错误分两类，不要混：
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import json
 import logging
 from app.rag.ingest import CleanupFailed, rollback_vectors
@@ -54,6 +55,8 @@ from app.rag.parser import (
     UnsupportedFormatError,
 )
 from app.rag.pipeline import run_chat
+from app.rag.hybrid_retriever import HybridRetriever
+from app.store.bm25_store import BM25Store
 from app.rag.retriever import VectorRetriever
 from app.rag.skill_loader import Skill, load_skill
 from app.rag.tokenizer import CharRatioCounter
@@ -122,7 +125,7 @@ class RagService(pb2_grpc.RagServiceServicer):
         file_store: FileStore | None = None,
         parser_registry: ParserRegistry | None = None,
         skill: Skill | None = None,
-        retriever: VectorRetriever | None = None,
+        retriever: VectorRetriever | HybridRetriever | None = None,
         llm: LLMProvider | None = None,
         llm_registry: ModelRegistry | None = None,
         memory_store: MemoryStore | None = None,
@@ -138,7 +141,8 @@ class RagService(pb2_grpc.RagServiceServicer):
         # 后者内部也要拿同一把锁；普通 Lock 会自锁。
         self._deps_lock = threading.RLock()
         self._ingesting = set()
-        self._deletions = DocumentDeletionPool(self._get_store, self._file_store)
+        self.keyword_index = BM25Store(self._get_store, settings) if settings.bm25_enabled else None
+        self._deletions = DocumentDeletionPool(self._get_store, self._file_store, self.keyword_index)
 
         # P06：Skill 在启动时加载；缺失/为空直接失败（FR-28），不静默用空 prompt。
         # P07：移除 ENABLE_SKILL 开关，配置恒定加载；Guard 与 Skill 同生命周期。
@@ -252,17 +256,18 @@ class RagService(pb2_grpc.RagServiceServicer):
                 self._llm_cache[spec.model_id] = llm
         return llm
 
-    def _get_retriever(self) -> VectorRetriever:
+    def _get_retriever(self) -> VectorRetriever | HybridRetriever:
         if self._retriever is not None:
             return self._retriever
         with self._deps_lock:
             if self._retriever is None:
                 self._ensure_ingest_dependencies()
-                self._retriever = VectorRetriever(
+                vector = VectorRetriever(
                     self._embedder,
                     self._store,
-                    max_top_k=self._settings.retrieval_max_top_k,
+                    max_top_k=max(self._settings.retrieval_max_top_k, self._settings.hybrid_vector_top_k),
                 )
+                self._retriever = HybridRetriever(vector, self.keyword_index, self._settings)
         return self._retriever
 
     # -------------------------------------------------------- IngestDocument
@@ -294,22 +299,25 @@ class RagService(pb2_grpc.RagServiceServicer):
 
                 # 3) 解析/分块/向量入库。全是同步阻塞代码，必须挪出事件循环，
                 #    否则一个文档的 Embedding 会卡住同进程的所有问答 RPC。
-                self._ingesting.add(stored.doc_id)
-                worker = asyncio.create_task(asyncio.to_thread(
-                    self._process_document, stored, state.meta, state.file_name))
-                try:
-                    chunks, outcome, warning = await asyncio.shield(worker)
-                except asyncio.CancelledError:
-                    # RPC 取消不会终止同步写入。等最后一次写入完成再补偿。
+                with self.keyword_index.changing(stored.doc_id) if self.keyword_index else nullcontext():
+                    self._ingesting.add(stored.doc_id)
+                    worker = asyncio.create_task(asyncio.to_thread(
+                        self._process_document, stored, state.meta, state.file_name))
                     try:
-                        await worker
-                    except Exception:
-                        logger.exception("取消入库时工作线程失败 doc_id=%s", stored.doc_id)
-                    else:
-                        await asyncio.to_thread(rollback_vectors, self._store, stored.doc_id)
-                    raise
-                finally:
-                    self._ingesting.discard(stored.doc_id)
+                        chunks, outcome, warning = await asyncio.shield(worker)
+                    except asyncio.CancelledError:
+                        # RPC 取消不会终止同步写入。等最后一次写入完成再补偿。
+                        try:
+                            await worker
+                        except CleanupFailed:
+                            raise
+                        except Exception:
+                            logger.exception("取消入库时工作线程失败 doc_id=%s", stored.doc_id)
+                        else:
+                            await asyncio.to_thread(rollback_vectors, self._store, stored.doc_id)
+                        raise
+                    finally:
+                        self._ingesting.discard(stored.doc_id)
 
                 briefs = [
                     pb2.ChunkBrief(
@@ -684,3 +692,5 @@ class RagService(pb2_grpc.RagServiceServicer):
 
     def close(self) -> None:
         self._deletions.close()
+        if self.keyword_index:
+            self.keyword_index.close()

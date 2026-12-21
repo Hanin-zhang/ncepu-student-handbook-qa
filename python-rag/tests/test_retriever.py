@@ -101,6 +101,6 @@ def test_retrieval_error_is_wrapped() -> None:
 def test_rejects_unknown_mode_and_empty_question() -> None:
     retriever = VectorRetriever(FakeEmbedder(), FakeStore([]))
     with pytest.raises(ValueError):
-        asyncio.run(retriever.retrieve("问题", mode=2))
+        asyncio.run(retriever.retrieve("问题", mode=999))
     with pytest.raises(ValueError):
         asyncio.run(retriever.retrieve("   "))

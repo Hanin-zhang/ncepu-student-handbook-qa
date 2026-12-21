@@ -7,6 +7,7 @@ pydantic==2.8.2
 pydantic-settings==2.4.0
 markdown-it-py==4.3.0
 httpx==0.29.0
+pyyaml==6.0.4
 
 pymupdf==2.3
 pdfplumber==0.11.11
@@ -16,7 +17,11 @@ mammoth==1.13.1
 # 测试
 reportlab==5.1.3
 pytest==8.2.2
-pyyaml==6.0.4
+pytest-asyncio==0.23.8
+
+# P20 中文关键词检索
+jieba==0.42.1
+rank-bm25==0.2.2
 
 # P04：向量库与云端 Embedding
 qdrant-client==1.9.1

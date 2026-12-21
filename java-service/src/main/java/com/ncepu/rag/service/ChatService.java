@@ -15,6 +15,8 @@ import com.ncepu.rag.grpc.ChatRequest;
 import com.ncepu.rag.grpc.Citation;
 import com.ncepu.rag.grpc.HistoryTurn;
 import com.ncepu.rag.grpc.RefusalInfo;
+import com.ncepu.rag.grpc.RetrievalMode;
+import com.ncepu.rag.grpc.RetrievalOptions;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.security.AuthUser;
@@ -264,6 +266,10 @@ public class ChatService {
                 .setUserId(String.valueOf(user.userId()))
                 .setSessionId(String.valueOf(sessionId))
                 .setQuestion(question)
+                .setRetrieval(RetrievalOptions.newBuilder().setMode(switch (props.chat().retrievalMode()) {
+                    case VECTOR -> RetrievalMode.RETRIEVAL_MODE_VECTOR;
+                    case HYBRID -> RetrievalMode.RETRIEVAL_MODE_HYBRID;
+                }))
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
                 .setMemoryEnabled(memoryEnabled)

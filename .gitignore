@@ -36,3 +36,34 @@ java-service/storage/
 
 # 本地 Qdrant 数据
 .dev-data/
+
+.codebase-memory
+
+# ---------------- 本地运行时/临时产物（不入库） ----------------
+# 快照/临时上传目录
+snapshots/
+# 任意位置的日志、进程与转储文件
+*.log
+*.pid
+nohup.out
+*.tmp
+*.bak
+
+# ---------------- Python 工具缓存 ----------------
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------------- 环境变量本地覆盖（保留模板） ----------------
+.env.*
+!.env.example
+
+# ---------------- 编辑器/系统 ----------------
+.idea/
+*.iml
+*.swp
+*~
+Thumbs.db
+Desktop.ini
