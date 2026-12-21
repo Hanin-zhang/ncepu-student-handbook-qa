@@ -27,7 +27,7 @@ Java 与 Python 在现有 TLS 通道上强制执行 HMAC-SHA256。五个 RPC 共
 | RPC | 摘要字段顺序 |
 |---|---|
 | HealthCheck | `deep` |
-| PreviewDocument | `document_id, original`（原始 PDF 为 1，解析快照为 0） |
+| PreviewDocument | `document_id, original`（原始 PDF 为 1，解析快照为 0）。读取单块正文时 `original=0`，按顺序追加 `chunk_index`，包括序号 0。未提供序号时沿用原签名。 |
 | DeleteDocument | `document_id, operator_id` |
 | IngestDocument | `document_id, file_name, size_bytes, sha256, title, version, source, permission, uploader_id, mime_type` |
 | Chat | `user_id, session_id, model_id, question, banned_words_version, banned_words_digest, memory_enabled, history_count`，逐轮 `role, content`，`roles_count`，逐项 `user_role`，`has_retrieval`。存在检索选项时追加 `top_k, score_threshold, mode` |

@@ -2,7 +2,7 @@
 
 > 拓扑：**主机 A = Python + Qdrant**，**主机 B = Java + MySQL + Web**。
 > **titler 由使用方自行维护**（不在本 CD 范围），Java 只通过 `TITLE_BASE_URL` 调它。
-> CI 在 GitHub Actions 构建镜像推到 GHCR，CD 用 SSH 把 compose 同步到两台主机并滚动重启。
+> CD 在 GitHub Actions 构建镜像并推到腾讯云 TCR，再通过 SSH 同步部署文件并重建应用容器。
 
 ## 1. 拓扑与端口
 
@@ -115,13 +115,12 @@ titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线�
 |---|---|
 | `PYTHON_HOST` / `PYTHON_USER` / `PYTHON_SSH_KEY` | 主机 A；端口可选 `PYTHON_SSH_PORT` |
 | `JAVA_HOST` / `JAVA_USER` / `JAVA_SSH_KEY` | 主机 B；端口可选 `JAVA_SSH_PORT` |
-| `GHCR_PULL_TOKEN` | 主机拉取 GHCR 镜像用的 PAT（`read:packages`） |
-
-`GITHUB_TOKEN` 由 Actions 自带，用于**推送**镜像；`GHCR_PULL_TOKEN` 是给**服务器**拉取用的。
+| `TCR_NAMESPACE` | 腾讯云 TCR 命名空间 |
+| `TCR_PASSWORD` | 构建和部署时登录 TCR 的访问凭证，账号由 CD 的 `TCR_USERNAME` 指定 |
 
 ### 3.2 Environments
 
-建议建**一个** `production` Environment（两个 job 都引用它），在里面加“Required reviewers”，
+构建和部署任务都引用 `production` Environment。可以在里面加“Required reviewers”，
 这样 tag 触发也需要人工点一次批准。
 
 > ⚠️ 环境级 Secret 只在**声明了同名 Environment** 的 job 里可见。
@@ -136,8 +135,19 @@ titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线�
 |---|---|
 | 打 tag `v1.0.0` | 构建 3 个镜像（java/python/web）→ 两台全量部署 |
 | Actions 手动触发 `target=java` | 只部署 Java 主机（java-app + web） |
-| `target=web` | 只部署 Web（与 Java 同机，等价于 java） |
+| `target=python` | 只构建和部署 Python |
+| `target=web` | 与 `target=java` 相同，配套构建和部署 Java、Web |
+| 指定已有 `image_tag` | 跳过构建，部署选定目标。Java 主机需要同标签的 java、web 两个镜像 |
 | 手动触发 `run_migrations=true` | Java 部署后额外复跑一次 `db-migrate.sh --apply` |
+
+#### 镜像缓存与耗时
+
+[GitHub 的缓存访问规则](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)隔离不同 tag，但允许读取默认分支的缓存。因此 [Docker build cache](../../.github/workflows/image-cache.yml) 在 `main` 上按模块写入 [BuildKit GHA 缓存](https://docs.docker.com/build/cache/backends/gha/)，包括中间构建层。预热任务不绑定生产环境，不登录 TCR，不部署。CD 只读取这些缓存。
+
+1. 镜像输入合入 `main` 后自动预热。首次启用、缓存过期或需要刷新时，可在 Actions 中手动选择 `Docker build cache`，从 `main` 执行。预热会占用 Actions 运行时间和缓存空间。
+2. 建议预热完成后再推送发布 tag。提前打 tag、修改依赖或基础镜像更新都可能导致部分重新构建。缓存缺失时仍可发布。
+3. 在各构建任务的 Summary 查看安装依赖、编译、导出和推送耗时。若摘要缺少数据，展开“构建并推送”查看 `importing cache manifest`、`CACHED`、`pushing layers` 和 `pushing manifest`。若推送占主导，优先检查到 TCR 的网络及变动层大小。
+4. Java 采用 [Spring Boot 分层打包](https://docs.spring.io/spring-boot/3.5/reference/packaging/container-images/dockerfiles.html)，首次发布需要推送新依赖层。之后依赖不变时，TCR 可复用该层。Java 主机一次 rsync 同步 Compose、迁移脚本和 SQL。
 
 ### 4.2 首次部署（重要）
 
@@ -187,7 +197,7 @@ docker compose up -d --no-deps java-app web
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | CD 卡在 rsync | 主机未装 rsync / 22 端口被限 | 安装 rsync；给 Runner 放行 |
-| `docker compose pull` 403 | `GHCR_PULL_TOKEN` 无 `read:packages` 或未登录 | 重新签发 PAT；确认 `docker login ghcr.io` 成功 |
+| `docker compose pull` 403 | TCR 凭证或仓库权限异常 | 核对 `TCR_NAMESPACE`、`TCR_USERNAME`、`TCR_PASSWORD` 和拉取权限 |
 | Java 启动报 TLS 主机名不匹配 | 证书 SAN 与 `RAG_HOST` 不一致 | 设 `RAG_TLS_OVERRIDE_AUTHORITY` 为证书 SAN，或重签证书 |
 | 问答报 `RAG_UNAVAILABLE` | Python 主机 50051 不通 / 证书错误 | 检查安全组、`certs/` 挂载、Python 日志 |
 | 标题一直是「新会话」 | Java 到 titler 11434 不通 / 超时 | 在 B 上 `curl http://<titler>:11434/api/tags`；确认 `TITLE_BASE_URL` 带 `/v1` |
@@ -197,5 +207,5 @@ docker compose up -d --no-deps java-app web
 ## 7. 与本地开发的关系
 
 - 本地仍用 `bash scripts/dev-up.sh`（Qdrant/Python/Java/Web 全在本机，SQLite 式的 `/tmp` 存储已改到 `.dev-data/`）；
-- 生产用本文的 compose + GHCR 镜像；两套环境的差异只在**地址与证书**，代码同一份；
+- 生产用本文的 compose + TCR 镜像；两套环境的差异只在**地址与证书**，代码同一份；
 - 前端开发代理 `/api` 指向 `127.0.0.1:8080`，生产由 nginx 反代到 `java-app:8080`。

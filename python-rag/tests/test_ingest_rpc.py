@@ -187,6 +187,31 @@ def test_ingest_success_briefs_and_points(service, store: QdrantStore, settings:
     assert stored.read_bytes() == data
 
 
+@pytest.mark.asyncio
+async def test_chunk_preview_uses_stored_text_and_document_filter(service, store):
+    from app.common.hmac_auth import payload_digest
+
+    for doc, text in [('other', '另一份文档'), ('doc', '仅属于目标文档的正文')]:
+        result, _ = await _call(service, _frames(('# 标题\n\n' + text).encode(), doc))
+        assert result.success
+    request = pb2.PreviewRequest(document_id='doc', chunk_index=0)
+    assert payload_digest('rag.RagService/PreviewDocument', request) == (
+        'be4fa822da981f0bd83e798e0887fae088de31e54eb578c3f7b74b018a5f4e25')
+    parts = [part.data async for part in service.PreviewDocument(request, FakeContext())]
+    text = b''.join(parts).decode()
+    assert '仅属于目标文档的正文' in text
+    assert text == next(p['text'] for p in store.iter_payloads() if p['doc_id'] == 'doc')
+    for index, original, code in [
+        (1, False, grpc.StatusCode.NOT_FOUND), (-1, False, grpc.StatusCode.INVALID_ARGUMENT),
+        (0, True, grpc.StatusCode.INVALID_ARGUMENT),
+    ]:
+        context = FakeContext()
+        request = pb2.PreviewRequest(document_id='doc', chunk_index=index, original=original)
+        with pytest.raises(Aborted):
+            await anext(service.PreviewDocument(request, context))
+        assert context.aborted[0] == code
+
+
 def test_ingest_sha256_mismatch_aborts_and_cleans(service, store: QdrantStore, settings: Settings):
     data = MARKDOWN.encode("utf-8")
     doc_id = "22222222-2222-2222-2222-222222222222"

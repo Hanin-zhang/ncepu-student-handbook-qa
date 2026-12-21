@@ -24,8 +24,10 @@ final class HmacPayloadBuilder {
     }
 
     static String preview(com.ncepu.rag.grpc.PreviewRequest request) {
-        return new HmacPayloadBuilder().put("document_id", request.getDocumentId())
-                .put("original", request.getOriginal() ? 1 : 0).digest();
+        var payload = new HmacPayloadBuilder().put("document_id", request.getDocumentId())
+                .put("original", request.getOriginal() ? 1 : 0);
+        if (request.hasChunkIndex()) payload.put("chunk_index", request.getChunkIndex());
+        return payload.digest();
     }
 
     static String health(HealthRequest request) {

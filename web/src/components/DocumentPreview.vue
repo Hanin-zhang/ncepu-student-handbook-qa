@@ -19,6 +19,7 @@ const page = ref(1)
 const query = ref('')
 const zoom = ref(1)
 const error = ref('')
+const pageError = ref('')
 const rendering = ref(false)
 const controller = new AbortController()
 let loadTask: PDFDocumentLoadingTask | undefined
@@ -46,13 +47,14 @@ async function read(original = false) {
 }
 
 async function showPage(num: number) {
+  page.value = Math.max(1, Math.min(pdf?.numPages || data.value?.pages || 1, Math.round(num) || 1))
+  if (!query.value) parsed.value?.scrollTo(0, 0)
   if (!pdf || !canvas.value) return
   const current = ++revision
-  page.value = Math.max(1, Math.min(pdf.numPages, Math.round(num) || 1))
+  pageError.value = ''
   rendering.value = true
   renderingTask?.cancel()
   source.value?.scrollTo(0, 0)
-  if (!query.value) parsed.value?.scrollTo(0, 0)
   try {
     const item = await pdf.getPage(page.value)
     if (current !== revision) return
@@ -64,7 +66,7 @@ async function showPage(num: number) {
     renderingTask = item.render({ canvas: el, viewport })
     await renderingTask.promise
   } catch {
-    if (current === revision) error.value = '页面渲染失败，请重新打开文档。'
+    if (current === revision) pageError.value = '本页绘制失败，仍可查看解析结果。'
   } finally {
     if (current === revision) rendering.value = false
   }
@@ -92,7 +94,11 @@ onMounted(async () => {
     await nextTick()
     await showPage(1)
   } catch (e) {
-    error.value = e instanceof Error && e.message.startsWith('预览不可用') ? e.message : '无法载入预览，请稍后重试。'
+    if (controller.signal.aborted) return
+    if (data.value) pageError.value = 'PDF 原文暂时无法显示，仍可翻页查看解析结果。'
+    else error.value = e instanceof Error && e.message.startsWith('预览不可用') ? e.message : '无法载入预览，请稍后重试。'
+  } finally {
+    rendering.value = false
   }
 })
 onUnmounted(() => {
@@ -127,13 +133,14 @@ onUnmounted(() => {
                 @change="showPage(Number(($event.target as HTMLInputElement).value))" />
               <span>/ {{ data.pages }}</span>
               <button aria-label="下一页" :disabled="page >= data.pages || rendering" @click="showPage(page+1)">›</button>
-              <button @click="zoom = zoom === 1 ? 1.6 : 1">{{ zoom === 1 ? '放大' : '适宽' }}</button>
+              <button :disabled="!!pageError" @click="zoom = zoom === 1 ? 1.6 : 1">{{ zoom === 1 ? '放大' : '适宽' }}</button>
             </template>
           </div>
           <div ref="source" class="paper">
             <template v-if="data.pages">
               <p v-if="rendering" role="status">正在绘制原文…</p>
-              <canvas v-show="!rendering" ref="canvas" :style="{ width: (100 * zoom) + '%' }" />
+              <p v-else-if="pageError" role="alert">{{ pageError }}</p>
+              <canvas v-show="!rendering && !pageError" ref="canvas" :style="{ width: (100 * zoom) + '%' }" />
             </template>
             <article v-else class="word" v-html="data.html" />
           </div>

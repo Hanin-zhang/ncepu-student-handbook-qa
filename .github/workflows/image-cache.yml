@@ -1,0 +1,47 @@
+name: Docker build cache
+
+# 只在可信的默认分支写缓存。这里没有生产凭证，不推镜像、不部署。
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/image-cache.yml
+      - .dockerignore
+      - java-service/Dockerfile
+      - java-service/pom.xml
+      - java-service/src/main/**
+      - python-rag/Dockerfile
+      - python-rag/requirements.txt
+      - python-rag/app/**
+      - config/**
+      - proto/**
+      - web/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    name: 预热镜像缓存 ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [java, python, web]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.name == 'web' && 'web' || '.' }}
+          file: ${{ matrix.name == 'java' && 'java-service' || matrix.name == 'python' && 'python-rag' || 'web' }}/Dockerfile
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

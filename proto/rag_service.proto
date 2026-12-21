@@ -230,6 +230,8 @@ message PreviewRequest {
   string document_id = 1;
   bool original = 2;
   string trace_id = 3;
+  // 指定时只返回该文档已入库的单块 UTF-8 正文。0 是合法序号，与 original=true 互斥。
+  optional int32 chunk_index = 4;
 }
 message PreviewPart { bytes data = 1; }
 

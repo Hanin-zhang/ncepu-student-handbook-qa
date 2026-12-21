@@ -40,35 +40,25 @@ env:
 
 jobs:
   # ---------------------------------------------------------------- 构建推送
-  # 镜像仓库在境外（GitHub runner 拉基础镜像、推 TCR 都可能很慢），
-  # 超时放宽到 3 小时：宁可等，也不要卡在下载中途判失败再从头重来。
   build:
     name: 构建镜像 ${{ matrix.name }}
+    if: inputs.image_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    # 必须绑定 environment: production，否则读不到 environment 级 Secrets
-    # （TCR_NAMESPACE / TCR_PASSWORD 填在 production 下，build 不绑定就是空）
     environment: production
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: java
-            context: .
-            dockerfile: java-service/Dockerfile
-          - name: python
-            context: .
-            dockerfile: python-rag/Dockerfile
-          - name: web
-            context: web
-            dockerfile: web/Dockerfile
+        # Java 主机同时拉取 java 和 web，同一标签必须有这两个镜像。
+        name: >-
+          ${{ fromJSON(inputs.target == 'python' && '["python"]' ||
+            (inputs.target == 'java' || inputs.target == 'web') && '["java","web"]' ||
+            '["java","python","web"]') }}
     steps:
-      # fetch-depth: 0 —— 版本号来自 git tag，浅克隆（默认 depth=1）里没有 tag，
-      # git describe 会退化成 v0.0.0。
-      - uses: actions/checkout@v4
+      # tag 直接取版本号，只有手动从分支构建时才需 git describe 的完整历史。
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-          fetch-tags: true
+          fetch-depth: ${{ github.ref_type == 'tag' && 1 || 0 }}
 
       - name: 计算镜像标签
         id: meta
@@ -79,7 +69,6 @@ jobs:
           image_tag: ${{ inputs.image_tag }}
 
       - name: 校验构建 Secrets
-        if: ${{ inputs.image_tag == '' }}
         env:
           TCR_PW: ${{ secrets.TCR_PASSWORD }}
         run: |
@@ -88,28 +77,24 @@ jobs:
             echo "::error::缺少 Secret TCR_PASSWORD（腾讯云 TCR 访问凭证）"; exit 1; }
           echo "TCR_PASSWORD 已配置"
 
-      # image_tag 有值时只做部署，不重新构建（复用已有镜像做回滚/重部署）
-      - uses: docker/setup-buildx-action@v3
-        if: ${{ inputs.image_tag == '' }}
+      - uses: docker/setup-buildx-action@v4
 
       - name: 登录腾讯云 TCR
-        if: ${{ inputs.image_tag == '' }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ env.TCR_USERNAME }}
           password: ${{ secrets.TCR_PASSWORD }}
 
       - name: 构建并推送
-        if: ${{ inputs.image_tag == '' }}
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
+          context: ${{ matrix.name == 'web' && 'web' || '.' }}
+          file: ${{ matrix.name == 'java' && 'java-service' || matrix.name == 'python' && 'python-rag' || 'web' }}/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          # 读取 image-cache.yml 在 main 上预热的层。各发布 tag 之间无法直接共享缓存。
           cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
           # 不再推 sha-<commit> 标签（不可读）；提交 SHA 完整记录在 revision label 里，
           # 回滚用 <版本号>-<打包时间> 标签，人眼可辨。
           labels: |
@@ -117,22 +102,32 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
 
+      - name: 汇总依赖、编译与推送耗时
+        if: always() && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -eo pipefail
+          docker buildx history logs --progress=plain 2>&1 | awk -f scripts/build-timing.awk >> "$GITHUB_STEP_SUMMARY"
+
   # ---------------------------------------------------------------- 通用部署步骤
   # 通过 SSH + rsync 把 compose 目录同步到主机，再用 CI 产出的镜像重启容器。
   deploy-python:
     name: 部署 Python + Qdrant
     needs: build
-    if: github.event_name == 'push' || contains(fromJSON('["all","python"]'), inputs.target)
+    if: >-
+      !cancelled() &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.image_tag != '')) &&
+      (github.event_name == 'push' || contains(fromJSON('["all","python"]'), inputs.target))
     runs-on: ubuntu-latest
     # 拉镜像慢（境外网络 + 重试 3 次），与 build 一样放宽到 3 小时
     timeout-minutes: 180
     # 与 GitHub 里的 Environment 名称一致；Secrets 若填在环境级，名字必须对得上
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-          fetch-tags: true
+          fetch-depth: ${{ (github.ref_type == 'tag' || inputs.image_tag != '') && 1 || 0 }}
 
       - name: 校验部署 Secrets
         env:
@@ -204,9 +199,8 @@ jobs:
             echo "${{ secrets.TCR_PASSWORD }}" | docker login "${{ env.REGISTRY }}" -u "${{ env.TCR_USERNAME }}" --password-stdin
             export RAG_IMAGE="${{ steps.meta.outputs.image }}"
             echo "▶ 目标镜像：$RAG_IMAGE"
-            # GHCR 在国内网络下连接易被重置：同一层反复从 ~1MB 重下、进度疯狂刷屏。
             # 把进度写进临时日志（成功不刷屏、失败才输出），并重试 3 次；
-            # Docker 会复用已落盘的层，所以重试是从断点继续而不是每次从头下。
+            # 重试时 Docker 可复用已完整下载的层。
             pull_with_retry() {
               local log; log="$(mktemp)"
               for i in 1 2 3; do
@@ -240,16 +234,18 @@ jobs:
   deploy-java:
     name: 部署 Java + MySQL + Web
     needs: build
-    if: github.event_name == 'push' || contains(fromJSON('["all","java","web"]'), inputs.target)
+    if: >-
+      !cancelled() &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.image_tag != '')) &&
+      (github.event_name == 'push' || contains(fromJSON('["all","java","web"]'), inputs.target))
     runs-on: ubuntu-latest
     # 拉镜像慢（境外网络 + 重试 3 次），与 build 一样放宽到 3 小时
     timeout-minutes: 180
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-          fetch-tags: true
+          fetch-depth: ${{ (github.ref_type == 'tag' || inputs.image_tag != '') && 1 || 0 }}
 
       - name: 校验部署 Secrets
         env:
@@ -291,7 +287,7 @@ jobs:
           module: web
           image_tag: ${{ inputs.image_tag }}
 
-      - name: 同步 compose 到主机
+      - name: 同步 Compose、SQL 和迁移脚本
         uses: ./.github/actions/rsync-deploy
         with:
           host: ${{ secrets.JAVA_HOST }}
@@ -300,26 +296,7 @@ jobs:
           port: ${{ secrets.JAVA_SSH_PORT || '22' }}
           source: deploy/multi-host/java/
           target: /opt/student-rag/java/
-
-      - name: 同步 SQL 到主机
-        uses: ./.github/actions/rsync-deploy
-        with:
-          host: ${{ secrets.JAVA_HOST }}
-          user: ${{ secrets.JAVA_USER }}
-          key: ${{ secrets.JAVA_SSH_KEY }}
-          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
-          source: java-service/src/main/resources/db/
-          target: /opt/student-rag/java/db/
-
-      - name: 同步迁移脚本到主机
-        uses: ./.github/actions/rsync-deploy
-        with:
-          host: ${{ secrets.JAVA_HOST }}
-          user: ${{ secrets.JAVA_USER }}
-          key: ${{ secrets.JAVA_SSH_KEY }}
-          port: ${{ secrets.JAVA_SSH_PORT || '22' }}
-          source: scripts/db-migrate.sh
-          target: /opt/student-rag/java/
+          include_migrations: "true"
 
       - name: 拉取并重启
         uses: ./.github/actions/ssh-run

@@ -12,9 +12,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY python-rag/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-COPY python-rag/app /app/app
-COPY config /app/config
-
 # proto 桩代码（rag_service_pb2*.py）不在 git 里，必须在构建时由 proto/ 现场生成。
 # 目录结构、参数与 python-rag/Makefile 的 proto 目标保持一致；用同一个
 # requirements.txt 里的 grpcio-tools 生成，protoc 版本天然与本地一致（25.1）。
@@ -26,8 +23,10 @@ RUN mkdir -p /app/app/grpc_gen \
          /tmp/proto/rag_service.proto \
     && rm -rf /tmp/proto
 
-# 非 root
+# 先生成桩，再合并应用代码。源码变动不重新运行 protoc。
 RUN useradd -r -u 10002 -m raguser && chown -R raguser:raguser /app
+COPY --chown=raguser:raguser python-rag/app /app/app
+COPY --chown=raguser:raguser config /app/config
 USER raguser
 
 EXPOSE 50051

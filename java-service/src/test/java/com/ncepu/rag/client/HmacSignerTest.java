@@ -14,6 +14,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class HmacSignerTest {
     @Test
+    void previewKeepsOldDigestAndSignsChunkZero() {
+        var request = com.ncepu.rag.grpc.PreviewRequest.newBuilder().setDocumentId("doc");
+        assertThat(HmacPayloadBuilder.preview(request.build()))
+                .isEqualTo("42af708993f52fe5e9a1a4877a3abff08c13ce28c0f3369b0217ef348df18fa7");
+        assertThat(HmacPayloadBuilder.preview(request.setChunkIndex(0).build()))
+                .isEqualTo("be4fa822da981f0bd83e798e0887fae088de31e54eb578c3f7b74b018a5f4e25");
+    }
+
+    @Test
     void canonicalGolden() throws Exception {
         var fixture = new ObjectMapper().readTree(Path.of("../testdata/hmac_golden.json").toFile());
         var signer = new HmacSigner(fixture.get("secret").asText());
