@@ -455,6 +455,8 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 ### CD
 
+参见 [CD 自动部署流水线优化](docs/cd自动部署流水线优化.md)，包含 v1.3.0 和 v1.4.0 实测耗时、镜像分层与缓存排查步骤。
+
 [`cd.yml`](.github/workflows/cd.yml) 仅由 `v*` 标签或手动触发：
 
 1. **build**：按目标并行构建镜像，推送腾讯云 TCR。发布 tag 构建全部，手动选择 Python 只构建 Python，Java 和 Web 同机配套构建。指定已有 `image_tag` 时跳过构建；

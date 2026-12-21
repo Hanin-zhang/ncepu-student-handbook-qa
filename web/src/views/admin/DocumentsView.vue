@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue'
+import DocumentDetails from '@/components/DocumentDetails.vue'
 import DocumentDeleteDialog from '@/components/DocumentDeleteDialog.vue'
 import PaginationBar from '@/components/PaginationBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -7,7 +8,7 @@ import ErrorBanner from '@/components/ErrorBanner.vue'
 import { ApiError, request } from '@/api/client'
 import { usePaged } from '@/utils/usePaged'
 import { formatBytes, formatTime } from '@/utils/format'
-import type { DocumentDeleteResult, DocumentDetail, DocumentItem, PageResult } from '@/api/types'
+import type { DocumentDeleteResult, DocumentItem, PageResult } from '@/api/types'
 
 const DocumentPreview = defineAsyncComponent(() => import('@/components/DocumentPreview.vue'))
 const preview = ref<DocumentItem | null>(null)
@@ -27,9 +28,8 @@ const uploading = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const form = reactive({ title: '', version: '', source: '' })
 
-const detail = ref<DocumentDetail | null>(null)
-const detailLoading = ref(false)
-const detailErr = ref<string | null>(null)
+const pendingFile = ref<File | null>(null)
+const detailId = ref<string | null>(null)
 
 const STATUS_TAG: Record<string, string> = {
   SUCCESS: 'ok',
@@ -80,7 +80,7 @@ async function confirmDelete() {
     if (disposed) return
     if (result?.documentId !== id || result.status !== 'DELETED') throw new Error()
     notify(`已删除「${target.fileName}」`)
-    if (detail.value?.docId === id) detail.value = null
+    if (detailId.value === id) detailId.value = null
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       leaving.add(id)
       await new Promise(resolve => window.setTimeout(resolve, 190))
@@ -127,27 +127,27 @@ function pickFile() {
   fileInput.value?.click()
 }
 
-async function onFileChosen(e: Event) {
+function onFileChosen(e: Event) {
   const input = e.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  await uploadFiles(files)
+  selectFile(files)
 }
 
-async function uploadFiles(files: File[]) {
+function selectFile(files: File[]) {
   dragging.value = false
   if (uploading.value || files.length === 0) return
+  pendingFile.value = null
+  uploadMsg.value = null
+  uploadErr.value = null
   if (files.length !== 1) {
-    uploadMsg.value = null
     uploadErr.value = '请每次只上传一份文档'
     return
   }
   const file = files[0]
 
-  uploadMsg.value = null
-  uploadErr.value = null
   const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
-  if (!ALLOWED_EXT.includes(ext)) {
+  if (!file.name.includes('.') || !ALLOWED_EXT.includes(ext)) {
     uploadErr.value = `暂不支持 .${ext}，请选择 PDF、DOCX、MD 或 TXT`
     return
   }
@@ -156,41 +156,46 @@ async function uploadFiles(files: File[]) {
     return
   }
 
+  if (!file.size) {
+    uploadErr.value = '不能上传空文件'
+    return
+  }
+  pendingFile.value = file
+}
+
+function clearFile() {
+  pendingFile.value = null
+  uploadErr.value = null
+  form.title = ''
+  form.version = ''
+  form.source = ''
+}
+
+async function confirmUpload() {
+  const file = pendingFile.value
+  if (!file || uploading.value) return
+  uploadErr.value = null
   const fd = new FormData()
   fd.append('file', file)
-  if (form.title) fd.append('title', form.title)
-  if (form.version) fd.append('version', form.version)
-  if (form.source) fd.append('source', form.source)
+  for (const [key, value] of Object.entries(form)) {
+    if (value.trim()) fd.append(key, value.trim())
+  }
 
   uploading.value = true
   try {
-    const data = await request<{ code: number; message: string; status: string; chunkCount: number }>(
+    const data = await request<{ message: string; chunkCount: number }>(
       '/api/admin/documents',
       { method: 'POST', formData: fd }
     )
-    uploadMsg.value = `${data.message}（状态 ${data.status}，分块 ${data.chunkCount}）`
-    form.title = ''
-    form.version = ''
-    form.source = ''
+    uploadMsg.value = data.message || `入库成功，共 ${data.chunkCount} 个分块`
+    clearFile()
+    paged.resetPage()
     await load()
   } catch (err) {
     uploadErr.value = err instanceof ApiError ? err.message : '上传失败'
     await load()
   } finally {
     uploading.value = false
-  }
-}
-
-async function openDetail(docId: string) {
-  detail.value = null
-  detailErr.value = null
-  detailLoading.value = true
-  try {
-    detail.value = await request<DocumentDetail>(`/api/admin/documents/${docId}`)
-  } catch (e) {
-    detailErr.value = e instanceof ApiError ? e.message : '详情加载失败'
-  } finally {
-    detailLoading.value = false
   }
 }
 
@@ -221,33 +226,44 @@ onUnmounted(() => {
       <div class="upload-fields">
         <label class="field">
           <span>标题</span>
-          <input v-model="form.title" placeholder="可选，默认去扩展名文件名" />
+          <input :disabled="uploading" v-model="form.title" placeholder="可选，默认使用不含扩展名的文件名" />
         </label>
         <label class="field">
           <span>版本</span>
-          <input v-model="form.version" placeholder="可选，默认 v1" />
+          <input :disabled="uploading" v-model="form.version" placeholder="可选，默认 v1" />
         </label>
         <label class="field">
           <span>来源</span>
-          <input v-model="form.source" placeholder="可选" />
+          <input :disabled="uploading" v-model="form.source" placeholder="可选，默认使用原文件名" />
         </label>
       </div>
-      <div class="upload-action" :class="{ dragging }" @dragover.prevent="dragging = true"
-           @dragleave.self="dragging = false" @drop.prevent="uploadFiles(Array.from($event.dataTransfer?.files || []))">
+      <div class="upload-action" :class="{ dragging }" @dragover.prevent="dragging = !uploading"
+           @dragleave.self="dragging = false" @drop.prevent="selectFile(Array.from($event.dataTransfer?.files || []))">
         <svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
           <path d="M5 12V6a2 2 0 012-2h12l8 8v14a2 2 0 01-2 2H7a2 2 0 01-2-2V12M19 4v8h8M11 19l5-5 5 5m-5-5v10"/>
         </svg>
-        <div class="drop-copy">
-          <strong>{{ dragging ? '松开以上传文件' : '拖入一份文档，或选择文件上传' }}</strong>
+        <div class="drop-copy" aria-live="polite">
+          <strong v-if="dragging">松开以选择文件</strong>
+          <strong v-else-if="pendingFile">{{ pendingFile.name }} · {{ formatBytes(pendingFile.size) }}</strong>
+          <strong v-else>拖入一份文档，或点击选择文件</strong>
           <span>PDF · DOCX · MD · TXT　每份 ≤ 10 MB，暂不支持扫描件或混合扫描文档</span>
+          <span>PDF、DOCX 文档的分块解析效果有限，建议选用 Markdown 以获得更好效果</span>
         </div>
-        <button class="primary" :disabled="uploading" @click="pickFile">
-          {{ uploading ? '正在上传与解析…' : '选择文件上传' }}
-        </button>
+        <div class="file-actions">
+          <button v-if="pendingFile" class="ghost" :disabled="uploading" @click="clearFile">移除</button>
+          <button :disabled="uploading" @click="pickFile">{{ pendingFile ? '更换文件' : '选择文件' }}</button>
+        </div>
         <input ref="fileInput" type="file" accept=".md,.txt,.pdf,.docx" hidden @change="onFileChosen" />
       </div>
-      <div v-if="uploadMsg" class="upload-ok">{{ uploadMsg }}</div>
-      <div v-if="uploadErr" class="upload-err">{{ uploadErr }}</div>
+      <div class="upload-footer">
+        <div aria-live="polite">
+          <div v-if="uploadErr" class="upload-err">{{ uploadErr }}</div>
+          <div v-else-if="uploadMsg" class="upload-ok">{{ uploadMsg }}</div>
+        </div>
+        <button class="primary" :disabled="!pendingFile || uploading" @click="confirmUpload">
+          {{ uploading ? '正在上传与解析…' : '确认上传' }}
+        </button>
+      </div>
     </section>
 
     <div class="filters">
@@ -294,7 +310,7 @@ onUnmounted(() => {
               <td data-label="大小" class="nowrap">{{ formatBytes(d.sizeBytes) }}</td>
               <td data-label="创建时间" class="nowrap">{{ formatTime(d.createdAt) }}</td>
               <td data-label="操作" class="nowrap col-actions">
-                <button class="ghost" :disabled="deleting.has(d.docId)" @click="openDetail(d.docId)">详情</button>
+                <button class="ghost" :disabled="deleting.has(d.docId)" @click="detailId = d.docId">详情</button>
                 <button v-if="d.status === 'SUCCESS' && /\.(pdf|docx)$/i.test(d.fileName)"
                         class="ghost" :disabled="deleting.has(d.docId)" @click="preview = d">对照预览</button>
                 <button v-if="['SUCCESS', 'DELETE_FAILED', 'CLEANUP_FAILED'].includes(d.status)" class="ghost remove"
@@ -331,53 +347,7 @@ onUnmounted(() => {
       </div>
     </TransitionGroup>
 
-    <div v-if="detail || detailLoading || detailErr" class="overlay" @click.self="detail = null">
-      <aside class="panel" role="dialog" aria-modal="true" aria-label="文档详情">
-        <header class="panel-head">
-          <h2>文档详情</h2>
-          <button class="ghost" @click="detail = null">关闭</button>
-        </header>
-
-        <div class="panel-body">
-          <div v-if="detailLoading" class="muted">加载中…</div>
-          <div v-else-if="detailErr" class="upload-err">{{ detailErr }}</div>
-          <template v-else-if="detail">
-            <dl class="meta">
-              <div><dt>文件</dt><dd>{{ detail.fileName }}</dd></div>
-              <div><dt>标题</dt><dd>{{ detail.title }}</dd></div>
-              <div><dt>版本</dt><dd>{{ detail.version }}</dd></div>
-              <div><dt>来源</dt><dd>{{ detail.source }}</dd></div>
-              <div><dt>状态</dt><dd>{{ LABELS[detail.status] || detail.status }}</dd></div>
-              <div><dt>分块数</dt><dd>{{ detail.chunkCount }}</dd></div>
-              <div><dt>大小</dt><dd>{{ formatBytes(detail.sizeBytes) }}</dd></div>
-              <div><dt>上传人</dt><dd>{{ detail.uploaderId }}</dd></div>
-            </dl>
-            <p class="sha">sha256: {{ detail.sha256 }}</p>
-
-            <p v-if="detail.status === 'DELETED'" class="muted">原文件与检索向量已清理，保留文档信息供查阅。</p>
-            <h3 class="sub-title">
-              分块预览（{{ detail.chunks.length }} / chunkCount={{ detail.chunkCount }}）
-            </h3>
-            <div v-if="detail.chunks.length !== detail.chunkCount" class="upload-err">
-              分块条数与 chunkCount 不一致，属数据问题，请反馈后端。
-            </div>
-            <div class="table-scroll chunks">
-              <table class="records">
-                <thead><tr><th>#</th><th>章节路径</th><th>条款</th><th>token</th></tr></thead>
-                <tbody>
-                  <tr v-for="c in detail.chunks" :key="c.chunkIndex">
-                    <td data-label="序号">{{ c.chunkIndex }}</td>
-                    <td data-label="章节路径" class="td-wrap">{{ c.sectionPath }}</td>
-                    <td data-label="条款">{{ c.clause || '-' }}</td>
-                    <td data-label="token">{{ c.tokenCount ?? '-' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </template>
-        </div>
-      </aside>
-    </div>
+    <DocumentDetails v-if="detailId" :key="detailId" :doc-id="detailId" :labels="LABELS" @close="detailId = null" />
   </div>
 </template>
 
@@ -407,7 +377,7 @@ onUnmounted(() => {
   .notice-enter-from, .notice-leave-to { opacity: 0; transform: translateY(-8px); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.upload { padding: var(--s-4); }
+.upload { padding: var(--s-4); margin-bottom: var(--s-4); }
 .upload-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -419,50 +389,18 @@ onUnmounted(() => {
   padding: 16px 20px; transition: background-color .2s, border-color .2s;
 }
 .upload-action.dragging { background: #e3efde; border-color: var(--moss); }
-.drop-copy { display: grid; flex: 1 1 230px; gap: 4px; pointer-events: none; }
-.drop-copy strong { font-size: var(--fs-14); }
+.drop-copy { display: grid; flex: 1 1 230px; gap: 4px; min-width: 0; overflow-wrap: anywhere; pointer-events: none; }
+.drop-copy strong { font-size: 14px; }
 .drop-copy span { font-size: var(--fs-12); color: var(--ink-2); }
 .upload-ok { margin-top: var(--s-2); color: var(--ok); font-size: var(--fs-13); }
 .upload-err { margin-top: var(--s-2); color: var(--danger); font-size: var(--fs-13); }
 
-.overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(35, 32, 25, 0.34);
-}
-.panel {
-  width: min(560px, 100vw);
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--rule);
-  box-shadow: var(--e-3);
-}
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
-  padding: var(--s-3) var(--s-4);
-  border-bottom: 1px solid var(--rule);
-}
-.panel-head h2 { margin: 0; font-family: var(--font-display); font-size: var(--fs-18); font-weight: 600; }
-.panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4); }
-
-.meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-4); margin: 0; font-size: var(--fs-13); }
-.meta dt { color: var(--ink-2); font-size: var(--fs-12); }
-.meta dd { margin: 0; word-break: break-word; }
-.sha { margin: var(--s-3) 0 0; font-family: var(--font-mono); font-size: var(--fs-12); color: var(--ink-2); word-break: break-all; }
-
-.sub-title { margin: var(--s-4) 0 var(--s-2); font-family: var(--font-display); font-size: var(--fs-15); font-weight: 600; }
-.chunks { border: 1px solid var(--rule); border-radius: var(--r-1); margin-top: var(--s-2); }
-
-@media (max-width: 767px) {
-  .meta { grid-template-columns: 1fr; }
-  .panel { width: 100vw; border-left: 0; }
+.file-actions, .upload-footer { display: flex; align-items: center; gap: var(--s-2); }
+.upload-footer { justify-content: space-between; margin-top: var(--s-3); }
+.upload-footer button { min-width: 116px; flex-shrink: 0; }
+@media (max-width: 560px) {
+  .file-actions { margin-left: auto; }
+  .upload-footer { display: grid; grid-template-columns: 1fr; }
+  .upload-action { padding: var(--s-3); }
 }
 </style>

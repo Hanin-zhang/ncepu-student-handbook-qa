@@ -144,7 +144,17 @@ public class RagServiceClient implements ChatStreamer {
     public byte[] preview(String id, boolean original, String trace) {
         var req = com.ncepu.rag.grpc.PreviewRequest.newBuilder().setDocumentId(id)
                 .setOriginal(original).setTraceId(trace).build();
-        var parts = withTrace(blockingStub, trace)
+        return readPreview(req);
+    }
+
+    public String chunkText(String id, int index, String trace) {
+        var req = com.ncepu.rag.grpc.PreviewRequest.newBuilder().setDocumentId(id)
+                .setChunkIndex(index).setTraceId(trace).build();
+        return new String(readPreview(req), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private byte[] readPreview(com.ncepu.rag.grpc.PreviewRequest req) {
+        var parts = withTrace(blockingStub, req.getTraceId())
                 .withOption(HmacClientInterceptor.DIGEST, HmacPayloadBuilder.preview(req))
                 .withDeadlineAfter(unaryTimeoutMs, TimeUnit.MILLISECONDS).previewDocument(req);
         var output = new java.io.ByteArrayOutputStream();

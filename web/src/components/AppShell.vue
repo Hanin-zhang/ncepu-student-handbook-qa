@@ -215,6 +215,7 @@ nav a.active .ic { color: var(--moss); }
 .menu-toggle svg { width: 20px; height: 20px; }
 .crumb { display: none; font-size: var(--fs-13); color: var(--ink-2); }
 .content { flex: 1; min-height: 0; overflow-y: auto; }
+.content:has(dialog[open]) { overflow: hidden; }
 
 .scrim { display: none; }
 

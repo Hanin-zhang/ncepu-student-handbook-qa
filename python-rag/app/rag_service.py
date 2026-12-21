@@ -660,6 +660,20 @@ class RagService(pb2_grpc.RagServiceServicer):
         )
 
     async def PreviewDocument(self, request, context):
+        if request.HasField("chunk_index"):
+            if request.original or not request.document_id or request.chunk_index < 0:
+                await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "分块预览参数错误")
+            try:
+                text = await asyncio.to_thread(
+                    lambda: self._get_store().chunk_text(request.document_id, request.chunk_index)
+                )
+            except Exception:
+                logger.exception("读取分块失败 doc_id=%s index=%d", request.document_id, request.chunk_index)
+                await context.abort(grpc.StatusCode.UNAVAILABLE, "分块服务暂不可用")
+            if not text:
+                await context.abort(grpc.StatusCode.NOT_FOUND, "分块正文不存在")
+            yield pb2.PreviewPart(data=text.encode("utf-8"))
+            return
         try:
             folder = self._file_store.document_dir(request.document_id)
             path = folder / ('original.pdf' if request.original else 'preview.json')

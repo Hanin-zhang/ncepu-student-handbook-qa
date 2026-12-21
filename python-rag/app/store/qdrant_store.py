@@ -269,6 +269,21 @@ class QdrantStore:
 
         return result.count
 
+    def chunk_text(self, doc_id: str, index: int) -> str | None:
+        """按文档和序号读取已入库的正文，不传输向量或重新切分文件。"""
+        points, _ = self.client.scroll(
+            collection_name=self.collection_name,
+            scroll_filter=models.Filter(must=[
+                models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id)),
+                models.FieldCondition(key="chunk_index", match=models.MatchValue(value=index)),
+            ]),
+            limit=1, with_payload=["text"], with_vectors=False,
+        )
+        if not points:
+            return None
+        text = (points[0].payload or {}).get("text")
+        return text if isinstance(text, str) else None
+
     def iter_payloads(self, page_size: int = 256):
         """仅遍历本知识库，重建关键词索引不需要下载向量。"""
         if not self.client.collection_exists(self.collection_name):

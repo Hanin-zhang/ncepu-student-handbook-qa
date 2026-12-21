@@ -80,6 +80,8 @@
 
 `POST /api/admin/documents`，`multipart/form-data`。
 
+管理端选择或拖入文件后先展示名称和大小，允许更换、移除或填写元信息。点击“确认上传”才发送请求并启动解析。未填写或只有空白的字段由服务端填入默认值。
+
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
 | `file` | file | 是 | 单个文件，扩展名 `md` / `txt` / `pdf` / `docx`（`UPLOAD_ALLOWED_EXT`），≤10 MB（`UPLOAD_MAX_BYTES`） |
@@ -148,17 +150,19 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `chunkIndex` | number | 从 1 开始，**升序** |
+| `chunkIndex` | number | 从 0 开始，**升序** |
 | `sectionPath` | string | 章节路径，如「第二章 学籍 > 2.3 转专业」 |
 | `clause` | string? | 条款号 |
 | `tokenCount` | number? | 分块 token 数 |
 | `qdrantPointId` | string | 向量点 id（排障用） |
 
-两条硬约束：
-1. **`chunks.length` 应等于 `chunkCount`**（对不上说明入库元数据不一致，属数据问题）；
-2. **不返回块正文**——正文只在 Qdrant payload，管理端只展示章节与块大小。
+详情从 MySQL 返回分块清单，`chunks.length` 应等于 `chunkCount`。文档不存在返回 404 / 1004。
 
-不存在 → 404 / 1004。
+#### 查看单块正文
+
+`GET /api/admin/documents/{id}/chunks/{index}` 仅限 ADMIN。使用清单里的 `chunkIndex`，例如第一块为 `/api/admin/documents/{id}/chunks/0`。Java 校验文档状态和分块范围，Python 按文档 ID 和序号从 Qdrant 读取 `payload.text`，不重新解析或调用模型。
+
+成功返回标准响应，`data` 为 UTF-8 正文字符串，响应带 `Cache-Control: no-store`。文档或分块不存在返回 404，文档状态不是 `SUCCESS` 时返回 409。页面按纯文本显示，关闭详情后释放已读正文。
 
 ## 5. 日志
 
@@ -251,7 +255,7 @@
 1. `R-01` 登录 → 存 token → `R-02` 拿 `roles`，非 `ADMIN` 直接提示；
 2. `R-11` 文档列表（先跑通分页与空态）；
 3. `R-10` 上传（先测 `.md` 成功、`.docx` 成功、`.doc` 得 2001、超 10MB 得 1001）；
-4. `R-12` 详情抽屉：渲染 `chunks` 表格，断言 `chunks.length === chunkCount`；
+4. `R-12` 详情抽屉核对 `chunks.length === chunkCount`，展开第 0 块查看正文，滚到底后标题与关闭按钮仍可见。
 5. `R-14` 日志：`refused` 三态（全部/是/否）+ 时间区间；
 6. `R-20` 审计：`action` 下拉 + `detail` 折叠 JSON；
 7. `R-19` 健康卡片：`status` 颜色 + `python.error` 展示；
