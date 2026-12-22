@@ -1,4 +1,4 @@
-"""P20 本地评测。只读取独立学生手册集合，--answers 另调用配置的生成模型。"""
+"""P20/P21 本地评测。RERANK 会外发候选片段，--answers 另调用生成模型。"""
 import argparse
 import asyncio
 import hashlib
@@ -22,6 +22,7 @@ from app.rag.pipeline import run_chat
 from app.rag.hybrid_retriever import HybridRetriever
 from app.store.bm25_store import BM25Store
 from app.rag.retriever import VectorRetriever
+from app.rag.reranker import RerankTrace
 from app.rag.skill_loader import load_skill
 from app.rag.tokenizer import CharRatioCounter
 from app.store.qdrant_store import QdrantStore
@@ -29,6 +30,15 @@ from app.store.qdrant_store import QdrantStore
 
 def elapsed(start):
     return round((time.perf_counter() - start) * 1000, 2)
+
+
+def candidate(c):
+    return dict(index=c.chunk_index, score=c.score, **{
+        name: getattr(c, name) for name in (
+            "vector_rank", "keyword_rank", "vector_score", "bm25_score",
+            "rrf_rank", "rrf_score", "rerank_score", "final_rank",
+        ) if getattr(c, name) is not None
+    })
 
 
 def evaluate(case, chunks):
@@ -42,21 +52,21 @@ def evaluate(case, chunks):
                 recall=sum(bool(r) for r in ranks) / len(targets), rr=1 / first if first else 0,
                 section=any(c.section_path.startswith(case["expected_section"]) for c in chunks),
                 clause=any(match(c, case) and c.clause == case["expected_clause"] for c in chunks),
-                candidates=[dict(index=c.chunk_index, score=c.score, **(
-                    dict(vector_rank=c.vector_rank, keyword_rank=c.keyword_rank,
-                         vector_score=c.vector_score, bm25_score=c.bm25_score)
-                    if c.vector_rank or c.keyword_rank else {})) for c in chunks])
+                candidates=[candidate(c) for c in chunks])
 
 
 class Recorded:
     """让生成和检索评测使用同一次召回。"""
     def __init__(self, retriever):
         self.retriever = retriever
+        self.trace = RerankTrace() if getattr(retriever, "reranker", None) else None
         self.chunks = []
         self.ms = 0
 
     async def retrieve(self, *args, **kwargs):
         start = time.perf_counter()
+        if self.trace:
+            kwargs["trace"] = self.trace
         self.chunks = await self.retriever.retrieve(*args, **kwargs)
         self.ms = elapsed(start)
         return self.chunks
@@ -80,6 +90,9 @@ async def measure(case, retriever, settings, mode, llm, skill):
             frames.append(frame)
     row = evaluate(case, record.chunks)
     row.update(retrieval_ms=record.ms, total_ms=elapsed(start))
+    if record.trace:
+        row.update(rerank_status=record.trace.status, rerank_ms=record.trace.elapsed_ms,
+                   pool=[candidate(c) for c in record.trace.candidates])
     if llm:
         answer = "".join(f.content for f in frames)
         cites = [c for f in frames for c in f.citations]
@@ -93,7 +106,8 @@ async def measure(case, retriever, settings, mode, llm, skill):
 
 
 async def main(args):
-    s = Settings()
+    # 评测模式独立于部署环境，避免开启重排后污染 HYBRID 基线。
+    s = Settings(rerank_enabled=args.mode == "RERANK")
     cases = ROOT / "python-rag/tests/e2e" / f"{args.suite}_cases.yaml"
     data = yaml.safe_load(cases.read_bytes())
     source = ROOT / data["source"]
@@ -111,7 +125,7 @@ async def main(args):
     retriever = vector
     index = None
     mode = pb2.RETRIEVAL_MODE_VECTOR
-    if args.mode == "HYBRID":
+    if args.mode in ("HYBRID", "RERANK"):
         if not s.bm25_enabled:
             raise SystemExit("请启用 BM25_ENABLED")
         index = BM25Store(lambda: store, s)
@@ -121,6 +135,10 @@ async def main(args):
             raise SystemExit("BM25 构建失败，停止评测")
         mode = pb2.RETRIEVAL_MODE_HYBRID
         retriever = HybridRetriever(vector, index, s)
+        if s.rerank_enabled and retriever.reranker is None:
+            index.close()
+            store.close()
+            raise SystemExit("RERANK 初始化失败，请检查 RERANK_API_KEY 和工作空间配置")
     skill = load_skill(s.skill_name)
     spec = load_model_registry(s).resolve(None) if args.answers else None
     llm = create_llm_provider(spec) if spec else None
@@ -135,26 +153,37 @@ async def main(args):
         report["hybrid"] = dict(vector_k=s.hybrid_vector_top_k, keyword_k=s.bm25_top_k,
                                 k1=s.bm25_k1, b=s.bm25_b, rrf_k=s.rrf_k, weight=s.rrf_keyword_weight,
                                 article_weight=s.rrf_article_weight, timeout=s.bm25_timeout_ms)
-    for case in data["cases"]:
-        row = await measure(case, retriever, s, mode, llm, skill)
-        report["rows"].append(row)
-        print(row["id"], row["evidence_ranks"], row.get("errors", []), flush=True)
-        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    if s.rerank_enabled:
+        report["rerank"] = dict(provider=s.rerank_provider, model=s.rerank_model,
+                                candidate_k=s.rerank_candidate_k, timeout_ms=s.rerank_timeout_ms,
+                                concurrency=s.rerank_max_concurrency)
+    try:
+        for case in data["cases"]:
+            row = await measure(case, retriever, s, mode, llm, skill)
+            report["rows"].append(row)
+            print(row["id"], row["evidence_ranks"], row.get("errors", []), row.get("rerank_status", ""), flush=True)
+            args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    finally:
+        if index:
+            await retriever.aclose()
+            index.close()
+        store.close()
     keys = ["hit1", "hit_k", "recall", "rr", "section", "clause", "retrieval_ms", "total_ms"]
     if llm:
         keys.append("citation_hit")
     report["summary"] = {k: round(mean(r[k] for r in report["rows"]), 4) for k in keys}
+    if s.rerank_enabled:
+        report["summary"]["rerank_ok"] = sum(row["rerank_status"] == "ok" for row in report["rows"])
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(report["summary"])
-    if index:
-        index.close()
-    store.close()
+    if s.rerank_enabled and report["summary"]["rerank_ok"] != len(report["rows"]):
+        raise SystemExit("存在未成功重排的样本，请核对 rerank_status，不得作为完整重排组")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["VECTOR", "HYBRID"], required=True)
-    parser.add_argument("--suite", choices=["traceability", "keyword"], default="traceability")
+    parser.add_argument("--mode", choices=["VECTOR", "HYBRID", "RERANK"], required=True)
+    parser.add_argument("--suite", choices=["traceability", "keyword", "holdout"], default="traceability")
     parser.add_argument("--answers", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     asyncio.run(main(parser.parse_args()))

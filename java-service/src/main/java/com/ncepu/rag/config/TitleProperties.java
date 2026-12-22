@@ -14,7 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param apiKey      可选；为空则不发 Authorization
  * @param concurrency 同时在跑的标题请求上限（需求：2）
  * @param queueSize   排队上限（需求：200）
- * @param timeoutMs   单次请求超时（需求：1500）
+ * @param timeoutMs   单次请求超时，单位毫秒
  * @param maxChars    标题最大字符数（需求：16）
  */
 @ConfigurationProperties(prefix = "app.title")
@@ -26,8 +26,7 @@ public record TitleProperties(
         int concurrency,
         int queueSize,
         long timeoutMs,
-        int maxChars,
-        String systemPrompt) {
+        int maxChars) {
 
     public TitleProperties {
         // 不配时默认开启：漏配不应该让功能静默消失
@@ -37,9 +36,7 @@ public record TitleProperties(
         apiKey = apiKey == null ? "" : apiKey.trim();
         concurrency = concurrency <= 0 ? 2 : concurrency;
         queueSize = queueSize <= 0 ? 200 : queueSize;
-        timeoutMs = timeoutMs <= 0 ? 1500 : timeoutMs;
+        timeoutMs = timeoutMs <= 0 ? 12000 : timeoutMs;
         maxChars = maxChars <= 0 ? 16 : Math.min(maxChars, 32);
-        // 为空则只发 user 消息（提示词由 titler 服务端内置）；填了就先发 system
-        systemPrompt = systemPrompt == null ? "" : systemPrompt.trim();
     }
 }

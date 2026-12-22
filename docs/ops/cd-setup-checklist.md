@@ -72,37 +72,41 @@ sudo mkdir -p /opt/student-rag/python/certs && sudo chown -R "$USER" /opt/studen
 
 ### 2.2 写 `.env`（`/opt/student-rag/python/.env`）
 
+完整模板与全部变量坑见 [部署踩坑文档 §2.1](../部署踩坑文档.md#21-optstudent-ragpythonenv)。最小可用示例：
+
 ```ini
 # ---- 服务间认证：必须与 Java 主机完全一致 ----
 HMAC_KEY_ID=k1
-HMAC_SECRET=<32字节以上随机串>
+HMAC_SECRET=<openssl rand -hex 32>
 HMAC_CLOCK_SKEW_SECONDS=60
 
-# ---- 模型与向量化（沿用你本地的服务商配置）----
+# ---- 模型与向量化 ----
 LLM_PROVIDER=cloud
 LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
 LLM_API_KEY=<智谱 key>
 LLM_MODEL=glm-5.3-flash
 EMBEDDING_PROVIDER=cloud
-EMBEDDING_BASE_URL=https://ws-xxxx.cn-beijing.maas.aliyuncs.com/api/v1/services/embeddings/text-embedding
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/api/v1
 EMBEDDING_API_KEY=<DashScope key>
 EMBEDDING_MODEL=qwen3.7-text-embedding
 EMBEDDING_DIMENSION=1024
+EMBEDDING_WORKSPACE_ID=<百炼业务空间 ID>
+EMBEDDING_BATCH_SIZE=20
 
-# ---- 检索 ----
+# ---- TLS（注意是 GRPC_TLS_*，不是 RAG_TLS_*；compose 已把 ./certs 挂到 /app/certs）----
+GRPC_PORT=50051
+GRPC_TLS_CERT_PATH=/app/certs/server.crt
+GRPC_TLS_KEY_PATH=/app/certs/server.key
+RAG_BIND_ADDR=127.0.0.1   # 双机部署改 0.0.0.0，安全组只放行 Java 主机
+
+# ---- 检索 / 长期记忆（可选）----
 RETRIEVAL_TOP_K=5
 RETRIEVAL_MAX_TOP_K=10
-
-# ---- TLS（compose 已把 ./certs 挂到 /app/certs）----
-RAG_TLS_ENABLED=true
-RAG_TLS_CERT=/app/certs/server.crt
-RAG_TLS_KEY=/app/certs/server.key
-RAG_TLS_CA=/app/certs/ca.crt
-
-# 其它：GRPC_PORT=50051（默认即可）
+MEMORY_COLLECTION=user_memories
+MEMORY_GATEWAY_TOKEN=<与 java/.env 相同，或两边留空关闭>
 ```
 
-> QDRANT_URL 由 compose 固定成 `http://qdrant:6333`，不用写在 `.env` 里。
+> `QDRANT_URL` 由 compose 固定成 `http://qdrant:6333`；`DOC_STORAGE_DIR`、`MODELS_CONFIG_PATH` 也由 compose 覆盖。P20 BM25/RRF、P21 重排（默认关闭，需 `RERANK_API_KEY` 等）完整字段见模板。
 
 ### 2.3 放证书（`/opt/student-rag/python/certs/`）
 
@@ -129,6 +133,8 @@ openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
 
 ### 3.1 写 `.env`（`/opt/student-rag/java/.env`）
 
+完整模板见 [部署踩坑文档 §2.2](../部署踩坑文档.md#22-optstudent-ragjavaenv)。最小可用示例：
+
 ```ini
 # ---- 数据库（compose 里的 mysql 容器）----
 MYSQL_ROOT_PASSWORD=<强口令>
@@ -136,14 +142,15 @@ MYSQL_DATABASE=student_rag
 JAVA_DB_USER=rag_app
 JAVA_DB_PASSWORD=<强口令，与 root 不同>
 
-# ---- 认证 ----
-JWT_SECRET=<至少32字节随机串>          # ⚠️ 必须是 JWT_SECRET，不是 JWT_DXXCOD
+# ---- 认证（键名必须是 JWT_SECRET）----
+JWT_SECRET=<openssl rand -hex 32，至少 32 字节>
 JWT_EXPIRE_SECONDS=7200
 JWT_BLACKLIST_ENABLED=false
 
-# ---- 与 Python 共享 ----
+# ---- 与 Python 共享（完全一致）----
 HMAC_KEY_ID=k1
 HMAC_SECRET=<与 A 完全一致>
+MEMORY_GATEWAY_TOKEN=<与 A 相同，或两边都留空>
 
 # ---- 依赖地址 ----
 RAG_HOST=<主机A内网IP或公网IP>
@@ -151,17 +158,23 @@ RAG_PORT=50051
 RAG_TLS_ENABLED=true
 RAG_TLS_CA_PATH=/app/certs/ca.crt
 RAG_TLS_OVERRIDE_AUTHORITY=rag-service   # 证书 SAN 里没有 rag-service 时留空，改用 IP SAN
+RAG_CHAT_TIMEOUT_MS=170000
+
+# ---- 检索模式 ----
+RETRIEVAL_MODE=HYBRID   # 只要纯向量改回 VECTOR；开启 P21 重排还需 Python RERANK_ENABLED=true
 
 # ---- 标题模型（阿里云 titler，自己维护）----
 TITLE_ENABLED=true
 TITLE_BASE_URL=http://<titler公网IP>:11434/v1
 TITLE_MODEL=titler
 TITLE_API_KEY=
-TITLE_TIMEOUT_MS=6000
+TITLE_TIMEOUT_MS=12000
 
-# ---- 上传/跨域 ----
+# ---- 上传 / 跨域 ----
 UPLOAD_MAX_BYTES=10485760
-UPLOAD_ALLOWED_EXT=md,txt
+UPLOAD_MAX_REQUEST_BYTES=20971520
+UPLOAD_ALLOWED_EXT=md,txt,pdf,docx
+NGINX_CLIENT_MAX_BODY_SIZE=18m
 CORS_ALLOWED_ORIGINS=http://<主机B公网IP>
 
 # ---- 管理员引导（首次启动会建这个账号）----
@@ -208,9 +221,9 @@ P08_ADMIN_PASSWORD=<强口令>
 
 | 问题 | 影响 | 处理 |
 |---|---|---|
-| `.env` / `.env.example` 里是 `JWT_DXXCOD`，不是 `JWT_SECRET` | 生产启动直接失败（`@NotBlank` + `JwtService` 要求 ≥32 字节） | 改成 `JWT_SECRET=<32+ 字节>` |
+| 沿用旧服务器模板时键名写成 `JWT_DXXCOD` | 生产启动直接失败（`@NotBlank` + `JwtService` 要求 ≥32 字节） | 键名必须是 `JWT_SECRET=<32+ 字节随机串>`（仓库 `.env.example` 已统一） |
 | `HMAC_SECRET=dev-only-not-a-real-secret-change-in-prod` | 任何人拿到源码即可伪造服务间调用 | 生产换成随机串，A/B 一致 |
-| `TITLE_CONCURRENCY=8`、`TITLE_TIMEOUT_MS=6000`（你本地改的） | 8 并发打 0.5B 会排队，标题更慢，但不会阻塞问答 | 生产建议 2~4，按 titler 能力定 |
+| `TITLE_CONCURRENCY=8`、`TITLE_TIMEOUT_MS=12000` | 8 并发打 0.5B 会排队，标题更慢，但不会阻塞问答 | 生产建议 2~4，按 titler 能力定 |
 
 ## 7. 常见第一次失败
 

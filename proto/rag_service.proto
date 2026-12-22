@@ -101,7 +101,7 @@ message Citation {
   // permission 只存在于 chunk 元数据与 Qdrant payload 中；保留编号不复用，见 03 §2.2.1。
   reserved 7;
   int32  chunk_index = 8;   // 分块序号，便于回溯原文位置
-  float  score       = 9;   // 向量相似度或融合分，展示按 rank，不按落库分数重排
+  float  score       = 9;   // 向量相似度、融合分或重排分，展示按 rank，不按落库分数重排
   string snippet     = 10;  // 命中片段摘要，供前端「查看原文」用
   int32  rank        = 11;  // 展示顺序，从 1 开始
 }

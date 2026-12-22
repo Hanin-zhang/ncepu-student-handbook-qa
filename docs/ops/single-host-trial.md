@@ -77,6 +77,8 @@ openssl x509 -in server.crt -noout -text | grep -A1 "Subject Alternative Name"
 
 ## 3. 写两个 `.env`
 
+完整模板与全部变量坑见 [部署踩坑文档 §2](../部署踩坑文档.md#2-env根目录两份与服务器两份)。两份是独立文件，但 `HMAC_KEY_ID`、`HMAC_SECRET`（以及启用长期记忆时的 `MEMORY_GATEWAY_TOKEN`）必须完全一致。
+
 ### 3.1 `/opt/student-rag/python/.env`
 
 ```ini
@@ -85,38 +87,36 @@ HMAC_KEY_ID=k1
 HMAC_SECRET=<openssl rand -hex 32 生成>
 HMAC_CLOCK_SKEW_SECONDS=60
 
-# ---- 向量化 / LLM ----
+# ---- gRPC / TLS：注意是 GRPC_TLS_*，不是 RAG_TLS_* ----
+GRPC_PORT=50051
+GRPC_TLS_CERT_PATH=/app/certs/server.crt
+GRPC_TLS_KEY_PATH=/app/certs/server.key
+# 单机试跑只绑本机；切双机改 0.0.0.0
+RAG_BIND_ADDR=127.0.0.1
+
+# ---- 模型（缺必填项 Python 启动会报变量名）----
 LLM_PROVIDER=cloud
 LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
 LLM_API_KEY=<智谱 key>
 LLM_MODEL=glm-5.3-flash
 EMBEDDING_PROVIDER=cloud
-EMBEDDING_BASE_URL=https://ws-xxxx.cn-beijing.maas.aliyuncs.com/api/v1/services/embeddings/text-embedding
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/api/v1
 EMBEDDING_API_KEY=<DashScope key>
 EMBEDDING_MODEL=qwen3.7-text-embedding
 EMBEDDING_DIMENSION=1024
+EMBEDDING_WORKSPACE_ID=<百炼业务空间 ID>
+EMBEDDING_BATCH_SIZE=20
 
-# ---- 检索 ----
+# ---- 可选：长期记忆（启用时与 java/.env 填同一个 ≥32 位可见 ASCII 串）----
+MEMORY_GATEWAY_TOKEN=
+
+# ---- 检索 / 存储（compose 会覆盖 QDRANT_URL、证书路径、MODELS_CONFIG_PATH、DOC_STORAGE_DIR）----
 RETRIEVAL_TOP_K=5
 RETRIEVAL_MAX_TOP_K=10
-
-# ---- TLS：注意是 GRPC_TLS_*，不是 RAG_TLS_* ----
-GRPC_PORT=50051
-GRPC_TLS_CERT_PATH=/app/certs/server.crt
-GRPC_TLS_KEY_PATH=/app/certs/server.key
-
-# ---- 单机试跑：50051 只绑本机 ----
-RAG_BIND_ADDR=127.0.0.1
-
-# ---- 文档原文件（容器内路径，必须落在挂载卷上）----
-DOC_STORAGE_DIR=/app/storage/documents
 ```
 
-> 如果你的 `.env` 是从本地直接拷的，`QDRANT_URL` 要改成 `http://qdrant:6333`：
-> 容器里的 `127.0.0.1` 指的是 rag-service 自己，不是 Qdrant。
-> compose 里已经强制覆盖成 `http://qdrant:6333`，但 `.env` 写成对的更不容易误导。
-
-> `QDRANT_URL` 由 compose 固定为 `http://qdrant:6333`，不用写。
+> P20 BM25/RRF、P21 重排（默认关闭，需额外 `RERANK_*`）等完整变量见 [部署踩坑文档 §2.1](../部署踩坑文档.md#21-optstudent-ragpythonenv)。
+> `QDRANT_URL` 由 compose 固定覆盖成 `http://qdrant:6333`，但 `.env` 里也建议写成这个值，便于容器外手工启动时核对。
 
 ### 3.2 `/opt/student-rag/java/.env`
 
@@ -127,45 +127,47 @@ MYSQL_DATABASE=student_rag
 JAVA_DB_USER=rag_app
 JAVA_DB_PASSWORD=<与 root 不同的强口令>
 
-# ---- 认证 ----
-JWT_SECRET=<openssl rand -hex 32>      # ⚠️ 键名必须是 JWT_SECRET
+# ---- 认证（键名必须是 JWT_SECRET，不是历史笔误 JWT_DXXCOD）----
+JWT_SECRET=<openssl rand -hex 32>
 JWT_EXPIRE_SECONDS=7200
 JWT_BLACKLIST_ENABLED=false
 
-# ---- 与 Python 共享 ----
+# ---- 与 Python 共享（完全一致）----
 HMAC_KEY_ID=k1
 HMAC_SECRET=<与 python/.env 里完全一致>
+MEMORY_GATEWAY_TOKEN=<与 python/.env 相同，或两边都留空>
 
-# ---- 指向本机的 Python ----
-# 单机试跑：两个 compose 是不同项目、默认网络互不可见，所以走共享网络
-# student-rag-net，用服务名 rag-service 访问（不是 127.0.0.1——那在容器里
-# 指 java-app 自己）。首次部署前需 docker network create student-rag-net。
+# ---- 指向本机的 Python（共享网络服务名，不是 127.0.0.1）----
 RAG_HOST=rag-service
 RAG_PORT=50051
 RAG_TLS_ENABLED=true
 RAG_TLS_CA_PATH=/app/certs/ca.crt
-# 证书 SAN 只有 DNS:localhost / IP:127.0.0.1，用 rag-service 连接时必须
-# override 成证书里真实存在的名字，否则 TLS 握手失败（表现为 UNAVAILABLE）。
-RAG_TLS_OVERRIDE_AUTHORITY=localhost
+# 证书 SAN 里有 DNS:rag-service 就填 rag-service；否则按 SAN 填或留空改用 IP SAN
+RAG_TLS_OVERRIDE_AUTHORITY=rag-service
+RAG_CHAT_TIMEOUT_MS=170000
+
+# ---- 检索模式 / 上传 / 跨域 ----
+RETRIEVAL_MODE=HYBRID
+UPLOAD_MAX_BYTES=10485760
+UPLOAD_MAX_REQUEST_BYTES=20971520
+UPLOAD_ALLOWED_EXT=md,txt,pdf,docx
+NGINX_CLIENT_MAX_BODY_SIZE=18m
+CORS_ALLOWED_ORIGINS=http://<SERVER_IP>
 
 # ---- 阿里云 titler ----
 TITLE_ENABLED=true
 TITLE_BASE_URL=http://<阿里云 IP>:11434/v1
 TITLE_MODEL=titler
 TITLE_API_KEY=
-TITLE_TIMEOUT_MS=6000
-
-# ---- 上传 / 跨域 ----
-UPLOAD_MAX_BYTES=10485760
-UPLOAD_ALLOWED_EXT=md,txt
-CORS_ALLOWED_ORIGINS=http://<SERVER_IP>
-AVATAR_STORAGE=local
-AVATAR_LOCAL_DIR=/app/storage/avatars
+TITLE_CONCURRENCY=2
+TITLE_TIMEOUT_MS=12000
 
 # ---- 首次启动建管理员 ----
 P08_ADMIN_USERNAME=admin
 P08_ADMIN_PASSWORD=<强口令>
 ```
+
+> 其余 `CHAT_DAILY_QUOTA_*`、头像/邮箱/审计变量有默认值；完整模板见 [部署踩坑文档 §2.2](../部署踩坑文档.md#22-optstudent-ragjavaenv)。`RETRIEVAL_MODE=HYBRID` 只开启混合检索；P21 重排还需 Python 设 `RERANK_ENABLED=true` 并配置 `RERANK_API_KEY`。
 
 生成随机串：
 
@@ -186,7 +188,7 @@ openssl rand -hex 32     # HMAC_SECRET / JWT_SECRET 各生成一次
 | `GRPC_TLS_KEY_PATH` | `/Users/.../deploy/certs/server.key` | `/app/certs/server.key` | 同上 |
 | `RAG_TLS_CA_PATH`（Java） | `/Users/.../deploy/certs/ca.crt` | `/app/certs/ca.crt` | 同上 |
 | `AVATAR_LOCAL_DIR`（Java） | `storage/avatars` | `/app/storage/avatars` | 头像要落到卷里 |
-| `JWT_DXXCOD`（Java） | `dev-only-...` | 改名为 `JWT_SECRET=<32+ 字节>` | 键名错了启动即失败 |
+| `JWT_SECRET`（Java） | `dev-only-...` | `JWT_SECRET=<32+ 字节随机串>`，至少 32 字节 | 生产必须换随机值；旧模板的 `JWT_DXXCOD` 已废弃，写成它启动会报缺 `JWT_SECRET` |
 | `HMAC_SECRET` | `dev-only-...` | `openssl rand -hex 32` | 开发密钥不能上线 |
 | `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173` | `http://<服务器公网IP>` | 生产前端地址不同 |
 | `RAG_HOST`（Java） | `127.0.0.1` | 改为 `rag-service`（容器内 127.0.0.1 指自己，连不到 Python） | 见 §3.2 |
@@ -265,7 +267,7 @@ curl -s http://<阿里云 IP>:11434/api/tags | head -c 200
 | Java 报 `Cannot connect to rag-service` / `UNAVAILABLE` | `RAG_HOST=127.0.0.1`（容器内指 java-app 自己）；或两个 compose 默认网络互不可见 | 改 `RAG_HOST=rag-service` + 建共享网络 `student-rag-net` |
 | TLS 握手失败 `No subject alternative names` / `UNAVAILABLE` | 证书 SAN 只有 `localhost`/`127.0.0.1`，与连接名不一致 | `RAG_TLS_OVERRIDE_AUTHORITY=localhost` |
 | Python 启动报缺 `GRPC_TLS_CERT_PATH`                       | 用了 `RAG_TLS_*` 键名                                       | 改成 `GRPC_TLS_*`                    |
-| Java 启动报缺 `JWT_SECRET`                                 | `.env` 里写成 `JWT_DXXCOD`                                 | 改键名（这是仓库模板里的历史笔误）                  |
+| Java 启动报缺 `JWT_SECRET`                                 | `.env` 仍用旧的 `JWT_DXXCOD` 键名                          | 改成 `JWT_SECRET=`             |
 | `bind: address already in use` 80                      | 机器上有 nginx/apache                                       | `sudo systemctl stop nginx` 或改端口   |
 | 浏览器打开 502                                              | java-app 未就绪 / web 反代没起来                                | `docker compose logs web java-app` |
 | 登录后问答 401                                              | token 过期或 `JWT_SECRET` 重启后变了                            | 固定 `JWT_SECRET`，别每次随机              |

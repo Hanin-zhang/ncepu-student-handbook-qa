@@ -1,4 +1,4 @@
-"""P20 核对评测依据与实际手册。召回与回答由 scripts/evaluate_p20.py 验证。"""
+"""P20/P21 核对评测依据与实际手册。召回与回答由 scripts/evaluate_p20.py 验证。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ HANDBOOK = Path(__file__).resolve().parents[2] / "学生手册.md"
 pytestmark = pytest.mark.skipif(not HANDBOOK.exists(), reason="未找到 学生手册.md")
 
 
-@pytest.fixture(scope="module", params=[CASES, CASES.with_name("keyword_cases.yaml")])
+@pytest.fixture(scope="module", params=[CASES, CASES.with_name("keyword_cases.yaml"),
+                                       CASES.with_name("holdout_cases.yaml")])
 def cases(request) -> list[dict]:
     data = yaml.safe_load(request.param.read_text(encoding="utf-8"))
     return data["cases"]

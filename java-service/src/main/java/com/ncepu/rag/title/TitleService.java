@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 绝不回压到 SSE 请求线程。
  *
  * <p><b>熔断</b>：模型连续失败 3 次后停用 5 分钟，期间只走规则/截断，
- * 避免每个请求都等 1.5s 超时。
+ * 避免每个请求都等到超时。
  *
  * <p><b>不覆盖用户标题</b>：所有写入都带 {@code title_source='AUTO'} 与旧标题条件（CAS）。
  */
@@ -175,14 +175,10 @@ public class TitleService {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("model", props.model());
-            List<Map<String, String>> messages = new java.util.ArrayList<>();
-            if (!props.systemPrompt().isBlank()) {
-                messages.add(Map.of("role", "system", "content", props.systemPrompt()));
-            }
-            messages.add(Map.of("role", "user", "content", question));
-            payload.put("messages", messages);
+            // 系统提示词由 titler 服务端维护。
+            payload.put("messages", List.of(Map.of("role", "user", "content", question)));
             payload.put("stream", false);
-            payload.put("temperature", 0.2);
+            payload.put("temperature", 0);
             payload.put("max_tokens", 24);
 
             String body = objectMapper.writeValueAsString(payload);

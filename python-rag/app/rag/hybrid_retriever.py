@@ -4,6 +4,7 @@ import logging
 
 from app.grpc_gen_loader import pb2
 from app.rag.keyword_retriever import has_article
+from app.rag.reranker import Reranker, RerankerProvider, RerankTrace, create_reranker
 from app.rag.retriever import RetrievalError, VectorRetriever
 from app.rag.rrf import fuse
 from app.store.bm25_store import BM25Store
@@ -12,10 +13,20 @@ logger = logging.getLogger(__name__)
 
 
 class HybridRetriever:
-    def __init__(self, vector: VectorRetriever, index: BM25Store | None, settings):
+    def __init__(self, vector: VectorRetriever, index: BM25Store | None, settings,
+                 provider: RerankerProvider | None = None):
         self.vector = vector
         self.index = index
         self.settings = settings
+        self.reranker = None
+        if settings.rerank_enabled and index is not None:
+            provider = provider or create_reranker(settings)
+            if provider is not None:
+                self.reranker = Reranker(provider, settings)
+
+    async def aclose(self):
+        if self.reranker is not None:
+            await self.reranker.provider.aclose()
 
     async def _keywords(self, snapshot, question, excluded):
         try:
@@ -27,7 +38,8 @@ class HybridRetriever:
             logger.warning("HYBRID 回退 VECTOR type=%s", type(exc).__name__)
             return []
 
-    async def retrieve(self, question, *, top_k=5, score_threshold=0.0, mode=0):
+    async def retrieve(self, question, *, top_k=5, score_threshold=0.0, mode=0,
+                       trace: RerankTrace | None = None):
         if mode not in (0, 1, 2):
             raise ValueError("非法检索模式")
         s = self.settings
@@ -39,13 +51,20 @@ class HybridRetriever:
             return await self.vector.retrieve(question, top_k=limit, score_threshold=score_threshold)
         if hybrid:
             self.index.start()
-        for _ in range(2):
+        for attempt in range(2):
             snapshot, excluded, generation = self.index.read()
             use_keywords = hybrid and snapshot is not None
             count = max(limit, s.hybrid_vector_top_k) if use_keywords else limit
             search = self.vector.retrieve(question, top_k=count, score_threshold=score_threshold)
             if use_keywords:
-                vectors, keywords = await asyncio.gather(search, self._keywords(snapshot, question, excluded))
+                keyword_task = asyncio.create_task(self._keywords(snapshot, question, excluded))
+                try:
+                    vectors = await search
+                    keywords = await keyword_task
+                finally:
+                    if not keyword_task.done():
+                        keyword_task.cancel()
+                        await asyncio.gather(keyword_task, return_exceptions=True)
             else:
                 vectors, keywords = await search, []
             valid = self.index.validate(snapshot, generation, vectors, keywords)
@@ -57,5 +76,15 @@ class HybridRetriever:
                 if not keywords:
                     return vectors[:limit]
                 weight = s.rrf_article_weight if has_article(question) else s.rrf_keyword_weight
-                return fuse(vectors, keywords, s.rrf_k, limit, weight)
+                if not self.reranker or attempt:
+                    return fuse(vectors, keywords, s.rrf_k, limit, weight)
+                pool = fuse(vectors, keywords, s.rrf_k, max(limit, s.rerank_candidate_k), weight)
+                ranked = await self.reranker.rank(question, pool, trace)
+                # 网络等待期间允许文档替换和快照发布。跨写入时重取一次，不重复调用模型。
+                checked = self.index.validate(snapshot, generation, vectors, keywords)
+                if checked is not None and checked == (vectors, keywords):
+                    return ranked[:limit]
+                if trace is not None:
+                    trace.status = "index_changed"
+                    trace.candidates = ()
         raise RetrievalError("检索期间文档连续变更，请重试")

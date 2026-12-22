@@ -51,46 +51,89 @@ sudo usermod -aG docker "$USER"     # 重新登录生效
 
 ### 2.1 Python 主机 `.env`
 
+完整模板（含 P20 混合检索、P21 重排、P11 长期记忆）与全部坑点见 [部署踩坑文档 §2.1](../部署踩坑文档.md#21-optstudent-ragpythonenv)。双机部署相比本地至少确认这些值：
+
 ```ini
-# ---- Python 服务 ----
+# ---- 服务间认证：与 java/.env 完全一致 ----
 HMAC_KEY_ID=k1
 HMAC_SECRET=<与 Java 相同>
+
+# ---- Python 服务 / 证书 ----
+GRPC_PORT=50051
+GRPC_TLS_CERT_PATH=/app/certs/server.crt
+GRPC_TLS_KEY_PATH=/app/certs/server.key
+# 双机必须 0.0.0.0，安全组只放行 Java 主机 IP
+RAG_BIND_ADDR=0.0.0.0
+
+# ---- 模型（必填项，缺了 Python 启动直接报变量名）----
 LLM_PROVIDER=cloud
+LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+LLM_API_KEY=<智谱 key>
+LLM_MODEL=glm-5.3-flash
 EMBEDDING_PROVIDER=cloud
-EMBEDDING_API_KEY=...
-EMBEDDING_BASE_URL=...
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/api/v1
+EMBEDDING_API_KEY=<DashScope key>
 EMBEDDING_MODEL=qwen3.7-text-embedding
 EMBEDDING_DIMENSION=1024
-# 检索
+EMBEDDING_WORKSPACE_ID=<百炼业务空间 ID>
+EMBEDDING_BATCH_SIZE=20
+
+# ---- 长期记忆（可选；启用时与 java/.env 填同一个 ≥32 位可见 ASCII 串）----
+MEMORY_GATEWAY_TOKEN=
+
+# ---- 检索 / 存储（compose 会覆盖 QDRANT_URL、证书路径、MODELS_CONFIG_PATH、DOC_STORAGE_DIR）----
 RETRIEVAL_TOP_K=5
-# TLS（compose 已把 ./certs 挂到 /app/certs）
-RAG_TLS_ENABLED=true
+QDRANT_URL=http://qdrant:6333
 ```
+
+> P21 重排默认关闭：需要时设 `RERANK_ENABLED=true` 并在 Python 另配独立 `RERANK_API_KEY`（完整字段见 §2.1 模板）；Java 侧还必须设 `RETRIEVAL_MODE=HYBRID` 才会实际触发。
 
 证书：把 `server.crt`、`server.key`、`ca.crt` 放到 `/opt/student-rag/python/certs/`。
 （证书不入 Git；`deploy/certs/` 只是本地开发用的，别直接拷到生产。）
 
 ### 2.2 Java 主机 `.env`
 
+完整模板见 [部署踩坑文档 §2.2](../部署踩坑文档.md#22-optstudent-ragjavaenv)。双机部署必须确认：
+
 ```ini
-# ---- 数据库 ----
+# ---- 数据库（compose 同时用于 mysql 初始化和 java-app 连接）----
 MYSQL_ROOT_PASSWORD=<强口令>
 MYSQL_DATABASE=student_rag
 JAVA_DB_USER=rag_app
-JAVA_DB_PASSWORD=<强口令>
-# ---- 认证 ----
-JWT_SECRET=<至少 32 字节随机>
+JAVA_DB_PASSWORD=<与 root 不同的强口令>
+
+# ---- 认证（键名必须是 JWT_SECRET）----
+JWT_SECRET=<openssl rand -hex 32，至少 32 字节>
 JWT_EXPIRE_SECONDS=7200
+JWT_BLACKLIST_ENABLED=false
+
+# ---- 与 Python 共享 ----
 HMAC_KEY_ID=k1
 HMAC_SECRET=<与 Python 相同>
+MEMORY_GATEWAY_TOKEN=<与 Python 相同，或两边都留空>
+
 # ---- 依赖地址 ----
-RAG_HOST=<Python 主机内网 IP>
-RAG_TLS_OVERRIDE_AUTHORITY=rag-service    # 证书 SAN 与之匹配；不匹配时置空并改用 IP SAN
+RAG_HOST=<Python 主机内网 IP 或 rag-service>
+RAG_PORT=50051
+RAG_TLS_ENABLED=true
+RAG_TLS_CA_PATH=/app/certs/ca.crt
+# 与证书 SAN 匹配；证书 SAN 没有该名字时按 SAN 填，或留空改用 IP SAN
+RAG_TLS_OVERRIDE_AUTHORITY=rag-service
 TITLE_BASE_URL=http://<titler 内网 IP>:11434/v1
-# ---- 上传/限流等按需 ----
+# VECTOR 或 HYBRID；P21 重排需要 HYBRID + Python RERANK_ENABLED=true
+RETRIEVAL_MODE=HYBRID
+
+# ---- 上传 / 跨域 / 管理员 ----
 UPLOAD_MAX_BYTES=10485760
+UPLOAD_MAX_REQUEST_BYTES=20971520
+UPLOAD_ALLOWED_EXT=md,txt,pdf,docx
+NGINX_CLIENT_MAX_BODY_SIZE=18m
 CORS_ALLOWED_ORIGINS=https://your-domain.example
+P08_ADMIN_USERNAME=admin
+P08_ADMIN_PASSWORD=<强口令>
 ```
+
+> 其余参数（`CHAT_DAILY_QUOTA_*`、`TITLE_CONCURRENCY`、头像/邮箱/审计开关）均有代码默认值，建议把 §2.2 的完整模板抄一份再按需删减；`RAG_CHAT_TIMEOUT_MS` 默认 170000，必须小于 `SSE_TIMEOUT_MS=180000`。
 
 证书：只放 `ca.crt` 到 `/opt/student-rag/java/certs/`（Java 作为客户端校验 Python）。
 
@@ -102,7 +145,7 @@ titler 由使用方自行维护，CI 不部署、不重启它。Java 侧只需�
 TITLE_BASE_URL=http://<titler 地址>:11434/v1     # Ollama 的 OpenAI 兼容前缀是 /v1
 TITLE_MODEL=titler
 TITLE_API_KEY=                                   # 服务未开鉴权就留空
-TITLE_TIMEOUT_MS=5000
+TITLE_TIMEOUT_MS=12000
 ```
 
 titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线构建后自行上线。

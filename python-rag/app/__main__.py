@@ -121,7 +121,7 @@ async def _serve(settings: Settings) -> int:
         await stop_event.wait()
     finally:
         await server.stop(grace=3)
-        await asyncio.to_thread(service.close)
+        await service.aclose()
     logger.info("已停止")
     return 0
 

@@ -39,6 +39,10 @@ class RetrievedChunk:
     keyword_rank: int | None = None
     vector_score: float | None = None
     bm25_score: float | None = None
+    rrf_score: float | None = None
+    rrf_rank: int | None = None
+    rerank_score: float | None = None
+    final_rank: int | None = None
 
     @property
     def key(self) -> tuple[str, str, int]:

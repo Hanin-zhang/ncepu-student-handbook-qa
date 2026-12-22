@@ -115,8 +115,11 @@ def select_chunks_within_budget(
         counter.count(chunk.text) for chunk in kept
     )
     while used > budget_tokens and len(kept) > 1:
-        # 丢掉当前分数最低的一块；不改变其余块的相对顺序。
-        drop = min(range(len(kept)), key=lambda i: (kept[i].score, -i))
+        # 融合与重排使用最终排名，纯向量及老调用方沿用最低分优先移除。
+        if all(c.final_rank is not None for c in kept):
+            drop = max(range(len(kept)), key=lambda i: kept[i].final_rank)
+        else:
+            drop = min(range(len(kept)), key=lambda i: (kept[i].score, -i))
         dropped = kept.pop(drop)
         used -= counter.count(dropped.text)
         logger.warning(

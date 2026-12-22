@@ -121,6 +121,7 @@ flowchart LR
 - **入库**：管理员上传文档，Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。详见[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
 - **问答**：Java 校验会话归属并加载历史，Python 只取最近两组完整问答参与追问改写；结合当前问题与可识别主题检索后，结果流式返回。详见 [SSE 事件](docs/api/chat-sse.md)与 [gRPC 契约](proto/rag_service.proto)。
 - **混合检索** 通过 Java 的 `RETRIEVAL_MODE=HYBRID` 启用。Python 并发查询向量和 BM25，按 RRF 融合。新索引在后台构建，旧快照继续服务。详见 [P20 实现与评测](docs/P20-实现说明.md)。
+- **可选重排** 在混合检索后通过百炼 `qwen3.7-text-rerank` 对前 10 个候选打分，默认取前 5 个。调用失败沿用融合顺序。见 [P21 使用与评测](docs/P21-实现说明.md)。
 - **维护**：前端在 [web](web/)，业务服务在 [java-service](java-service/)，检索生成在 [python-rag](python-rag/)，模型清单见 [config/models.yaml](config/models.yaml)。
 
 ### 问答主链路
@@ -216,7 +217,7 @@ sequenceDiagram
     alt 规则命中
         T->>D: CAS 写入规则标题
     else 规则未命中且未熔断
-        T->>M: POST /chat/completions（默认 1.5s 超时）
+        T->>M: POST /chat/completions（默认 12s 超时）
         alt 结果合规
             T->>D: CAS 写入模型标题
         else 超时、失败或不合规
@@ -232,8 +233,8 @@ sequenceDiagram
 
 | 级别 | 实现 | 触发条件 | 失败后果 |
 | --- | --- | --- | --- |
-| Level 1 规则 | [`TitleRules.suggest`](java-service/src/main/java/com/ncepu/rag/title/TitleRules.java) 用实体词 × 意图词拼标题，如「转专业」+「时间」→「转专业时间」 | 命中实体词；仅命中实体且实体短于 4 字时**让位**给模型，避免给出过泛的标题 | 返回 `null`，进入 Level 2 |
-| Level 2 模型 | 调 OpenAI 兼容 `/chat/completions`，`temperature=0.2`、`max_tokens=24` | 规则未命中且熔断器闭合 | 超时 / 非 2xx / 结果不合规 → 记一次失败，进入 Level 3 |
+| Level 1 规则 | [`TitleRules.suggest`](java-service/src/main/java/com/ncepu/rag/title/TitleRules.java) 识别完整的简单问法，保留“能否”“是否” | 实体与问法完整匹配、单独的长实体或可完整改写的简短是非问句 | 返回 `null`，进入 Level 2 |
+| Level 2 模型 | 调 OpenAI 兼容 `/chat/completions`，仅发用户首问，由模型服务端配置[会话标题提示词](docs/design/titler-prompt.md)，`temperature=0`、`max_tokens=24` | 规则未命中且熔断器闭合 | 超时 / 非 2xx / 结果不合规 → 记一次失败，进入 Level 3 |
 | Level 3 截断 | `TitleRules.fallback` 按码点截取首问前 N 字 | 前两级都未产出 | 兜底必有标题 |
 
 **稳健性设计**
@@ -362,6 +363,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | `TITLE_ENABLED` | `true` | 会话标题自动生成；失败自动降级为规则截断 |
 | `RETRIEVAL_MODE` | `VECTOR` | Java 选择纯向量或 `HYBRID`，修改后重启 Java |
 | `BM25_ENABLED` | `true` | Python 后台维护内存快照，关闭时使用纯向量 |
+| `RERANK_ENABLED` | `false` | Python 重排开关，启用需配置独立的 `RERANK_API_KEY` 和对应工作空间 |
 | `RETRIEVAL_MIN_SCORE` | `0` | 仅过滤向量相似度，非正值关闭 |
 | `UPLOAD_ALLOWED_EXT` | `md,txt,pdf,docx` | 扩展名白名单；不在名单内的文件不会发出 gRPC 调用 |
 
@@ -432,9 +434,8 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | `TITLE_API_KEY` | 空 | 留空时不发送 `Authorization` 头 |
 | `TITLE_CONCURRENCY` | `2` | 并发生成上限（`.env.example` 示例为 8） |
 | `TITLE_QUEUE_SIZE` | `200` | 有界队列长度，满则丢弃本次生成 |
-| `TITLE_TIMEOUT_MS` | `1500` | 单次请求超时（`.env.example` 示例为 6000） |
+| `TITLE_TIMEOUT_MS` | `12000` | 标题模型单次请求超时（毫秒） |
 | `TITLE_MAX_CHARS` | `16` | 标题最大字符数，代码内部上限 32 |
-| `TITLE_SYSTEM_PROMPT` | 空 | 留空则只用 user 消息，提示词由 titler 服务端内置 |
 
 ## 部署方式
 
@@ -523,7 +524,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | 项 | 说明 |
 | --- | --- |
 | 文档格式 | 每次一份 Markdown、TXT、文本型 PDF 或 DOCX，拒绝扫描和混合扫描件 |
-| 检索策略 | P20 已支持 BM25 与 RRF，索引适用于单进程、低频写入。P21 重排尚未接入 |
+| 检索策略 | BM25 快照适用于单进程、低频写入。Qwen 重排默认关闭，启用后候选分块会提交给云端重排服务 |
 | 权限模型 | 无文档级 ACL 过滤；`query_filter` 恒为 `None` 并有回归测试锁定 |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
 | 运维 | 无监控告警、无 Redis Streams、无 K8s 部署 |
@@ -532,7 +533,7 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 ### 建议的下一步
 
-1. P21 在 [P20 评测集](docs/P20-实现说明.md) 上比较向量、混合与重排效果。
+1. 在手册版本或检索参数变化时复跑 [P21 三组评测](docs/P21-实现说明.md)，核对退化样例。
 2. 统一 git author 身份，补 `CONTRIBUTING.md` 与 `CODEOWNERS`。
 
 更新手册后，请分别检查后台入库文档和速查摘录：两处数据独立维护，上传新版文档不会自动改写速查页。

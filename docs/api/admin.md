@@ -140,7 +140,7 @@
 | `errorMessage` | string? | 失败原因 |
 | `createdAt` / `updatedAt` | string | ISO 时间 |
 
-排序：`createdAt` 倒序。
+排序：先按状态分组 `SUCCESS` → `UNSUPPORTED` → `FAILED` → 其余状态，组内按 `createdAt` 倒序、`docId` 倒序；传 `status` 筛选时只剩单个状态组，实际仍按创建时间倒序。分页在数据库侧完成，所有页共用同一排序。
 
 ### R-12 文档详情 + 分块预览
 

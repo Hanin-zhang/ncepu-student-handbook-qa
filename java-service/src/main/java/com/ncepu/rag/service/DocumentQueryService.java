@@ -29,6 +29,20 @@ import java.util.Locale;
 @Service
 public class DocumentQueryService {
 
+    /**
+     * 列表排序：已入库 → 格式不支持 → 入库失败 → 其他状态；同组按创建时间、id 倒序。
+     *
+     * <p>分页在数据库侧执行，排序必须写进 SQL，否则只能排当前页而不是全局。
+     * 其余状态（处理中/删除相关等）统一放在三类之后，组内仍按时间倒序。
+     */
+    private static final String LIST_ORDER_SQL =
+            "ORDER BY CASE status"
+                    + " WHEN 'SUCCESS' THEN 0"
+                    + " WHEN 'UNSUPPORTED' THEN 1"
+                    + " WHEN 'FAILED' THEN 2"
+                    + " ELSE 3 END,"
+                    + " created_at DESC, id DESC";
+
     private final DocDocumentMapper documentMapper;
     private final DocChunkMetaMapper chunkMetaMapper;
 
@@ -38,7 +52,7 @@ public class DocumentQueryService {
         this.chunkMetaMapper = chunkMetaMapper;
     }
 
-    /** R-11：文档列表，按创建时间倒序；{@code status} 可选且必须是合法枚举。 */
+    /** R-11：文档列表，按状态分组且在组内按创建时间倒序；{@code status} 可选且必须是合法枚举。 */
     @Transactional(readOnly = true)
     public PageResult<DocumentView> list(int page, int size, String status) {
         validatePage(page, size);
@@ -53,9 +67,7 @@ public class DocumentQueryService {
         }
 
         List<DocDocument> rows = documentMapper.selectList(query
-                .orderByDesc("created_at")
-                .orderByDesc("id")
-                .last("LIMIT " + size + " OFFSET " + (long) (page - 1) * size));
+                .last(LIST_ORDER_SQL + " LIMIT " + size + " OFFSET " + (long) (page - 1) * size));
         if (rows == null || rows.isEmpty()) {
             return new PageResult<>(List.of(), total, page, size);
         }
