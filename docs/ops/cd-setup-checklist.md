@@ -157,7 +157,7 @@ TITLE_ENABLED=true
 TITLE_BASE_URL=http://<titler公网IP>:11434/v1
 TITLE_MODEL=titler
 TITLE_API_KEY=
-TITLE_TIMEOUT_MS=6000
+TITLE_TIMEOUT_MS=12000
 
 # ---- 上传/跨域 ----
 UPLOAD_MAX_BYTES=10485760
@@ -210,7 +210,7 @@ P08_ADMIN_PASSWORD=<强口令>
 |---|---|---|
 | `.env` / `.env.example` 里是 `JWT_DXXCOD`，不是 `JWT_SECRET` | 生产启动直接失败（`@NotBlank` + `JwtService` 要求 ≥32 字节） | 改成 `JWT_SECRET=<32+ 字节>` |
 | `HMAC_SECRET=dev-only-not-a-real-secret-change-in-prod` | 任何人拿到源码即可伪造服务间调用 | 生产换成随机串，A/B 一致 |
-| `TITLE_CONCURRENCY=8`、`TITLE_TIMEOUT_MS=6000`（你本地改的） | 8 并发打 0.5B 会排队，标题更慢，但不会阻塞问答 | 生产建议 2~4，按 titler 能力定 |
+| `TITLE_CONCURRENCY=8`、`TITLE_TIMEOUT_MS=12000` | 8 并发打 0.5B 会排队，标题更慢，但不会阻塞问答 | 生产建议 2~4，按 titler 能力定 |
 
 ## 7. 常见第一次失败
 

@@ -102,7 +102,7 @@ titler 由使用方自行维护，CI 不部署、不重启它。Java 侧只需�
 TITLE_BASE_URL=http://<titler 地址>:11434/v1     # Ollama 的 OpenAI 兼容前缀是 /v1
 TITLE_MODEL=titler
 TITLE_API_KEY=                                   # 服务未开鉴权就留空
-TITLE_TIMEOUT_MS=5000
+TITLE_TIMEOUT_MS=12000
 ```
 
 titler 的提示词与 Modelfile 见 `docs/design/titler-prompt.md`，可离线构建后自行上线。

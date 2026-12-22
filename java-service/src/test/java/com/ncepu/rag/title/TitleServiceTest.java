@@ -32,6 +32,7 @@ class TitleServiceTest {
 
     private HttpServer server;
     private final AtomicInteger hits = new AtomicInteger();
+    private final AtomicReference<String> requestBody = new AtomicReference<>();
     private final AtomicReference<String> reply = new AtomicReference<>("{\"choices\":[{\"message\":{\"content\":\"图书馆开放时间\"}}]}");
     private final AtomicInteger status = new AtomicInteger(200);
 
@@ -43,6 +44,7 @@ class TitleServiceTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/chat/completions", exchange -> {
             hits.incrementAndGet();
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] body = reply.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status.get(), body.length);
@@ -54,10 +56,27 @@ class TitleServiceTest {
 
         mapper = mock(ChatSessionMapper.class);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        TitleProperties props = new TitleProperties(true,
+        var props = new TitleProperties(true,
                 "http://127.0.0.1:" + server.getAddress().getPort(),
-                "titler", "", 1, 10, 800, 16, "");
+                "titler", "", 1, 10, 0, 16);
         service = new TitleService(props, mapper, new ObjectMapper());
+    }
+
+    @Test
+    @DisplayName("标题请求只包含一条用户首问，系统提示词由模型服务端提供")
+    void sendsOnlyOriginalQuestion() throws Exception {
+        var json = new ObjectMapper();
+        when(mapper.selectById(1L)).thenReturn(session("新会话", "AUTO"));
+        String question = "告诉我学校有都有哪些奖学金项，以及排名多少有机会能得";
+        service.generate(1L, question);
+
+        var payload = json.readTree(requestBody.get());
+        assertThat(payload.path("temperature").asDouble(-1)).isZero();
+        assertThat(payload.path("max_tokens").asInt()).isEqualTo(24);
+        var messages = payload.path("messages");
+        assertThat(messages.size()).isOne();
+        assertThat(messages.get(0).path("role").asText()).isEqualTo("user");
+        assertThat(messages.get(0).path("content").asText()).isEqualTo(question);
     }
 
     @AfterEach

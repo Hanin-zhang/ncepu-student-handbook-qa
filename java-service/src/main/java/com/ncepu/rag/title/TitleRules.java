@@ -1,9 +1,9 @@
 package com.ncepu.rag.title;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 标题规则引擎（Level 1 / Level 4）。
@@ -11,111 +11,87 @@ import java.util.Map;
  * <p>只有一件事：把首问压成 4~16 字的名词短语。命中就完全不用调模型；
  * 没命中返回 null，交给 Level 2；Level 2 也失败时用 {@link #fallback} 截断。
  *
- * <p>词典刻意写死而不是从手册抽：标题是高频路径，确定性比覆盖率重要；
- * 漏掉的词会让 Level 2 兜住，不会出错。
+ * <p>只接受能完整匹配的简单问法，避免丢失限定词或第二个意图。
  */
 public final class TitleRules {
 
     private TitleRules() {
     }
 
-    /** 客套/口头语前缀，按长度倒序（先删长的）。 */
+    /** 客套/口头语前缀，保留表示资格的“能不能”。 */
     private static final List<String> PREFIXES = List.of(
             "我想知道", "我想问一下", "我想问", "想问一下", "想问", "请问一下", "请问",
-            "帮忙看看", "帮我看看", "帮我查一下", "帮我查", "能不能告诉我", "能不能",
+            "帮忙看看", "帮我看看", "帮我查一下", "帮我查", "能不能告诉我", "告诉我",
             "可以告诉我", "麻烦问一下", "麻烦", "你好", "您好");
 
     /** 语气词与标点。 */
     private static final List<String> TAILS = List.of(
             "呢", "吗", "啊", "呀", "吧", "嘛", "？", "?", "。", "！", "!", "，", ",", "、");
 
-    /** 实体词 → 规范名；按长度倒序匹配，避免“专业”先于“转专业”。 */
-    private static final Map<String, String> ENTITIES = buildEntities();
+    private static final Set<String> ENTITIES = Set.of(
+            "转专业", "双学位", "辅修", "休学", "复学", "退学", "保留学籍",
+            "奖学金", "助学金", "助学贷款", "勤工助学", "困难补助",
+            "图书馆", "自习室", "宿舍", "食堂", "校园卡", "校园网", "网络",
+            "选课", "补考", "重修", "考试", "成绩", "绩点", "学分",
+            "毕业", "学位", "论文", "答辩", "实习", "保研", "考研",
+            "请假", "销假", "医疗", "医保", "体检", "心理", "社团",
+            "缴费", "学费", "住宿费", "报到", "入学", "军训", "户籍", "档案");
 
-    /** 意图词 → 标题后缀。 */
-    private static final Map<String, String> INTENTS = buildIntents();
+    /** 必须完整匹配实体之后的问法，避免把“怎么查成绩”一类问题概括为“流程”。 */
+    private static final Map<String, String> INTENTS = Map.ofEntries(
+            Map.entry("什么条件", "条件"), Map.entry("哪些条件", "条件"),
+            Map.entry("需要什么条件", "条件"), Map.entry("需要哪些条件", "条件"),
+            Map.entry("条件", "条件"), Map.entry("要求", "要求"), Map.entry("资格", "资格"),
+            Map.entry("什么时候", "时间"), Map.entry("什么时间", "时间"), Map.entry("时间", "时间"),
+            Map.entry("几点开门", "开门时间"), Map.entry("几点关门", "关门时间"),
+            Map.entry("几点闭馆", "闭馆时间"), Map.entry("几点熄灯", "熄灯时间"),
+            Map.entry("晚上几点熄灯", "熄灯时间"),
+            Map.entry("怎么连接", "连接方法"), Map.entry("如何连接", "连接方法"),
+            Map.entry("连不上", "无法连接"), Map.entry("连不上怎么办", "无法连接"),
+            Map.entry("怎么申请", "申请流程"), Map.entry("如何申请", "申请流程"),
+            Map.entry("怎么办理", "办理流程"), Map.entry("流程", "流程"),
+            Map.entry("材料", "材料"), Map.entry("需要什么材料", "材料"),
+            Map.entry("需要哪些材料", "材料"), Map.entry("带什么", "材料"),
+            Map.entry("在哪", "地点"), Map.entry("在哪里", "地点"), Map.entry("地点", "地点"),
+            Map.entry("多少钱", "费用"), Map.entry("费用", "费用"), Map.entry("规定", "规定"));
 
-    private static Map<String, String> buildEntities() {
-        Map<String, String> map = new LinkedHashMap<>();
-        String[] words = {
-                "转专业", "双学位", "辅修", "休学", "复学", "退学", "保留学籍",
-                "奖学金", "助学金", "助学贷款", "勤工助学", "困难补助",
-                "图书馆", "自习室", "宿舍", "食堂", "校园卡", "校园网", "网络",
-                "选课", "补考", "重修", "考试", "成绩", "绩点", "学分",
-                "毕业", "学位", "论文", "答辩", "实习", "保研", "考研",
-                "请假", "销假", "医疗", "医保", "体检", "心理", "社团",
-                "缴费", "学费", "住宿费", "报到", "入学", "军训", "户籍", "档案"
-        };
-        for (String w : words) {
-            map.put(w, w);
-        }
-        return map;
-    }
+    /** 单句中只替换疑问形式，保留主语和动作。排除“不能”“不需要”等反问。 */
+    private static final Pattern YES_NO = Pattern.compile(
+            "([\\p{IsHan}]{2,12}?)(?<![不没否还])"
+                    + "(还?能不能|可不可以|会不会影响|还?可以|还能|能(?=申请|补办|同时|退|抵)|还?需要|会影响)"
+                    + "([\\p{IsHan}]{2,12}?)(吗?)[？?。！!]*");
 
-    private static Map<String, String> buildIntents() {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("什么条件", "条件");
-        map.put("哪些条件", "条件");
-        map.put("需要什么", "条件");
-        map.put("要求", "条件");
-        map.put("资格", "条件");
-        map.put("几点", "时间");
-        map.put("什么时候", "时间");
-        map.put("什么时间", "时间");
-        map.put("多久", "时间");
-        map.put("时间", "时间");
-        map.put("怎么连接", "连接方法");
-        map.put("如何连接", "连接方法");
-        map.put("连不上", "无法连接");
-        map.put("怎么申请", "申请流程");
-        map.put("如何申请", "申请流程");
-        map.put("怎么办理", "办理流程");
-        map.put("怎么办", "办理流程");
-        map.put("流程", "流程");
-        map.put("怎么", "流程");
-        map.put("如何", "流程");
-        map.put("材料", "材料");
-        map.put("带什么", "材料");
-        map.put("在哪", "地点");
-        map.put("地点", "地点");
-        map.put("多少钱", "费用");
-        map.put("费用", "费用");
-        map.put("规定", "规定");
-        return map;
-    }
-
-    /**
-     * Level 1：命中返回标题，未命中返回 null。
-     */
+    /** 只处理完整的简单问句。其他问题交给模型看原文。 */
     public static String suggest(String question, int maxChars) {
+        if (question == null) {
+            return null;
+        }
+        var match = YES_NO.matcher(question.strip());
+        // “能不能”等正反问句可以省略“吗”，陈述句不能据此改成疑问。
+        if (match.matches() && (match.group(2).contains("不") || !match.group(4).isEmpty())) {
+            String modal = switch (match.group(2)) {
+                case "会影响", "会不会影响" -> "是否影响";
+                case "需要", "还需要" -> "是否" + match.group(2);
+                default -> "能否";
+            };
+            String title = clean(match.group(1) + modal + match.group(3));
+            if (title.codePointCount(0, title.length()) <= maxChars) {
+                return title;
+            }
+        }
         String cleaned = clean(question);
-        if (cleaned.isEmpty()) {
-            return null;
+        if (ENTITIES.contains(cleaned) && cleaned.codePointCount(0, cleaned.length()) >= 4) {
+            return validate(cleaned, maxChars);
         }
-        String entity = null;
-        for (Map.Entry<String, String> e : ENTITIES.entrySet()) {
-            if (cleaned.contains(e.getKey())) {
-                entity = e.getValue();
-                break;
+        for (String entity : ENTITIES) {
+            if (cleaned.startsWith(entity)) {
+                String intent = INTENTS.get(cleaned.substring(entity.length()));
+                if (intent != null) {
+                    return validate(entity + intent, maxChars);
+                }
             }
         }
-        if (entity == null) {
-            return null;
-        }
-        String intent = null;
-        for (Map.Entry<String, String> e : INTENTS.entrySet()) {
-            if (cleaned.contains(e.getKey())) {
-                intent = e.getValue();
-                break;
-            }
-        }
-        // 只有实体、没有意图时，短实体（如「奖学金」「校园卡」）交给 Level2 精炼，
-        // 避免规则层抢答出过于笼统的标题
-        if (intent == null && entity.codePointCount(0, entity.length()) < 4) {
-            return null;
-        }
-        String title = intent == null ? entity : entity + intent;
-        return validate(title, maxChars);
+        return null;
     }
 
     /**
@@ -193,6 +169,14 @@ public final class TitleRules {
         int cp = s.codePointCount(0, s.length());
         if (cp > maxChars) {
             s = s.substring(0, s.offsetByCodePoints(0, maxChars)).strip();
+            // 超长时优先保留完整分句，避免留下“……，每次都”之类的残句。
+            int boundary = Math.max(s.lastIndexOf('，'), s.lastIndexOf(','));
+            if (boundary > 0 && s.codePointCount(0, boundary) >= 4) {
+                s = s.substring(0, boundary).strip();
+            }
+            if (s.endsWith("的") && s.codePointCount(0, s.length()) > 4 && !s.endsWith("目的")) {
+                s = s.substring(0, s.length() - 1);
+            }
         }
         return s.isEmpty() ? null : s;
     }

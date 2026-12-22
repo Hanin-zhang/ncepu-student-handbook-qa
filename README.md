@@ -216,7 +216,7 @@ sequenceDiagram
     alt 规则命中
         T->>D: CAS 写入规则标题
     else 规则未命中且未熔断
-        T->>M: POST /chat/completions（默认 1.5s 超时）
+        T->>M: POST /chat/completions（默认 12s 超时）
         alt 结果合规
             T->>D: CAS 写入模型标题
         else 超时、失败或不合规
@@ -232,8 +232,8 @@ sequenceDiagram
 
 | 级别 | 实现 | 触发条件 | 失败后果 |
 | --- | --- | --- | --- |
-| Level 1 规则 | [`TitleRules.suggest`](java-service/src/main/java/com/ncepu/rag/title/TitleRules.java) 用实体词 × 意图词拼标题，如「转专业」+「时间」→「转专业时间」 | 命中实体词；仅命中实体且实体短于 4 字时**让位**给模型，避免给出过泛的标题 | 返回 `null`，进入 Level 2 |
-| Level 2 模型 | 调 OpenAI 兼容 `/chat/completions`，`temperature=0.2`、`max_tokens=24` | 规则未命中且熔断器闭合 | 超时 / 非 2xx / 结果不合规 → 记一次失败，进入 Level 3 |
+| Level 1 规则 | [`TitleRules.suggest`](java-service/src/main/java/com/ncepu/rag/title/TitleRules.java) 识别完整的简单问法，保留“能否”“是否” | 实体与问法完整匹配、单独的长实体或可完整改写的简短是非问句 | 返回 `null`，进入 Level 2 |
+| Level 2 模型 | 调 OpenAI 兼容 `/chat/completions`，仅发用户首问，由模型服务端配置[会话标题提示词](docs/design/titler-prompt.md)，`temperature=0`、`max_tokens=24` | 规则未命中且熔断器闭合 | 超时 / 非 2xx / 结果不合规 → 记一次失败，进入 Level 3 |
 | Level 3 截断 | `TitleRules.fallback` 按码点截取首问前 N 字 | 前两级都未产出 | 兜底必有标题 |
 
 **稳健性设计**
@@ -432,9 +432,8 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | `TITLE_API_KEY` | 空 | 留空时不发送 `Authorization` 头 |
 | `TITLE_CONCURRENCY` | `2` | 并发生成上限（`.env.example` 示例为 8） |
 | `TITLE_QUEUE_SIZE` | `200` | 有界队列长度，满则丢弃本次生成 |
-| `TITLE_TIMEOUT_MS` | `1500` | 单次请求超时（`.env.example` 示例为 6000） |
+| `TITLE_TIMEOUT_MS` | `12000` | 标题模型单次请求超时（毫秒） |
 | `TITLE_MAX_CHARS` | `16` | 标题最大字符数，代码内部上限 32 |
-| `TITLE_SYSTEM_PROMPT` | 空 | 留空则只用 user 消息，提示词由 titler 服务端内置 |
 
 ## 部署方式
 
