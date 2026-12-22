@@ -1,5 +1,6 @@
 package com.ncepu.rag.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.ncepu.rag.dto.DocumentDetailView;
 import com.ncepu.rag.dto.DocumentView;
 import com.ncepu.rag.dto.PageResult;
@@ -10,6 +11,8 @@ import com.ncepu.rag.mapper.DocDocumentMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,7 +40,7 @@ class DocumentQueryServiceTest {
     }
 
     @Test
-    @DisplayName("R-11：按创建时间倒序，字段映射完整；status 小写也接受")
+    @DisplayName("R-11：字段映射完整；status 小写也接受")
     void listMapsFields() {
         when(documentMapper.selectCount(any())).thenReturn(1L);
         when(documentMapper.selectList(any())).thenReturn(List.of(doc("d-1", "SUCCESS")));
@@ -50,6 +53,22 @@ class DocumentQueryServiceTest {
         assertThat(item.fileName()).isEqualTo("手册.md");
         assertThat(item.status()).isEqualTo("SUCCESS");
         assertThat(item.chunkCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("R-11：列表 SQL 按 SUCCESS → UNSUPPORTED → FAILED → 其余状态分组，组内按时间倒序")
+    @SuppressWarnings("unchecked")
+    void listOrdersByStatusPriority() {
+        when(documentMapper.selectCount(any())).thenReturn(1L);
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc("d-1", "SUCCESS")));
+
+        service.list(1, 20, null);
+
+        ArgumentCaptor<QueryWrapper<DocDocument>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(documentMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains(
+                "ORDER BY CASE status WHEN 'SUCCESS' THEN 0 WHEN 'UNSUPPORTED' THEN 1"
+                        + " WHEN 'FAILED' THEN 2 ELSE 3 END, created_at DESC, id DESC LIMIT 20 OFFSET 0");
     }
 
     @Test
