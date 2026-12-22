@@ -704,6 +704,13 @@ class RagService(pb2_grpc.RagServiceServicer):
         except DeleteQueueFull:
             await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "删除队列已满")
 
+    async def aclose(self) -> None:
+        try:
+            if isinstance(self._retriever, HybridRetriever):
+                await self._retriever.aclose()
+        finally:
+            await asyncio.to_thread(self.close)
+
     def close(self) -> None:
         self._deletions.close()
         if self.keyword_index:

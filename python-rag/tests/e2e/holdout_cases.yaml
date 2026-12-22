@@ -1,0 +1,102 @@
+# P21 独立检索样本。条号按手册原文标注，分块首条可能不同。
+version: 1
+source: 学生手册.md
+cases:
+- id: H-01
+  question: 按照学校考试规范，开考后迟到一刻钟还能进场参加考试吗？
+  expected_section: 第三部分 教学管理 > 华北电力大学考试规范及考试违规处理办法（2022年修订） > 第三章 学生考场守则
+  expected_clause: 第二十条
+  evidence: 取消考试资格，视作旷考
+  answer_points:
+  - 15分钟
+  - 取消考试资格
+  - 旷考
+- id: H-02
+  question: 本科生一门课旷课超过多少会被取消考核资格？成绩怎么算？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第三章 课程考核与成绩记载
+  expected_clause: 第十三条
+  evidence: 旷课累计超过该学期相应课程教学时数的三分之一
+  answer_points:
+  - 三分之一
+  - 不得参加
+  - '0'
+- id: H-03
+  question: 本科生在学期快结束时开始休学，这个学期计入休学年限吗？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第五章 休学与复学
+  expected_clause: 第三十三条
+  evidence: 学期结束前开始休学的，该学期按休学计算
+  answer_points:
+  - 该学期
+  - 休学
+- id: H-04
+  question: 学籍管理规定允许还没复学的本科生转专业吗？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第四章 转专业与转学
+  expected_clause: 第二十五条
+  evidence: 办理了休学手续尚未复学或保留学籍期间的，不得转专业
+  answer_points:
+  - 不得转专业
+- id: H-05
+  question: 学校能因为我提出校内申诉就给我加重处分吗？
+  expected_section: 第四部分 违纪处分 > 华北电力大学学生校内申诉管理规定 > 第四章 申诉的处理程序
+  expected_clause: 第二十二条
+  evidence: 学校不得因学生提出申诉而加重对学生的处分
+  answer_points:
+  - 不得
+  - 加重
+- id: H-06
+  question: 到校外勤工助学需要谁和谁签协议？
+  expected_section: 第七部分 家庭经济困难学生资助政策 > 华北电力大学学生勤工助学管理办法（2026年修订） > 第七章 法律责任
+  expected_clause: 第三十三条
+  evidence: 学生处必须以学校名义与用人单位和学生三方签订协议书
+  answer_points:
+  - 学生处
+  - 用人单位
+  - 学生
+  - 协议
+- id: H-07
+  question: 非全日制研究生在读时能报学校的公费医疗吗？
+  expected_section: 第十部分 心理、医疗、体育及其它 > 华北电力大学学生公费医疗管理规定
+  expected_clause: 第二条
+  evidence: 非全日制研究生就学期间不享受公费医疗待遇
+  answer_points:
+  - 非全日制
+  - 不享受
+- id: H-08
+  question: 按照2026年修订的办法，寒暑假校内勤工助学最多可以做几个小时？
+  expected_section: 第七部分 家庭经济困难学生资助政策 > 华北电力大学学生勤工助学管理办法（2026年修订） > 第四章 校内勤工助学岗位的设置
+  expected_clause: 第二十条
+  evidence: 寒暑假勤工助学时间可根据具体情况适当延长，但不超过60小时
+  answer_points:
+  - 60小时
+- id: H-09
+  question: 按2026年修订的本科生国家奖学金评审细则，同一学年拿了国奖还能拿励志奖学金吗？
+  expected_section: 第六部分 评优表彰 > 华北电力大学本科生国家奖学金评审细则（2026年修订） > 第一章 总则
+  expected_clause: 第二条
+  evidence: 不能同时获得国家励志奖学金
+  answer_points:
+  - 不能同时获得
+- id: H-10
+  question: 校内申诉时提出回避申请，委员会办公室几天内应该作决定？
+  expected_section: 第四部分 违纪处分 > 华北电力大学学生校内申诉管理规定 > 第三章 申诉提出和受理
+  expected_clause: 第十五条
+  evidence: 申诉委员会办公室对申诉人提出的回避申请
+  answer_points:
+  - 3日内
+- id: H-11
+  question: 本科生因病休学后申请复学要去什么等级的医院复查？
+  expected_section: 第三部分 教学管理 > 华北电力大学普通本科学生学籍管理规定（2020年修订） > 第五章 休学与复学
+  expected_clause: 第三十六条
+  evidence: 学校指定的二级甲等及以上医院或专科医院复查
+  answer_points:
+  - 二级甲等
+  - 专科医院
+  - 复查合格
+- id: H-12
+  question: 对校内申诉不予受理的决定不服，还能向什么部门申诉，期限多久？
+  expected_section: 第四部分 违纪处分 > 华北电力大学学生校内申诉管理规定 > 第四章 申诉的处理程序
+  expected_clause: 第二十五条
+  evidence: 学校不予受理或复查决定有异议的
+  answer_points:
+  - 省级教育行政部门
+  - 15日内
+  - 书面申诉

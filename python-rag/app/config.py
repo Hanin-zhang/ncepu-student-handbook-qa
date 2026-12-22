@@ -38,7 +38,7 @@ FIELD_TO_ENV: dict[str, str] = {
 }
 
 _SECRET_FIELDS = frozenset(
-    {"hmac_secret", "qdrant_api_key", "embedding_api_key", "llm_api_key", "memory_gateway_token"}
+    {"hmac_secret", "qdrant_api_key", "embedding_api_key", "rerank_api_key", "llm_api_key", "memory_gateway_token"}
 )
 
 # 需要在启动时确认「文件真实存在且可读」的字段（P02 起 TLS 真正用到它们）。
@@ -144,6 +144,16 @@ class Settings(BaseSettings):
     rrf_k: int = Field(1, ge=1, le=10000)
     rrf_article_weight: float = Field(1.0, gt=0, le=10)
     rrf_keyword_weight: float = Field(0.4, gt=0, le=10)
+    # P21：仅对实际融合后的候选批量重排，默认沿用 P20。
+    rerank_enabled: bool = False
+    rerank_provider: str = "qwen"
+    rerank_workspace_id: str = ""
+    rerank_base_url: str = ""
+    rerank_api_key: str = Field("", repr=False)
+    rerank_model: str = "qwen3.7-text-rerank"
+    rerank_candidate_k: int = Field(10, ge=1, le=200)
+    rerank_timeout_ms: int = Field(1500, ge=1, le=30000)
+    rerank_max_concurrency: int = Field(4, ge=1, le=128)
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.0
     retrieval_max_top_k: int = 10         # 客户端 top_k 的硬上限，防 prompt 被撑爆
@@ -216,6 +226,8 @@ class Settings(BaseSettings):
             f"llm_model={self.llm_model}",
             f"default_llm_model={self.default_llm_model}",
             f"bm25_enabled={self.bm25_enabled}",
+            f"rerank_enabled={self.rerank_enabled}",
+            f"rerank_model={self.rerank_model}",
             f"retrieval_top_k={self.retrieval_top_k}",
             f"retrieval_max_top_k={self.retrieval_max_top_k}",
             f"chunk_max_tokens={self.chunk_max_tokens}",

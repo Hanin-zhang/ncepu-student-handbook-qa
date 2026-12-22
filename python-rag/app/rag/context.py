@@ -84,15 +84,22 @@ def timing_evidence(query: QueryContext, chunks: Sequence[RetrievedChunk]) -> li
             end = articles[index + 1].start() if index + 1 < len(articles) else len(chunk.text)
             for sentence in re.findall(r"[^。！？\n]+[。！？]?", chunk.text[article.end():end]):
                 sentence = re.sub(r"^\s*\d+[.、]\s*", "", sentence).strip()
-                if query.topic not in _topics(sentence) or not _TIME_VALUE.search(sentence) or not _ACTION.search(sentence):
+                if query.topic not in _topics(sentence) or not _TIME_VALUE.search(sentence):
+                    continue
+                if not _ACTION.search(sentence):
+                    # 重排首条有时间依据但缺少动作词，交给生成阶段综合判断，避免直接跳过它。
+                    if chunk.rerank_score is not None and chunk.final_rank == 1:
+                        return []
                     continue
                 if ("研究生" in question and "本科" in chunk.title and "研究生" not in chunk.title):
                     continue
-                key = (chunk.doc_id, article.group(1))
+                key = (chunk.doc_id, chunk.section_path, article.group(1))
                 if key not in seen:
                     seen.add(key)
                     found.append(replace(chunk, clause=article.group(1), text=sentence))
                 break
     action = "申请" if "申请" in question and "办理" not in question else "办理"
-    found.sort(key=lambda chunk: (action not in chunk.text, -chunk.score))
+    # 重排后不再用动作词覆盖模型给出的排名；未重排保留原时间问答策略。
+    if not any(chunk.rerank_score is not None for chunk in found):
+        found.sort(key=lambda chunk: (action not in chunk.text, -chunk.score))
     return found[:2]
