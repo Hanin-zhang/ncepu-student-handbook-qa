@@ -18,7 +18,7 @@
 
 它解决的痛点很具体：
 
-- 手册是几十万字的 Markdown，学生真正要的往往是一句话——「转专业什么时候能申请」「缓考怎么办理」；
+- 手册是近 18 万字符的 Markdown，学生真正要的往往是一句话——「转专业什么时候能申请」「缓考怎么办理」；
 - 直接问大模型，回答流畅但可能编造条款、混淆年级、把旧规定当现行规定；
 - 直接全文搜索，需要先知道该搜什么词。
 
@@ -42,7 +42,7 @@
 | --- | --- |
 | ![登录页与黄色小人](docs/screenshots/login.webp) | ![转专业问答与两条展开的引用](docs/screenshots/chat.webp) |
 
-截图取自本地浏览器。对话页使用示例会话和模拟接口，引用节选自仓库手册。另见[手机端登录](docs/screenshots/mobile.webp)。
+截图取自本地浏览器，展示登录、对话与引用展开效果，引用内容节选自仓库手册。另见[手机端登录](docs/screenshots/mobile.webp)。
 
 | 使用场景 | 入口 | 可以做什么 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@
 - **CI 六道门禁**：模块探测、Java 单测、Python 单测、**真实双进程 TLS 握手的 e2e**、前端构建与摘录校验、`actionlint` 工作流静态检查。e2e 单独成 job 的理由写在注释里：两侧单测都绿，仍可能握手失败。
 - **配置不许静默降级**：安全类配置（TLS / JWT / HMAC）缺失时服务**启动失败并报出变量名**，没有默认值可退（[`AppProperties.java`](java-service/src/main/java/com/ncepu/rag/config/AppProperties.java)、[`config.py`](python-rag/app/config.py)）。
 - **`.env.example` 与配置字段同步**由 CI 校验，新增字段忘了写文档会直接红。
-- 18 天、159 次提交、27 个 PR、3 次发版（v1.0.0 / v1.1.0 / v1.2.1）。
+- 28 天（2026-11-26 ~ 2026-12-23）、188 次提交、30 个 PR 合并、7 个发版（v1.0.0 / v1.1.0 / v1.2.1 / v1.2.2 / v1.4.0 / v1.4.1 / v1.5.0）。
 
 **gRPC 链路**
 
@@ -93,7 +93,7 @@
 | 并发模型 | JDK 21 虚拟线程 | `SPRING_THREADS_VIRTUAL_ENABLED=true`；SSE driver、标题生成、审计写入均显式使用 `Thread.ofVirtual()` |
 | 持久层 | MyBatis-Plus · MySQL 8.0 | 12 张表：用户/角色/会话/消息/引用/文档/分块/违禁词/审计/邮箱验证码/每日提问额度 |
 | 安全 | Spring Security + JWT（jjwt）· BCrypt | stateless，401/403 统一出口 |
-| 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 4 个 RPC，强制 TLS 和 HMAC 验签 |
+| 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 5 个 RPC（Chat / IngestDocument / PreviewDocument / DeleteDocument / HealthCheck），强制 TLS 和 HMAC 验签 |
 | 后端（AI） | Python 3.11 · grpcio 1.62.3 · pydantic 2.8 | 解析、分块、检索、生成、边界守卫 |
 | 向量库 | Qdrant 1.9.2 | collection 按向量维度自动创建，payload 建索引 |
 | Embedding | DashScope `qwen3.7-text-embedding`（1024 维） | 云端默认；本地 BGE 为可选分支，一期未启用 |
@@ -118,10 +118,10 @@ flowchart LR
   P <-->|"携带检索结果生成回答"| M["语言模型"]
 ```
 
-- **入库**：管理员上传文档，Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。详见[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
+- **入库**：管理员上传文档（Markdown / TXT / 文本型 PDF / DOCX），Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。PDF / DOCX 支持原文与解析结果对照预览，详见 [P19 实现说明](docs/P19-实现说明.md)与[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
 - **问答**：Java 校验会话归属并加载历史，Python 只取最近两组完整问答参与追问改写；结合当前问题与可识别主题检索后，结果流式返回。详见 [SSE 事件](docs/api/chat-sse.md)与 [gRPC 契约](proto/rag_service.proto)。
-- **混合检索** 通过 Java 的 `RETRIEVAL_MODE=HYBRID` 启用。Python 并发查询向量和 BM25，按 RRF 融合。新索引在后台构建，旧快照继续服务。详见 [P20 实现与评测](docs/P20-实现说明.md)。
-- **可选重排** 在混合检索后通过百炼 `qwen3.7-text-rerank` 对前 10 个候选打分，默认取前 5 个。调用失败沿用融合顺序。见 [P21 使用与评测](docs/P21-实现说明.md)。
+- **混合检索** 默认 `RETRIEVAL_MODE=VECTOR`；设为 `HYBRID` 后 Python 并发查询向量和 BM25，按 RRF 融合，新索引在后台构建、旧快照继续服务。P21 在 42 道题上实测：Hit@5 由 39/42 提升至 42/42，MRR 由 0.7607 提升至 0.8500。详见 [P20 实现与评测](docs/P20-实现说明.md)。
+- **可选重排** 在混合检索后通过百炼 `qwen3.7-text-rerank` 对前 10 个候选打分，默认取前 5 个，`RERANK_ENABLED` 默认关闭；调用失败沿用融合顺序。P21 实测合计 MRR 升至 0.9226，但核心题主条款引用命中由 11/12 降至 9/12、检索 P50 由 89ms 升至 223ms，因此暂不默认启用。见 [P21 使用与评测](docs/P21-实现说明.md)。
 - **维护**：前端在 [web](web/)，业务服务在 [java-service](java-service/)，检索生成在 [python-rag](python-rag/)，模型清单见 [config/models.yaml](config/models.yaml)。
 
 ### 问答主链路
@@ -275,7 +275,7 @@ student-rag/
 │       └── excerpts.json         手册速查摘录
 ├── proto/rag_service.proto       gRPC 契约（唯一来源）
 ├── config/models.yaml            LLM 注册表
-├── deploy/                       部署文件与开发证书
+├── deploy/                       部署编排与多机说明（证书不入库）
 ├── scripts/                      本地联调与验证脚本
 ├── docs/                         设计与实现文档
 │   ├── api/                      REST 与 SSE 接口文档
@@ -507,27 +507,27 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 ## 已知限制 & 待办
 
-> P16 已接入服务间认证。以下限制按仓库代码记录，线上版本单独核对。
+> P16~P21 已接入服务间认证、每日额度、文档删除、PDF/DOCX 解析、混合检索与可选重排。以下限制按仓库代码记录，线上版本单独核对。
 
 ### P0 · 影响对外描述或正确性
 
 | 项 | 现状 | 证据 |
 | --- | --- | --- |
 | nonce 缓存 | 仅在 Python 单进程生命周期内生效，重启会清空，多进程间不共享 | [P16 说明](docs/ops/hmac.md) |
-| 文档删除 | **P18 已完成本地联调**。保留文档行和历史引用，清理向量、原文件与分块清单，删除失败可手动重试 | [P18 实现说明](docs/P18-实现说明.md) |
+| 文档删除 | **P18 已完成本地联调**。保留文档行和历史引用，清理向量、原文件与分块清单，删除失败可手动重试；删除失败且向量尚存时仍可能命中检索 | [P18 实现说明](docs/P18-实现说明.md) |
 | 提问额度 | 每日次数已实现，暂缓通用分钟限流，原验证码冷却和窗口限制保留 | [P17 实现说明](docs/P17-实现说明.md) |
 | 客户端 mTLS | 当前是**单向 TLS**：Java 校验服务端证书，Python 不校验客户端证书 | [`GrpcClientConfig.java`](java-service/src/main/java/com/ncepu/rag/client/GrpcClientConfig.java)、[`__main__.py`](python-rag/app/__main__.py) |
-| 作者身份 | 贡献图显示 3 个作者，其中两个为同一人不同设备 | `LKH-Arch` 与 `LAPTOP-...\ASUS` 邮箱相同 |
+| 作者身份 | 提交历史含 5 个 author 身份，其中两个对应同一人不同设备（`LKH-Arch` 与 `LAPTOP-...\ASUS` 的邮箱仅差一个点） | `git log` 提交记录 |
 
 ### P1 · 功能缺口（已明确延后）
 
 | 项 | 说明 |
 | --- | --- |
 | 文档格式 | 每次一份 Markdown、TXT、文本型 PDF 或 DOCX，拒绝扫描和混合扫描件 |
-| 检索策略 | BM25 快照适用于单进程、低频写入。Qwen 重排默认关闭，启用后候选分块会提交给云端重排服务 |
+| 检索策略 | BM25 快照适用于单进程、低频写入。Qwen 重排默认关闭，启用后候选分块会提交给云端重排服务；P21 实测核心题主条款引用命中未同步提升，见 [P21 使用与评测](docs/P21-实现说明.md) |
 | 权限模型 | 无文档级 ACL 过滤；`query_filter` 恒为 `None` 并有回归测试锁定 |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
-| 运维 | 无监控告警、无 Redis Streams、无 K8s 部署 |
+| 运维 | 无监控告警、无 Redis Streams、无 K8s 部署；`HealthCheck` 当前固定返回 `healthy=true` 且 `dependencies` 为空，不探测下游依赖 |
 | 人工审核 | 无 AI 答案审核队列，仅保留问答日志 |
 | 前端 UI 库 | 详细设计提到 Element Plus，**实际未使用**（`web/package.json` 无该依赖，样式自研） |
 

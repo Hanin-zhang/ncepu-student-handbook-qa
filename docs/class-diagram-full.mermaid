@@ -1,0 +1,1994 @@
+classDiagram
+direction TB
+%% ============================================================
+%% student-rag 完整类图
+%% 覆盖范围：Java 后端 src/main（14 个 namespace / 162 个类）+ Python AI 服务 app（5 个 namespace / 78 个类），合计 19 个 namespace / 240 个类
+%% 说明：外部依赖（Spring、gRPC、Qdrant、DashScope 等第三方类型）不画节点，详见 docs/class-diagram-full.md
+%% 生成方式：由 /tmp/classdiagram 下 partA..partE 的类块与关系块按 A→B→C→D→E 顺序合并，关系行去重后统一追加在所有 namespace 之外
+%% ============================================================
+
+namespace Java_Controller {
+  %% 原文件: controller/AuthController.java
+  class AuthController {
+    <<REST Controller>>
+    -authService : AuthService
+    -emailCodeService : EmailCodeService
+    -emailAuthService : EmailAuthService
+    -avatarService : AvatarService
+    +login(LoginReq, HttpServletRequest) ApiResponse
+    +me(AuthUser, HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/AuthControllerExceptionHandler.java
+  class AuthControllerExceptionHandler {
+    <<Controller>>
+    +handleAuth(AuthException, HttpServletRequest) ResponseEntity
+    +handleValidation(MethodArgumentNotValidException, HttpServletRequest) ResponseEntity
+    +handleUnreadable(HttpMessageNotReadableException, HttpServletRequest) ResponseEntity
+  }
+
+  %% 原文件: controller/ChatController.java
+  class ChatController {
+    <<REST Controller>>
+    -chatService : ChatService
+    -sseStreamBridge : SseStreamBridge
+    -quotaService : DailyQuotaService
+    +quota(HttpServletRequest) ApiResponse
+    +chat(ChatReq, HttpServletRequest, HttpServletResponse) SseEmitter
+  }
+
+  %% 原文件: controller/ChatControllerExceptionHandler.java
+  class ChatControllerExceptionHandler {
+    <<Controller>>
+    +handleQuota(DailyQuotaExceededException, HttpServletRequest) ResponseEntity
+    +handleChat(ChatException, HttpServletRequest) ResponseEntity
+    +handleAuth(AuthException, HttpServletRequest) ResponseEntity
+    +handleValidation(MethodArgumentNotValidException, HttpServletRequest) ResponseEntity
+    +handleUnexpected(Exception, HttpServletRequest) ResponseEntity
+  }
+
+  %% 原文件: controller/ChatModelController.java
+  class ChatModelController {
+    <<REST Controller>>
+    -catalog : ModelCatalog
+    +models(HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/HealthController.java
+  class HealthController {
+    <<REST Controller>>
+    -healthService : HealthService
+    +health(HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/SessionController.java
+  class SessionController {
+    <<REST Controller>>
+    -sessionService : SessionService
+    +create(SessionCreateReq, HttpServletRequest) ApiResponse
+    +list(int, int, HttpServletRequest) ApiResponse
+    +messages(String, int, int, HttpServletRequest) ApiResponse
+    +rename(String, SessionTitleReq, HttpServletRequest) ApiResponse
+    +delete(String, HttpServletRequest) ResponseEntity
+  }
+}
+
+namespace Java_Controller_Admin {
+  %% 原文件: controller/admin/AdminAuditLogController.java
+  class AdminAuditLogController {
+    <<REST Controller>>
+    -queryService : AdminLogQueryService
+    +list(int, int, String, Long, String, String, HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/admin/AdminBannedWordController.java
+  class AdminBannedWordController {
+    <<REST Controller>>
+    -bannedWordService : BannedWordService
+    +list(int, int, Boolean, String) ApiResponse
+    +create(BannedWordRequest, String) ApiResponse
+    +update(long, BannedWordRequest, String) ApiResponse
+    +delete(long) ResponseEntity
+  }
+
+  %% 原文件: controller/admin/AdminBannedWordExceptionHandler.java
+  class AdminBannedWordExceptionHandler {
+    <<Controller>>
+    +handleBannedWord(BannedWordException, HttpServletRequest) ResponseEntity
+    +handleBadRequest(Exception, HttpServletRequest) ResponseEntity
+    +handleUnexpected(Exception, HttpServletRequest) ResponseEntity
+  }
+
+  %% 原文件: controller/admin/AdminChatLogController.java
+  class AdminChatLogController {
+    <<REST Controller>>
+    -queryService : AdminLogQueryService
+    +list(int, int, Boolean, Long, String, String, HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/admin/AdminDocumentController.java
+  class AdminDocumentController {
+    <<REST Controller>>
+    -documentService : DocumentService
+    -documentQueryService : DocumentQueryService
+    -deletionService : DocumentDeletionService
+    +delete(String, HttpServletRequest) ApiResponse
+    +list(int, int, String, String) ApiResponse
+    +upload(MultipartHttpServletRequest, MultipartFile, String, String, String, String) ResponseEntity
+  }
+
+  %% 原文件: controller/admin/AdminDocumentExceptionHandler.java
+  class AdminDocumentExceptionHandler {
+    <<Controller>>
+    +handleChat(ChatException, HttpServletRequest) ResponseEntity
+    +handleTooLarge(MaxUploadSizeExceededException, HttpServletRequest) ResponseEntity
+    +handleMissingPart(Exception, HttpServletRequest) ResponseEntity
+    +handleUnexpected(Exception, HttpServletRequest) ResponseEntity
+  }
+
+  %% 原文件: controller/admin/AdminHealthController.java
+  class AdminHealthController {
+    <<REST Controller>>
+    -healthService : HealthService
+    +health(boolean, HttpServletRequest) ApiResponse
+  }
+
+  %% 原文件: controller/admin/AdminLogExceptionHandler.java
+  class AdminLogExceptionHandler {
+    <<Controller>>
+    +handleChat(ChatException, HttpServletRequest) ResponseEntity
+    +handleValidation(MethodArgumentNotValidException, HttpServletRequest) ResponseEntity
+    +handleOther(Exception, HttpServletRequest) ResponseEntity
+  }
+
+  %% 原文件: controller/admin/AdminPreviewController.java
+  class AdminPreviewController {
+    <<REST Controller>>
+    -documents : DocDocumentMapper
+    -rag : RagServiceClient
+    +chunk(String, int, HttpServletRequest) ResponseEntity
+    +preview(String, boolean, HttpServletRequest) ResponseEntity
+  }
+}
+
+namespace Java_Service {
+  %% 原文件: service/AdminLogQueryService.java
+  class AdminLogQueryService {
+    <<Service>>
+    -messageMapper : ChatMessageMapper
+    -userMapper : SysUserMapper
+    -auditLogMapper : AuditLogMapper
+    -objectMapper : ObjectMapper
+    +chatLogs(int, int, Boolean, Long, String, String) PageResult
+    +auditLogs(int, int, String, Long, String, String) PageResult
+  }
+
+  %% 原文件: service/AuditService.java
+  class AuditService {
+    <<Service>>
+    -mapper : AuditLogMapper
+    -json : ObjectMapper
+    +LOGIN : String
+    +record(String, Long, String, String, String, Map, String) void
+    +loginSuccess(AuthUser, String) void
+    +shutdown() void
+  }
+
+  %% 原文件: service/AuthService.java
+  class AuthService {
+    <<Service>>
+    -userMapper : SysUserMapper
+    -userRoleMapper : SysUserRoleMapper
+    -jwtService : JwtService
+    -properties : AppProperties
+    +login(LoginReq) LoginResp
+    +updateProfile(Long, UpdateProfileReq) CurrentUserResp
+  }
+
+  %% 原文件: service/AvatarService.java
+  class AvatarService {
+    <<Service>>
+    -storage : AvatarStorage
+    -maxBytes : long
+    -allowedExt : List
+    +upload(long, MultipartFile) String
+    +publicUrl(String) String
+  }
+
+  %% 原文件: service/BannedWordException.java
+  class BannedWordException {
+    <<Exception>>
+    -code : int
+    +getCode() int
+  }
+
+  %% 原文件: service/BannedWordService.java
+  class BannedWordService {
+    <<Service>>
+    -mapper : BannedWordMapper
+    +enabledSnapshot() BannedWordSnapshot
+    +list(int, int, Boolean) PageResult
+    +create(BannedWordRequest, Long) BannedWordView
+    +update(long, BannedWordRequest) BannedWordView
+    +delete(long) void
+  }
+
+  %% 原文件: service/BannedWordService.java (private record Normalized)
+  class BannedWordService_Normalized {
+    <<record>>
+    -word : String
+    -scope : String
+    -matchType : String
+    -enabled : int
+  }
+
+  %% 原文件: service/BannedWordSnapshot.java
+  class BannedWordSnapshot {
+    <<record>>
+    -words : List
+    -version : long
+  }
+
+  %% 原文件: service/ChatContext.java
+  class ChatContext {
+    <<record>>
+    -userId : long
+    -sessionId : long
+    -assistantMessageId : long
+    -traceId : String
+    -replay : ReplayData
+    +isReplay() boolean
+  }
+
+  %% 原文件: service/ChatException.java
+  class ChatException {
+    <<Exception>>
+    -code : int
+    +getCode() int
+  }
+
+  %% 原文件: service/ChatOutcome.java
+  class ChatOutcome {
+    <<record>>
+    -answer : String
+    -citations : List
+    -refusal : RefusalInfo
+    -error : ErrorInfo
+  }
+
+  %% 原文件: service/ChatService.java
+  class ChatService {
+    <<Service>>
+    -sessionService : SessionService
+    -bannedWordService : BannedWordService
+    -quotaService : DailyQuotaService
+    -auditService : AuditService
+    +prepare(AuthUser, ChatReq, String) ChatContext
+    +finish(ChatContext, ChatOutcome) void
+  }
+
+  %% 原文件: service/DailyQuotaExceededException.java
+  class DailyQuotaExceededException {
+    <<Exception>>
+    -quota : DailyQuotaView
+    +quota() DailyQuotaView
+  }
+
+  %% 原文件: service/DailyQuotaService.java
+  class DailyQuotaService {
+    <<Service>>
+    -mapper : DailyQuotaMapper
+    -config : AppProperties_DailyQuota
+    -clock : Clock
+    +current(AuthUser) DailyQuotaView
+    +reserve(AuthUser) LocalDate
+    +refund(long) void
+  }
+
+  %% 原文件: service/DocumentDeletionService.java
+  class DocumentDeletionService {
+    <<Service>>
+    -documents : DocDocumentMapper
+    -chunks : DocChunkMetaMapper
+    -rag : RagServiceClient
+    -audit : AuditService
+    +delete(String, long, String) DocumentDeleteResult
+    +expireStale(long) void
+  }
+
+  %% 原文件: service/DocumentQueryService.java
+  class DocumentQueryService {
+    <<Service>>
+    -documentMapper : DocDocumentMapper
+    -chunkMetaMapper : DocChunkMetaMapper
+    +list(int, int, String) PageResult
+    +detail(String) DocumentDetailView
+  }
+
+  %% 原文件: service/DocumentService.java
+  class DocumentService {
+    <<Service>>
+    -documentMapper : DocDocumentMapper
+    -chunkMetaMapper : DocChunkMetaMapper
+    -ragClient : RagServiceClient
+    -props : AppProperties
+    +upload(MultipartFile, String, String, String, long, String) UploadResult
+  }
+
+  %% 原文件: service/EmailAuthService.java
+  class EmailAuthService {
+    <<Service>>
+    -codeService : EmailCodeService
+    -userMapper : SysUserMapper
+    -roleMapper : SysRoleMapper
+    -jwtService : JwtService
+    -auditService : AuditService
+    +loginOrRegister(String, String, String, String, String) EmailLoginResp
+  }
+
+  %% 原文件: service/EmailCodeService.java
+  class EmailCodeService {
+    <<Service>>
+    -mapper : EmailVerificationCodeMapper
+    -mailSender : JavaMailSender
+    +send(String, String) void
+    +verify(String, String) void
+    +normalizeEmail(String) String
+    +enabled() boolean
+  }
+
+  %% 原文件: service/HealthService.java
+  class HealthService {
+    <<Service>>
+    -ragClient : RagServiceClient
+    -version : String
+    +self() HealthView
+    +aggregate(boolean, String) AggregateHealthView
+  }
+
+  %% 原文件: service/ReplayData.java
+  class ReplayData {
+    <<record>>
+    -status : ChatMessageStatus
+    -content : String
+    -refusalReason : String
+    -citations : List
+  }
+
+  %% 原文件: service/SessionService.java
+  class SessionService {
+    <<Service>>
+    -sessionMapper : ChatSessionMapper
+    -messageMapper : ChatMessageMapper
+    -citationMapper : ChatCitationMapper
+    -modelCatalog : ModelCatalog
+    +create(long, SessionCreateReq) SessionCreatedResp
+    +requireOwned(long, long) ChatSession
+  }
+}
+
+namespace Java_Config {
+  class AppProperties {
+    <<record>>
+    -hmac : Hmac
+    -rag : Rag
+    -jwt : Jwt
+    -sse : Sse
+    -chat : Chat
+  }
+  class AppProperties_Hmac {
+    <<record>>
+    -keyId : String
+    -secret : String
+    -clockSkewSeconds : long
+  }
+  class AppProperties_Rag {
+    <<record>>
+    -host : String
+    -port : int
+    -tls : Tls
+    -timeouts : Timeouts
+  }
+  class AppProperties_Rag_Tls {
+    <<record>>
+    -enabled : boolean
+    -caPath : String
+    -overrideAuthority : String
+  }
+  class AppProperties_Rag_Timeouts {
+    <<record>>
+    -chatMs : long
+    -ingestMs : long
+    -unaryMs : long
+  }
+  class AppProperties_Jwt {
+    <<record>>
+    -secret : String
+    -expireSeconds : long
+    -blacklistEnabled : boolean
+  }
+  class AppProperties_Sse {
+    <<record>>
+    -timeoutMs : long
+    -heartbeatMs : long
+  }
+  class AppProperties_SearchMode {
+    <<enumeration>>
+    VECTOR
+    HYBRID
+  }
+  class AppProperties_Chat {
+    <<record>>
+    -questionMaxLen : int
+    -pendingStaleMinutes : int
+    -retrievalMode : SearchMode
+  }
+  class AppProperties_Cors {
+    <<record>>
+    -allowedOrigins : String
+  }
+  class AppProperties_Upload {
+    <<record>>
+    -maxBytes : long
+    -allowedExt : String
+    -chunkBytes : long
+  }
+  class AppProperties_DailyQuota {
+    <<record>>
+    -enabled : boolean
+    -limit : int
+    -timezone : ZoneId
+    -adminExempt : boolean
+  }
+  class AvatarWebConfig {
+    <<Configuration>>
+    -localDir : String
+    +addResourceHandlers(ResourceHandlerRegistry) void
+  }
+  class ChatPendingSweeper {
+    <<Component>>
+    -messageMapper : ChatMessageMapper
+    -quotaService : DailyQuotaService
+    -transactions : TransactionTemplate
+    -staleMinutes : long
+    +run(ApplicationArguments) void
+  }
+  class ConfigSummaryLogger {
+    <<Component>>
+    -props : AppProperties
+    +run(ApplicationArguments) void
+  }
+  class DocumentDeletingSweeper {
+    <<Component>>
+    -deletions : DocumentDeletionService
+    -timeoutSeconds : long
+    +run(ApplicationArguments) void
+  }
+  class ModelCatalog {
+    <<Component>>
+    -models : List
+    -defaultModel : String
+    -ids : Set
+    +models() List
+    +defaultModel() String
+    +contains(String) boolean
+  }
+  class ModelCatalog_Loaded {
+    <<record>>
+    -models : List
+    -defaultModel : String
+    -source : String
+  }
+  class ModelCatalog_ModelInfo {
+    <<record>>
+    -id : String
+    -provider : String
+    -displayName : String
+  }
+  class P08AdminBootstrapRunner {
+    <<Component>>
+    -environment : Environment
+    -userMapper : SysUserMapper
+    -roleMapper : SysRoleMapper
+    -userRoleMapper : SysUserRoleMapper
+    -passwordEncoder : PasswordEncoder
+    +run(ApplicationArguments) void
+  }
+  class PasswordEncoderConfig {
+    <<Configuration>>
+    +passwordEncoder() PasswordEncoder
+  }
+  class SecurityConfig {
+    <<Configuration>>
+    +corsConfigurationSource(AppProperties) CorsConfigurationSource
+    +filterChain(HttpSecurity, JwtService, RestAuthEntryPoint, RestAccessDeniedHandler, CorsConfigurationSource) SecurityFilterChain
+  }
+  class SseConfig {
+    <<Configuration>>
+    +sseExecutor() ExecutorService
+    +sseHeartbeatScheduler() ScheduledExecutorService
+    +sseBridgeSettings(AppProperties) SseBridgeSettings
+  }
+  class TitleProperties {
+    <<record>>
+    -enabled : Boolean
+    -baseUrl : String
+    -model : String
+    -concurrency : int
+    -maxChars : int
+  }
+}
+
+namespace Java_Security {
+  class AuthException {
+    <<Exception>>
+    -code : int
+    -retryAfterSeconds : Integer
+    +getCode() int
+    +getRetryAfterSeconds() Integer
+  }
+  class AuthUser {
+    <<record>>
+    -userId : Long
+    -username : String
+    -displayName : String
+    -roles : List
+  }
+  class CurrentUser {
+    +optional() AuthUser
+    +require() AuthUser
+  }
+  class JwtAuthFilter {
+    -jwtService : JwtService
+    #doFilterInternal(HttpServletRequest, HttpServletResponse, FilterChain) void
+  }
+  class JwtService {
+    <<Service>>
+    -signingKey : SecretKey
+    -expireSeconds : long
+    -blacklistEnabled : boolean
+    +issue(AuthUser) String
+    +parse(String) AuthUser
+    +revokeAuthorizationHeader(String) void
+  }
+  class RestAccessDeniedHandler {
+    <<Component>>
+    -objectMapper : ObjectMapper
+    +handle(HttpServletRequest, HttpServletResponse, AccessDeniedException) void
+  }
+  class RestAuthEntryPoint {
+    <<Component>>
+    -objectMapper : ObjectMapper
+    +commence(HttpServletRequest, HttpServletResponse, AuthenticationException) void
+  }
+}
+
+namespace Java_Sse {
+  class ChatEventMapper {
+    +map(ChatChunk) Optional
+    +refusalReason(RefusalInfo) String
+    +toViews(List) List
+    +toView(Citation, int) ChatCitationView
+  }
+  class EmitterSseSink {
+    -emitter : SseEmitter
+    +send(String, Object) void
+    +complete() void
+  }
+  class SseBridgeSettings {
+    <<record>>
+    -sseTimeoutMs : long
+    -heartbeatMs : long
+    -awaitMs : long
+    +from(AppProperties) SseBridgeSettings
+  }
+  class SseFrame {
+    <<record>>
+    -event : String
+    -data : Object
+  }
+  class SseSender {
+    -sink : SseSink
+    -onDisconnect : Runnable
+    -single : ExecutorService
+    +send(String, Object, BooleanSupplier) void
+    +awaitDrainThenComplete() void
+    +shutdownNow() void
+  }
+  class SseSink {
+    <<interface>>
+    +send(String, Object) void
+    +complete() void
+  }
+  class SseStreamBridge {
+    <<Component>>
+    -chatStreamer : ChatStreamer
+    -chatService : ChatService
+    -sseExecutor : ExecutorService
+    -heartbeatScheduler : ScheduledExecutorService
+    -settings : SseBridgeSettings
+    +start(ChatContext) SseEmitter
+  }
+}
+
+namespace Java_Client {
+  class ChatStreamer {
+    <<interface>>
+    +stream(ChatRequest, StreamObserver) RagChatCall
+  }
+  class GrpcClientConfig {
+    <<Configuration>>
+    +ragManagedChannel(AppProperties) ManagedChannel
+  }
+  class HmacClientInterceptor {
+    -keyId : String
+    -signer : HmacSigner
+    +interceptCall(MethodDescriptor, CallOptions, Channel) ClientCall
+  }
+  class HmacPayloadBuilder {
+    -fields : StringBuilder
+    +chat(ChatRequest) String
+    +preview(PreviewRequest) String
+    +delete(DeleteDocumentRequest) String
+    +ingest(IngestSpec) String
+  }
+  class HmacSigner {
+    -key : SecretKeySpec
+    +canonical(String, String, String, String, String) String
+    +sha256(String) String
+    +sign(String) String
+  }
+  class RagChatCall {
+    <<interface>>
+    +cancel(String) void
+    +close() void
+  }
+  class RagServiceClient {
+    <<Component>>
+    -blockingStub : RagServiceBlockingStub
+    -asyncStub : RagServiceStub
+    -unaryTimeoutMs : long
+    -chatTimeoutMs : long
+    -ingestTimeoutMs : long
+    +stream(ChatRequest, StreamObserver) RagChatCall
+    +ingestDocument(IngestSpec, InputStreamSupplier, Runnable) IngestResult
+  }
+  class RagServiceClient_IngestSpec {
+    <<record>>
+    -documentId : String
+    -fileName : String
+    -meta : DocumentMeta
+    -sha256 : String
+    -chunkBytes : long
+  }
+  class RagServiceClient_InputStreamSupplier {
+    <<interface>>
+    +get() InputStream
+  }
+}
+
+namespace Java_Storage {
+  class AvatarStorage {
+    <<interface>>
+    +put(long, byte[], String) String
+    +publicUrl(String) String
+  }
+  class LocalAvatarStorage {
+    <<Component>>
+    -root : Path
+    -publicBaseUrl : String
+    +put(long, byte[], String) String
+    +publicUrl(String) String
+    +active() boolean
+  }
+  class OssAvatarStorage {
+    <<Component>>
+    -endpoint : String
+    -bucket : String
+    -accessKeyId : String
+    -http : HttpClient
+    +put(long, byte[], String) String
+    +publicUrl(String) String
+  }
+}
+
+namespace Java_Title {
+  class TitleRules {
+    +suggest(String, int) String
+    +fallback(String, int) String
+    +clean(String) String
+    +validate(String, int) String
+  }
+  class TitleService {
+    <<Service>>
+    -props : TitleProperties
+    -sessionMapper : ChatSessionMapper
+    -objectMapper : ObjectMapper
+    -httpClient : HttpClient
+    +submit(long, String) void
+    +circuitOpen() boolean
+  }
+}
+
+namespace Java_Common {
+  class ApiResponse {
+    <<record>>
+    -code : int
+    -data : T
+    -message : String
+    -traceId : String
+    +ok(T, String) ApiResponse
+    +fail(int, String, String) ApiResponse
+  }
+  class ErrorCodes {
+    +UNAUTHORIZED : int
+    +FORBIDDEN : int
+    +RAG_UNAVAILABLE : int
+    +INTERNAL_ERROR : int
+    +httpStatus(int) int
+    +fromThrowable(Throwable) int
+  }
+  class TraceId {
+    +PATTERN : String
+    +isValid(String) boolean
+    +normalizeOrNew(String) String
+    +fromRequest(HttpServletRequest) String
+    +newId() String
+  }
+}
+
+namespace Java_Root {
+  class RagApplication {
+    <<Spring Boot App>>
+    +main(String[]) void
+  }
+}
+
+namespace Java_Mapper {
+  class AuditLogMapper {
+    <<Mapper>>
+  }
+  class BannedWordMapper {
+    <<Mapper>>
+  }
+  class ChatCitationMapper {
+    <<Mapper>>
+  }
+  class ChatMessageMapper {
+    <<Mapper>>
+  }
+  class ChatSessionMapper {
+    <<Mapper>>
+  }
+  class DailyQuotaMapper {
+    <<Mapper>>
+    +used(long, LocalDate) Integer
+    +ensureDay(long, LocalDate) void
+    +reserve(long, LocalDate, int) int
+    +refund(long) void
+  }
+  class DocChunkMetaMapper {
+    <<Mapper>>
+    +selectByDocIdOrderByChunkIndex(String) List
+    +deleteByDocId(String) int
+    +upsertBatch(List) int
+  }
+  class DocDocumentMapper {
+    <<Mapper>>
+  }
+  class EmailVerificationCodeMapper {
+    <<Mapper>>
+  }
+  class SysRoleMapper {
+    <<Mapper>>
+  }
+  class SysUserMapper {
+    <<Mapper>>
+  }
+  class SysUserRoleMapper {
+    <<Mapper>>
+    +selectRoleCodesByUserId(Long) List
+    +insertRelation(Long, Long) int
+    +deleteByUserId(Long) int
+    +deleteRelation(Long, Long) int
+  }
+}
+
+namespace Java_Entity {
+  class AuditLog {
+    <<Entity>>
+    -id : Long
+    -userId : Long
+    -action : String
+    -resourceType : String
+    -traceId : String
+  }
+  class BannedWord {
+    <<Entity>>
+    -id : Long
+    -word : String
+    -scope : String
+    -matchType : String
+    -enabled : Integer
+  }
+  class ChatCitation {
+    <<Entity>>
+    -id : Long
+    -messageId : Long
+    -docId : String
+    -title : String
+    -rankNo : Integer
+  }
+  class ChatMessage {
+    <<Entity>>
+    -id : Long
+    -sessionId : Long
+    -role : String
+    -content : String
+    -status : String
+  }
+  class ChatMessageStatus {
+    <<enumeration>>
+    +PENDING
+    +OK
+    +REFUSED
+    +ERROR
+  }
+  class ChatRole {
+    <<enumeration>>
+    +USER
+    +ASSISTANT
+  }
+  class ChatSession {
+    <<Entity>>
+    -id : Long
+    -userId : Long
+    -title : String
+    -modelId : String
+    -memoryEnabled : Boolean
+  }
+  class DocChunkMeta {
+    <<Entity>>
+    -id : Long
+    -docId : String
+    -chunkIndex : Integer
+    -sectionPath : String
+    -qdrantPointId : String
+  }
+  class DocDocument {
+    <<Entity>>
+    -id : String
+    -fileName : String
+    -status : String
+    -chunkCount : Integer
+    -sha256 : String
+  }
+  class DocumentStatus {
+    <<enumeration>>
+    +PENDING
+    +UPLOADING
+    +PROCESSING
+    +SUCCESS
+    +FAILED
+    +DELETING
+    +DELETE_FAILED
+    +CLEANUP_FAILED
+    +DELETED
+    +UNSUPPORTED
+  }
+  class EmailVerificationCode {
+    <<Entity>>
+    -id : Long
+    -email : String
+    -codeHash : String
+    -purpose : String
+    -expiresAt : LocalDateTime
+  }
+  class SysRole {
+    <<Entity>>
+    -id : Long
+    -code : String
+    -name : String
+    -description : String
+  }
+  class SysUser {
+    <<Entity>>
+    -id : Long
+    -username : String
+    -email : String
+    -passwordHash : String
+    -displayName : String
+  }
+  class SysUserRole {
+    <<Entity>>
+    -userId : Long
+    -roleId : Long
+  }
+}
+
+namespace Java_Dto {
+  class AggregateHealthView {
+    <<record>>
+    -status : String
+    -java : AggregateHealthView_ComponentHealth
+    -python : AggregateHealthView_ComponentHealth
+    -dependencies : List
+  }
+  class AggregateHealthView_ComponentHealth {
+    <<record>>
+    -name : String
+    -healthy : boolean
+    -version : String
+    -latencyMs : Long
+    -error : String
+  }
+  class AggregateHealthView_DependencyView {
+    <<record>>
+    -name : String
+    -healthy : boolean
+    -detail : String
+    -latencyMs : Long
+  }
+  class AuditLogView {
+    <<record>>
+    -id : String
+    -action : String
+    -result : String
+    -resourceType : String
+    -traceId : String
+    -...
+  }
+  class BannedWordRequest {
+    <<record>>
+    -word : String
+    -scope : String
+    -enabled : Boolean
+    -matchType : String
+  }
+  class BannedWordView {
+    <<record>>
+    -id : Long
+    -word : String
+    -scope : String
+    -enabled : Boolean
+    -createdBy : Long
+    -...
+  }
+  class ChatCitationView {
+    <<record>>
+    -docId : String
+    -title : String
+    -sectionPath : String
+    -clause : String
+    -rank : Integer
+    -...
+  }
+  class ChatLogView {
+    <<record>>
+    -logId : String
+    -userId : Long
+    -sessionId : String
+    -question : String
+    -status : String
+    -...
+  }
+  class ChatReq {
+    <<record>>
+    -sessionId : String
+    -question : String
+  }
+  class ChatSseEvents {
+    <<utility>>
+    -ChatSseEvents() : void
+  }
+  class ChatSseEvents_Started {
+    <<record>>
+    -messageId : String
+    -traceId : String
+    -sessionId : String
+  }
+  class ChatSseEvents_Content {
+    <<record>>
+    -delta : String
+    -seq : int
+  }
+  class ChatSseEvents_Citation {
+    <<record>>
+    -citations : List
+  }
+  class ChatSseEvents_Refusal {
+    <<record>>
+    -reason : String
+    -message : String
+  }
+  class ChatSseEvents_ErrorEvent {
+    <<record>>
+    -code : String
+    -message : String
+  }
+  class ChatSseEvents_Done {
+    <<record>>
+    -messageId : String
+    -answerLen : int
+    -citationCount : int
+  }
+  class ChatSseEvents_Ping {
+    <<record>>
+    -t : long
+  }
+  class CurrentUserResp {
+    <<record>>
+    -userId : Long
+    -username : String
+    -displayName : String
+    -iconUrl : String
+    -roles : List
+    -...
+  }
+  class DailyQuotaView {
+    <<record>>
+    -enabled : boolean
+    -dailyLimit : int
+    -usedCount : int
+    -remainingCount : int
+    -resetAt : OffsetDateTime
+  }
+  class DocumentChunkView {
+    <<record>>
+    -chunkIndex : int
+    -sectionPath : String
+    -clause : String
+    -tokenCount : Integer
+    -qdrantPointId : String
+  }
+  class DocumentDeleteResult {
+    <<record>>
+    -documentId : String
+    -status : String
+    -affectedChunks : int
+  }
+  class DocumentDetailView {
+    <<record>>
+    -docId : String
+    -fileName : String
+    -title : String
+    -status : String
+    -chunks : List
+    -...
+  }
+  class DocumentView {
+    <<record>>
+    -docId : String
+    -fileName : String
+    -title : String
+    -version : String
+    -status : String
+    -...
+  }
+  class EmailCodeReq {
+    <<record>>
+    -email : String
+  }
+  class EmailLoginReq {
+    <<record>>
+    -email : String
+    -code : String
+    -username : String
+    -password : String
+  }
+  class EmailLoginResp {
+    <<record>>
+    -token : String
+    -expiresIn : long
+    -roles : List
+    -displayName : String
+    -newUser : boolean
+  }
+  class HealthView {
+    <<record>>
+    -status : String
+    -version : String
+  }
+  class LoginReq {
+    <<record>>
+    -username : String
+    -password : String
+  }
+  class LoginResp {
+    <<record>>
+    -token : String
+    -expiresIn : long
+    -roles : List
+    -displayName : String
+  }
+  class MessageView {
+    <<record>>
+    -messageId : String
+    -role : String
+    -content : String
+    -status : String
+    -citations : List
+    -...
+  }
+  class ModelListView {
+    <<record>>
+    -defaultModel : String
+    -models : List
+  }
+  class ModelListView_ModelItem {
+    <<record>>
+    -id : String
+    -displayName : String
+    -provider : String
+  }
+  class PageResult {
+    <<record>>
+    -items : List
+    -total : long
+    -page : long
+    -size : long
+  }
+  class SessionCreateReq {
+    <<record>>
+    -title : String
+    -modelId : String
+    -memoryEnabled : Boolean
+  }
+  class SessionCreatedResp {
+    <<record>>
+    -sessionId : String
+    -memoryEnabled : boolean
+  }
+  class SessionMemoryReq {
+    <<record>>
+    -memoryEnabled : Boolean
+  }
+  class SessionMemoryResp {
+    <<record>>
+    -sessionId : String
+    -memoryEnabled : boolean
+  }
+  class SessionTitleReq {
+    <<record>>
+    -title : String
+  }
+  class SessionTitleResp {
+    <<record>>
+    -sessionId : String
+    -title : String
+    -titleSource : String
+  }
+  class SessionView {
+    <<record>>
+    -sessionId : String
+    -title : String
+    -modelId : String
+    -updatedAt : LocalDateTime
+    -messageCount : long
+    -...
+  }
+  class UpdateProfileReq {
+    <<record>>
+    -displayName : String
+    -icon : String
+  }
+  class UploadResult {
+    <<record>>
+    -code : int
+    -message : String
+    -docId : String
+    -status : String
+    -chunkCount : int
+    -...
+  }
+}
+
+namespace Py_Rag {
+  class BannedHit {
+    <<dataclass>>
+    +word : str
+    +raw_index : int
+    +scope : str
+    +match_type : str
+  }
+
+  class PyBannedWord {
+    <<dataclass>>
+    +word : str
+    +scope : str
+    +match_type : str
+  }
+
+  class BannedWordMatcher {
+    <<class>>
+    -_scope : str
+    -_contains : list
+    -_exact : list
+    +feed(str) BannedHit
+    +check_full(str) BannedHit
+    +holdback_chars : int
+  }
+
+  class DocxParser {
+    <<class>>
+    +extension : str
+    +supports(str) bool
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class PdfParser {
+    <<class>>
+    +extension : str
+    +supports(str) bool
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class OfficeParser {
+    <<class>>
+    +extension : str
+    +supports(str) bool
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class Chunk {
+    <<dataclass>>
+    +doc_id : str
+    +section_path : str
+    +clause : str
+    +chunk_index : int
+    +text : str
+  }
+
+  class DocumentMeta {
+    <<dataclass>>
+    +doc_id : str
+    +title : str
+    +version : str
+    +source : str
+    +permission : str
+  }
+
+  class StructureAwareChunker {
+    <<class>>
+    +counter : TokenCounter
+    +target_tokens : int
+    +max_tokens : int
+    +overlap_tokens : int
+    +split(ParsedDocument, DocumentMeta) list
+  }
+
+  class QueryContext {
+    <<dataclass>>
+    +question : str
+    +topic : str
+    +clarify : bool
+  }
+
+  class DashScopeEmbedder {
+    <<class>>
+    +MAX_BATCH_SIZE : int
+    +dimension : int
+    +batch_size : int
+    +embed_documents(list) list
+    +embed_query(str) list
+  }
+
+  class FastEmbedder {
+    <<class>>
+    +model_name : str
+    +batch_size : int
+    +dimension : int
+    +embed_documents(list) list
+    +embed_query(str) list
+  }
+
+  class AnswerContent {
+    <<dataclass>>
+    +text : str
+  }
+
+  class AnswerRefusal {
+    <<dataclass>>
+    +reason : str
+    +message : str
+  }
+
+  class AnswerResult {
+    <<dataclass>>
+    +content : str
+    +citations : tuple
+  }
+
+  class AnswerStream {
+    <<class>>
+    -_llm : LLMProvider
+    -_chunks : list
+    -_matcher : BannedWordMatcher
+    -_filter : StreamingTextFilter
+    -_framer : SentenceFramer
+    +events() AsyncIterator
+  }
+
+  class CitationData {
+    <<dataclass>>
+    +doc_id : str
+    +title : str
+    +section_path : str
+    +clause : str
+    +snippet : str
+  }
+
+  class Guard {
+    <<class>>
+    +refusal_message : str
+    -_out_of_domain : list
+    +check_question(str, list) GuardResult
+  }
+
+  class GuardConfigError {
+    <<Exception>>
+  }
+
+  class GuardReason {
+    <<enumeration>>
+    +QUESTION_BANNED
+    +OUT_OF_DOMAIN
+  }
+
+  class GuardResult {
+    <<dataclass>>
+    +blocked : bool
+    +reason : GuardReason
+    +hit : str
+  }
+
+  class HybridRetriever {
+    <<class>>
+    +vector : VectorRetriever
+    +index : BM25Store
+    +settings : Settings
+    +reranker : Reranker
+    +retrieve(str, int, float, int) list
+    +aclose() None
+  }
+
+  class CleanupFailed {
+    <<Exception>>
+  }
+
+  class Embedder {
+    <<Protocol>>
+    +dimension : int
+    +embed_documents(list) list
+    +embed_query(str) list
+  }
+
+  class IngestOutcome {
+    <<dataclass>>
+    +chunk_count : int
+    +point_ids : tuple
+  }
+
+  class KeywordRetriever {
+    <<class>>
+    -tokenizer : object
+    +chunks : tuple
+    -model : object
+    +tokens(str) list
+    +search(str, int, frozenset) list
+  }
+
+  class BaseParser {
+    <<ABC>>
+    +supports(str) bool
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class Block {
+    <<dataclass>>
+    +kind : str
+    +text : str
+    +subsection : str
+  }
+
+  class EmptyDocumentError {
+    <<Exception>>
+  }
+
+  class MarkdownParser {
+    <<class>>
+    +supports(str) bool
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class ParsedDocument {
+    <<dataclass>>
+    +file_name : str
+    +title : str
+    +sections : list
+    +warnings : list
+    +pages : int
+  }
+
+  class ParserRegistry {
+    <<class>>
+    -_parsers : list
+    +register(BaseParser) None
+    +resolve(str) BaseParser
+    +parse(bytes, str) ParsedDocument
+  }
+
+  class Section {
+    <<dataclass>>
+    +level : int
+    +title : str
+    +section_path : str
+    +clause : str
+    +blocks : list
+  }
+
+  class UnsupportedFormatError {
+    <<Exception>>
+  }
+
+  class QwenReranker {
+    <<class>>
+    +url : str
+    +model : str
+    +client : AsyncClient
+    +score(str, list) list
+    +aclose() None
+  }
+
+  class RerankTrace {
+    <<dataclass>>
+    +status : str
+    +elapsed_ms : float
+    +candidates : tuple
+  }
+
+  class Reranker {
+    <<class>>
+    +provider : RerankerProvider
+    +timeout : float
+    -failures : int
+    -open_until : float
+    +rank(str, list, RerankTrace) list
+  }
+
+  class RerankerProvider {
+    <<Protocol>>
+    +score(str, list) list
+    +aclose() None
+  }
+
+  class RetrievalError {
+    <<Exception>>
+  }
+
+  class RetrievedChunk {
+    <<dataclass>>
+    +doc_id : str
+    +section_path : str
+    +clause : str
+    +text : str
+    +score : float
+  }
+
+  class VectorRetriever {
+    <<class>>
+    -_embedder : Embedder
+    -_store : QdrantStore
+    -_max_top_k : int
+    +retrieve(str, int, float, int) list
+    +from_payload(dict, float) RetrievedChunk
+  }
+
+  class Skill {
+    <<dataclass>>
+    +name : str
+    +system_prompt : str
+    +refusal_message : str
+    +no_citation_hint : str
+    +config : Mapping
+  }
+
+  class SkillLoadError {
+    <<Exception>>
+  }
+
+  class SentenceFramer {
+    <<class>>
+    -_max : int
+    -_buf : str
+    +feed(str) list
+    +flush() list
+  }
+
+  class StreamingTextFilter {
+    <<class>>
+    -_holdback : int
+    -_buf : str
+    +citation_indices : list
+    +feed(str) list
+    +flush() list
+  }
+
+  class CharRatioCounter {
+    <<class>>
+    +chars_per_token : float
+    +name : str
+    +count(str) int
+    +tail(str, int) str
+  }
+
+  class TiktokenCounter {
+    <<class>>
+    -_enc : object
+    +name : str
+    +count(str) int
+    +tail(str, int) str
+  }
+
+  class TokenCounter {
+    <<Protocol>>
+    +name : str
+    +count(str) int
+    +tail(str, int) str
+  }
+}
+
+namespace Py_Store {
+  class BM25Store {
+    <<class>>
+    -_snapshot : KeywordRetriever
+    -_settings : Settings
+    -_generation : int
+    +start() None
+    +changing(str, bool) object
+    +validate(object, int, list, list) tuple
+  }
+
+  class DeleteBusy {
+    <<Exception>>
+  }
+
+  class DeleteQueueFull {
+    <<Exception>>
+  }
+
+  class DocumentDeletionPool {
+    <<class>>
+    +WORKERS : int
+    +WAITING : int
+    -_files : FileStore
+    -_store : Callable
+    -_index : BM25Store
+    +delete(str, str) OperationResult
+  }
+
+  class FileStore {
+    <<class>>
+    +root : Path
+    +incoming(str, str) IncomingFile
+    +remove_document(str) bool
+    +document_dir(str) Path
+  }
+
+  class FileStoreError {
+    <<Exception>>
+  }
+
+  class IncomingFile {
+    <<class>>
+    +doc_id : str
+    +final_path : Path
+    +begin() IncomingFile
+    +append(bytes) int
+    +finalize(str, int) StoredFile
+  }
+
+  class StoredFile {
+    <<dataclass>>
+    +doc_id : str
+    +path : Path
+    +size_bytes : int
+    +sha256 : str
+  }
+
+  class MemoryStore {
+    <<class>>
+    -_embedder : Embedder
+    -_collection : QdrantStore
+    -_top_k : int
+    +search(str) list
+    +save(str, str, str) None
+  }
+
+  class QdrantStore {
+    <<class>>
+    +collection_name : str
+    +client : QdrantClient
+    +ensure_collection(int, Distance) bool
+    +upsert_chunks(list, list, int) int
+    +delete_by_doc(str) None
+    +search(list, int, float, Filter) list
+  }
+}
+
+namespace Py_Models {
+  class LLMConfigurationError {
+    <<Exception>>
+  }
+  class LLMError {
+    <<Exception>>
+    +code : str
+  }
+  class LLMInvalidRequestError {
+    <<Exception>>
+  }
+  class LLMProvider {
+    <<ABC>>
+    +spec : ProviderSpec
+    +stream_chat(messages, opts) AsyncIterator
+    +ping() bool
+  }
+  class LLMRateLimitedError {
+    <<Exception>>
+  }
+  class LLMTimeoutError {
+    <<Exception>>
+  }
+  class LLMUnavailableError {
+    <<Exception>>
+  }
+  class MockLLMProvider {
+    +spec : ProviderSpec
+    +calls : int
+    +messages_seen : list
+    +stream_chat(messages, opts) AsyncIterator
+    +ping() bool
+  }
+  class ModelRegistry {
+    <<dataclass>>
+    +default_model_id : str
+    +specs : Mapping
+    +resolve(model_id) ProviderSpec
+    +available_models() list
+  }
+  class OpenAICompatibleProvider {
+    +spec : ProviderSpec
+    +stream_chat(messages, opts) AsyncIterator
+    +ping() bool
+  }
+  class ProviderSpec {
+    <<dataclass>>
+    +model_id : str
+    +provider : str
+    +base_url : str
+    +model : str
+    +public_dict() dict
+  }
+}
+
+namespace Py_Common {
+  class NonceCache {
+    -ttl : int
+    -capacity : int
+    -entries : OrderedDict
+    +consume(nonce) bool
+  }
+}
+
+namespace Py_App {
+  class Settings {
+    <<Configuration Properties>>
+    +grpc_port : int
+    +hmac_key_id : str
+    +qdrant_url : str
+    +llm_model : str
+    +masked_summary() str
+  }
+  class ConfigError {
+    <<Exception>>
+    +problems : list
+  }
+  class HmacInterceptor {
+    -key_id : str
+    -secret : str
+    -nonces : NonceCache
+    +intercept_service(continuation, handler_call_details) Handler
+  }
+  class TraceLogInterceptor {
+    +intercept_service(continuation, handler_call_details) Handler
+    -wrap_unary_unary(handler, method, trace_id, token, started)
+    -wrap_unary_stream(handler, method, trace_id, token, started)
+    -wrap_stream_unary(handler, method, trace_id, token, started)
+  }
+  class RagService {
+    -settings : Settings
+    -file_store : FileStore
+    +keyword_index : BM25Store
+    +Chat(request, context) AsyncIterator
+    +IngestDocument(request_iterator, context) IngestResult
+    +DeleteDocument(request, context) OperationResult
+  }
+  class IngestAbort {
+    <<Exception>>
+    +code : StatusCode
+  }
+  class ReceivedIngest {
+    <<dataclass>>
+    +receiver : IncomingFile
+    +document_id : str
+    +meta : pb2.DocumentMeta
+    +declared_sha256 : str
+    +trace_id : str
+  }
+  class PyInvalid {
+    <<Exception>>
+  }
+}
+
+%% ==================== 关系（A → B → C → D → E，已去除完全重复行） ====================
+AuthController --> AuthService
+AuthController --> EmailCodeService
+AuthController --> EmailAuthService
+AuthController --> AvatarService
+AuthControllerExceptionHandler ..> AuthException
+ChatController --> ChatService
+ChatController --> SseStreamBridge
+ChatController --> DailyQuotaService
+ChatControllerExceptionHandler ..> ChatException
+ChatControllerExceptionHandler ..> DailyQuotaExceededException
+ChatModelController --> ModelCatalog
+HealthController --> HealthService
+SessionController --> SessionService
+
+AdminAuditLogController --> AdminLogQueryService
+AdminChatLogController --> AdminLogQueryService
+AdminBannedWordController --> BannedWordService
+AdminBannedWordExceptionHandler ..> BannedWordException
+AdminDocumentController --> DocumentService
+AdminDocumentController --> DocumentQueryService
+AdminDocumentController --> DocumentDeletionService
+AdminDocumentExceptionHandler ..> ChatException
+AdminHealthController --> HealthService
+AdminLogExceptionHandler ..> ChatException
+AdminPreviewController --> DocDocumentMapper
+AdminPreviewController --> RagServiceClient
+
+AdminLogQueryService --> ChatMessageMapper
+AdminLogQueryService --> SysUserMapper
+AdminLogQueryService --> AuditLogMapper
+AuditService --> AuditLogMapper
+AuthService --> SysUserMapper
+AuthService --> SysUserRoleMapper
+AuthService --> JwtService
+AuthService --> AppProperties
+AvatarService --> AvatarStorage
+BannedWordService --> BannedWordMapper
+BannedWordService *-- BannedWordService_Normalized
+BannedWordService ..> BannedWordSnapshot
+ChatService --> SessionService
+ChatService --> BannedWordService
+ChatService --> DailyQuotaService
+ChatService --> TitleService
+ChatService --> AuditService
+ChatService --> AppProperties
+ChatService --> ChatMessageMapper
+ChatService ..> ChatContext
+ChatService ..> ChatOutcome
+ChatContext --> ReplayData
+ChatException <|-- DailyQuotaExceededException
+DailyQuotaService --> DailyQuotaMapper
+DailyQuotaService --> AppProperties_DailyQuota
+DailyQuotaService ..> DailyQuotaExceededException
+DocumentDeletionService --> DocDocumentMapper
+DocumentDeletionService --> DocChunkMetaMapper
+DocumentDeletionService --> RagServiceClient
+DocumentDeletionService --> AuditService
+DocumentQueryService --> DocDocumentMapper
+DocumentQueryService --> DocChunkMetaMapper
+DocumentService --> DocDocumentMapper
+DocumentService --> DocChunkMetaMapper
+DocumentService --> RagServiceClient
+DocumentService --> AppProperties
+DocumentService ..> DocumentStatus
+EmailAuthService --> EmailCodeService
+EmailAuthService --> SysUserMapper
+EmailAuthService --> SysRoleMapper
+EmailAuthService --> JwtService
+EmailCodeService --> EmailVerificationCodeMapper
+HealthService --> RagServiceClient
+SessionService --> ChatSessionMapper
+SessionService --> ChatMessageMapper
+SessionService --> ChatCitationMapper
+SessionService --> ModelCatalog
+%% Part B relations: Java config + security + sse + client + storage + title + common + root
+%% ---- config ----
+AppProperties --> AppProperties_Hmac
+AppProperties --> AppProperties_Rag
+AppProperties --> AppProperties_Jwt
+AppProperties --> AppProperties_Sse
+AppProperties --> AppProperties_Chat
+AppProperties --> AppProperties_Cors
+AppProperties --> AppProperties_Upload
+AppProperties --> AppProperties_DailyQuota
+AppProperties_Rag --> AppProperties_Rag_Tls
+AppProperties_Rag --> AppProperties_Rag_Timeouts
+AppProperties_Chat --> AppProperties_SearchMode
+ChatPendingSweeper --> ChatMessageMapper
+ChatPendingSweeper --> DailyQuotaService
+ChatPendingSweeper ..> AppProperties
+ConfigSummaryLogger --> AppProperties
+DocumentDeletingSweeper --> DocumentDeletionService
+DocumentDeletingSweeper ..> AppProperties
+ModelCatalog *-- ModelCatalog_ModelInfo
+ModelCatalog ..> ModelCatalog_Loaded
+P08AdminBootstrapRunner --> SysUserMapper
+P08AdminBootstrapRunner --> SysRoleMapper
+P08AdminBootstrapRunner --> SysUserRoleMapper
+SecurityConfig ..> AppProperties
+SecurityConfig ..> JwtService
+SecurityConfig ..> JwtAuthFilter
+SecurityConfig ..> RestAuthEntryPoint
+SecurityConfig ..> RestAccessDeniedHandler
+SseConfig ..> SseBridgeSettings
+SseConfig ..> AppProperties
+%% ---- security ----
+CurrentUser ..> AuthUser
+CurrentUser ..> AuthException
+JwtAuthFilter --> JwtService
+JwtService --> AppProperties
+JwtService ..> AuthUser
+RestAuthEntryPoint ..> ApiResponse
+RestAuthEntryPoint ..> TraceId
+RestAccessDeniedHandler ..> ApiResponse
+RestAccessDeniedHandler ..> TraceId
+%% ---- sse ----
+SseSink <|.. EmitterSseSink
+SseStreamBridge --> ChatStreamer
+SseStreamBridge --> ChatService
+SseStreamBridge --> SseBridgeSettings
+SseStreamBridge ..> ChatContext
+SseStreamBridge ..> SseSender
+SseSender --> SseSink
+ChatEventMapper ..> SseFrame
+SseBridgeSettings ..> AppProperties
+%% ---- client ----
+ChatStreamer <|.. RagServiceClient
+ChatStreamer ..> RagChatCall
+GrpcClientConfig ..> AppProperties
+GrpcClientConfig ..> HmacClientInterceptor
+HmacClientInterceptor --> HmacSigner
+HmacPayloadBuilder ..> HmacSigner
+HmacPayloadBuilder ..> RagServiceClient_IngestSpec
+RagServiceClient ..> AppProperties
+RagServiceClient ..> HmacClientInterceptor
+RagServiceClient ..> HmacPayloadBuilder
+RagServiceClient ..> RagServiceClient_IngestSpec
+RagServiceClient ..> RagServiceClient_InputStreamSupplier
+RagServiceClient ..> RagChatCall
+%% ---- storage ----
+AvatarStorage <|.. LocalAvatarStorage
+AvatarStorage <|.. OssAvatarStorage
+%% ---- title ----
+TitleService --> TitleProperties
+TitleService --> ChatSessionMapper
+TitleService ..> TitleRules
+AuditLogMapper ..> AuditLog
+BannedWordMapper ..> BannedWord
+ChatCitationMapper ..> ChatCitation
+ChatMessageMapper ..> ChatMessage
+ChatSessionMapper ..> ChatSession
+DocChunkMetaMapper ..> DocChunkMeta
+DocDocumentMapper ..> DocDocument
+EmailVerificationCodeMapper ..> EmailVerificationCode
+SysRoleMapper ..> SysRole
+SysUserMapper ..> SysUser
+ChatSseEvents *-- ChatSseEvents_Started
+ChatSseEvents *-- ChatSseEvents_Content
+ChatSseEvents *-- ChatSseEvents_Citation
+ChatSseEvents *-- ChatSseEvents_Refusal
+ChatSseEvents *-- ChatSseEvents_ErrorEvent
+ChatSseEvents *-- ChatSseEvents_Done
+ChatSseEvents *-- ChatSseEvents_Ping
+ChatSseEvents_Citation ..> ChatCitationView
+AggregateHealthView *-- AggregateHealthView_ComponentHealth
+AggregateHealthView *-- AggregateHealthView_DependencyView
+ModelListView *-- ModelListView_ModelItem
+DocumentDetailView *-- DocumentChunkView
+MessageView ..> ChatCitationView
+BaseParser <|-- OfficeParser
+OfficeParser <|-- PdfParser
+OfficeParser <|-- DocxParser
+BaseParser <|-- MarkdownParser
+Embedder <|.. FastEmbedder
+Embedder <|.. DashScopeEmbedder
+TokenCounter <|.. CharRatioCounter
+TokenCounter <|.. TiktokenCounter
+RerankerProvider <|.. QwenReranker
+ParsedDocument *-- Section
+Section *-- Block
+AnswerResult *-- CitationData
+RerankTrace o-- RetrievedChunk
+MemoryStore *-- QdrantStore
+BaseParser ..> ParsedDocument
+OfficeParser ..> ParsedDocument
+MarkdownParser ..> Section
+MarkdownParser ..> Block
+MarkdownParser ..> EmptyDocumentError
+ParserRegistry o-- BaseParser
+ParserRegistry ..> ParsedDocument
+ParserRegistry ..> UnsupportedFormatError
+StructureAwareChunker ..> TokenCounter
+StructureAwareChunker ..> ParsedDocument
+StructureAwareChunker ..> DocumentMeta
+StructureAwareChunker ..> Chunk
+BannedWordMatcher ..> BannedHit
+BannedWordMatcher ..> PyBannedWord
+Guard --> Skill
+Guard ..> BannedWordMatcher
+Guard ..> GuardResult
+Guard ..> GuardReason
+AnswerStream --> BannedWordMatcher
+AnswerStream --> StreamingTextFilter
+AnswerStream --> SentenceFramer
+AnswerStream ..> RetrievedChunk
+AnswerStream ..> AnswerContent
+AnswerStream ..> AnswerRefusal
+HybridRetriever --> VectorRetriever
+HybridRetriever --> BM25Store
+HybridRetriever --> Reranker
+HybridRetriever ..> RerankTrace
+HybridRetriever ..> RerankerProvider
+Reranker --> RerankerProvider
+Reranker ..> RerankTrace
+Reranker ..> RetrievedChunk
+VectorRetriever --> Embedder
+VectorRetriever --> QdrantStore
+VectorRetriever ..> RetrievedChunk
+VectorRetriever ..> RetrievalError
+KeywordRetriever ..> RetrievedChunk
+KeywordRetriever ..> VectorRetriever
+BM25Store --> KeywordRetriever
+BM25Store ..> CleanupFailed
+BM25Store ..> QdrantStore
+MemoryStore --> Embedder
+QdrantStore ..> Chunk
+DocumentDeletionPool --> FileStore
+DocumentDeletionPool ..> QdrantStore
+DocumentDeletionPool --> BM25Store
+DocumentDeletionPool ..> DeleteBusy
+DocumentDeletionPool ..> DeleteQueueFull
+FileStore ..> IncomingFile
+IncomingFile ..> StoredFile
+IncomingFile ..> FileStoreError
+LLMError <|-- LLMRateLimitedError
+LLMError <|-- LLMTimeoutError
+LLMError <|-- LLMInvalidRequestError
+LLMError <|-- LLMUnavailableError
+LLMError <|-- LLMConfigurationError
+LLMProvider <|.. OpenAICompatibleProvider
+LLMProvider <|.. MockLLMProvider
+LLMProvider --> ProviderSpec
+OpenAICompatibleProvider --> ProviderSpec
+MockLLMProvider --> ProviderSpec
+ModelRegistry o-- ProviderSpec
+ModelRegistry ..> LLMConfigurationError
+HmacInterceptor *-- NonceCache
+HmacInterceptor ..> Settings
+RagService --> Settings
+RagService --> FileStore
+RagService --> QdrantStore
+RagService --> MemoryStore
+RagService --> BM25Store
+RagService --> HybridRetriever
+RagService --> VectorRetriever
+RagService --> LLMProvider
+RagService --> ModelRegistry
+RagService --> DocumentDeletionPool
+RagService ..> ReceivedIngest
+RagService ..> IngestAbort
+ReceivedIngest --> IncomingFile
