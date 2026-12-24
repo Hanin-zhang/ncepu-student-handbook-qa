@@ -1,5 +1,5 @@
 import { request, requestVoid } from './client'
-import type { DailyQuota, MessageItem, PageResult, SessionItem, SessionMemoryResp, SessionTitleResp } from './types'
+import type { DailyQuota, MessageItem, PageResult, SessionItem, SessionMemoryResp, SessionModelResp, SessionTitleResp } from './types'
 
 export const getDailyQuota = () => request<DailyQuota>('/api/chat/quota')
 
@@ -19,6 +19,13 @@ export const updateSessionMemory = (sessionId: string, memoryEnabled: boolean) =
   request<SessionMemoryResp>(`/api/sessions/${sessionId}/memory`, {
     method: 'PATCH',
     body: { memoryEnabled }
+  })
+
+/** 切换当前会话模型：只更新该会话的 model_id，不新建会话。 */
+export const updateSessionModel = (sessionId: string, modelId: string) =>
+  request<SessionModelResp>(`/api/sessions/${sessionId}/model`, {
+    method: 'PATCH',
+    body: { modelId }
   })
 
 /** R-26：手动改标题（改后 title_source=USER，自动生成不再覆盖）。 */

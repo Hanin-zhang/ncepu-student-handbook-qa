@@ -81,6 +81,11 @@ export interface SessionMemoryResp {
   memoryEnabled: boolean
 }
 
+export interface SessionModelResp {
+  sessionId: string
+  modelId: string
+}
+
 export interface SessionTitleResp {
   sessionId: string
   title: string

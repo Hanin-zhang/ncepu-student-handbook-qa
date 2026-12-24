@@ -8,6 +8,8 @@ import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.SessionCreatedResp;
 import com.ncepu.rag.dto.SessionMemoryReq;
 import com.ncepu.rag.dto.SessionMemoryResp;
+import com.ncepu.rag.dto.SessionModelReq;
+import com.ncepu.rag.dto.SessionModelResp;
 import com.ncepu.rag.dto.SessionTitleReq;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
@@ -97,6 +99,16 @@ public class SessionController {
                                                 HttpServletRequest httpRequest) {
         SessionTitleResp resp = sessionService.updateTitle(
                 parseId(id), CurrentUser.require().userId(), req == null ? null : req.title());
+        return ApiResponse.ok(resp, TraceId.fromRequest(httpRequest));
+    }
+
+    /** 切换当前会话模型：只改本次会话的 model_id，不新建会话、不影响历史消息。 */
+    @PatchMapping("/{id}/model")
+    public ApiResponse<SessionModelResp> updateModel(@PathVariable("id") String id,
+                                                     @RequestBody(required = false) SessionModelReq req,
+                                                     HttpServletRequest httpRequest) {
+        SessionModelResp resp = sessionService.updateModel(
+                parseId(id), CurrentUser.require().userId(), req == null ? null : req.modelId());
         return ApiResponse.ok(resp, TraceId.fromRequest(httpRequest));
     }
 

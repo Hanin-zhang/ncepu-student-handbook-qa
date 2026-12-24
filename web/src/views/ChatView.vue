@@ -7,7 +7,8 @@ import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
 import ModelPicker from '@/components/chat/ModelPicker.vue'
 import UserMenu from '@/components/UserMenu.vue'
 import {
-  createSession, deleteSession, getSessionMemory, listMessages, listSessions, renameSession, updateSessionMemory
+  createSession, deleteSession, getSessionMemory, listMessages, listSessions, renameSession,
+  updateSessionMemory, updateSessionModel
 } from '@/api/chatApi'
 import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
@@ -25,6 +26,8 @@ const { quota, exhausted, resetLabel, refreshQuota, applyQuota } = useDailyQuota
 const sessions = ref<SessionItem[]>([])
 const sessionsLoading = ref(false)
 const activeId = ref<string | null>(null)
+/** 尚未创建会话时用户选中的模型；只作用于之后新建的会话，不触发建会话。 */
+const pendingModel = ref<string | null>(null)
 const messages = ref<UiMessage[]>([])
 const draft = ref('')
 const inputError = ref<string | null>(null)
@@ -70,8 +73,10 @@ function pumpTypewriter() {
 }
 
 const activeSession = computed(() => sessions.value.find((s) => s.sessionId === activeId.value) ?? null)
-/** 会话级模型；没有会话时用清单里的默认模型。 */
-const currentModel = computed(() => activeSession.value?.modelId ?? models.list.defaultModel ?? null)
+/** 会话级模型；没有会话时用待用模型，再退回清单里的默认模型。 */
+const currentModel = computed(
+  () => activeSession.value?.modelId ?? pendingModel.value ?? models.list.defaultModel ?? null
+)
 const conversationBusy = computed(() => streaming.value || creatingSession.value || memorySaving.value)
 const canSend = computed(() => !exhausted.value && !conversationBusy.value
   && !conversationLoading.value && draft.value.trim().length > 0)
@@ -177,6 +182,7 @@ function startNewChat() {
   if (conversationBusy.value) return
   ++selectionRevision
   activeId.value = null
+  pendingModel.value = null
   messages.value = []
   inputError.value = null
   banner.value = null
@@ -268,23 +274,37 @@ function onNewChat() {
   startNewChat()
 }
 
-/** 模型是会话级：切换模型 = 以该模型新建会话（空会话直接替换，避免堆积）。 */
+let noticeTimer: number | undefined
+function showNotice(text: string) {
+  notice.value = text
+  window.clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => (notice.value = null), 2200)
+}
+
+/**
+ * 模型是会话级：切换模型与新建会话无关。
+ * - 已有会话：只更新当前会话的模型，不新建、不删除任何会话；
+ * - 尚未提问（没有会话）：仅记住待用模型，首次发送时才随新会话一起提交。
+ */
 async function onModelSelect(id: string) {
   if (conversationBusy.value) return
-  const previous = activeSession.value
-  creatingSession.value = true
+  const session = activeSession.value
+  if (!session) {
+    pendingModel.value = id
+    showNotice('已切换模型')
+    return
+  }
+  if (session.modelId === id) return
+  const previous = session.modelId
+  session.modelId = id
+  banner.value = null
   try {
-    if (previous && previous.messageCount === 0) await deleteSession(previous.sessionId)
-    const created = await createSession(null, id)
-    await loadSessions()
-    creatingSession.value = false
-    await selectSession(created.sessionId)
-    notice.value = '已切换模型并开启新会话'
-    setTimeout(() => (notice.value = null), 2500)
+    const resp = await updateSessionModel(session.sessionId, id)
+    session.modelId = resp.modelId
+    showNotice('已切换模型')
   } catch (e) {
+    session.modelId = previous
     banner.value = e instanceof ApiError ? e.message : '切换模型失败'
-  } finally {
-    creatingSession.value = false
   }
 }
 
@@ -524,19 +544,6 @@ onMounted(async () => {
           </svg>
         </button>
         <div class="topbar-title">{{ activeSession?.title || '新对话' }}</div>
-        <button
-          class="memory-switch"
-          type="button"
-          role="switch"
-          :aria-checked="memoryEnabled"
-          :aria-busy="memorySaving"
-          :disabled="conversationBusy || !memoryLoaded"
-          title="允许当前会话保存和使用你明确提出的回答偏好"
-          @click="toggleMemory"
-        >
-          <span class="memory-track" aria-hidden="true"></span>
-          <span>长期记忆</span>
-        </button>
       </header>
 
       <div v-if="banner" class="banner">{{ banner }}</div>
@@ -576,6 +583,23 @@ onMounted(async () => {
             <div class="composer-left">
               <span v-if="inputError" class="input-error" role="alert">{{ inputError }}</span>
               <span class="count">{{ [...draft].length }}/{{ MAX_LEN }}</span>
+              <button
+                class="memory-chip"
+                type="button"
+                role="switch"
+                :aria-checked="memoryEnabled"
+                :aria-busy="memorySaving"
+                :disabled="conversationBusy || !memoryLoaded"
+                title="允许当前会话保存和使用你明确提出的回答偏好"
+                @click="toggleMemory"
+              >
+                <svg class="memory-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 18h6" />
+                  <path d="M10 21h4" />
+                  <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5.9 1.2.9 2v.2h5.4V16c0-.8.3-1.5.9-2A6 6 0 0 0 12 3z" />
+                </svg>
+                <span>长期记忆</span>
+              </button>
               <span v-if="quota?.enabled" class="quota" :class="{ low: quota.remainingCount <= 3 }" role="status">
                 <template v-if="exhausted">
                   今日次数已用完，{{ resetLabel }}恢复
@@ -761,37 +785,40 @@ onMounted(async () => {
   text-overflow: ellipsis;
 }
 
-.memory-switch {
+/* 长期记忆：输入框左下角的胶囊开关，选中态使用项目主色（墨绿） */
+.memory-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-2);
+  gap: 4px;
   flex: none;
-  padding: var(--s-1);
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
+  min-height: 24px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid #d4ded4;
+  border-radius: 999px;
+  background: var(--surface);
+  color: #4f5d55;
   font-size: var(--fs-12);
-  cursor: pointer;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
 }
-.memory-switch:disabled { opacity: .55; cursor: default; }
-.memory-track {
-  display: inline-flex;
-  align-items: center;
-  width: 30px;
-  height: 16px;
-  padding: 2px;
-  box-sizing: border-box;
-  border-radius: 10px;
-  background: var(--ink-2);
+.memory-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--moss) 45%, #d4ded4);
+  background: color-mix(in srgb, var(--moss) 5%, var(--surface));
+  color: var(--moss);
 }
-.memory-track::before {
-  content: '';
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--paper);
+.memory-chip:disabled { opacity: .5; cursor: default; }
+.memory-chip[aria-checked='true'] {
+  border-color: color-mix(in srgb, var(--moss) 62%, transparent);
+  background: color-mix(in srgb, var(--moss) 11%, var(--surface));
+  color: var(--moss);
+  font-weight: 600;
 }
-.memory-switch[aria-checked='true'] .memory-track { justify-content: flex-end; background: var(--moss); }
+.memory-chip[aria-checked='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--moss) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--moss) 72%, transparent);
+}
+.memory-icon { width: 13px; height: 13px; flex: 0 0 13px; }
 
 .banner,
 .notice {
