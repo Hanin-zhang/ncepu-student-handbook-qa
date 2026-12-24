@@ -8,6 +8,7 @@ import com.ncepu.rag.dto.MessageView;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreatedResp;
 import com.ncepu.rag.dto.SessionMemoryResp;
+import com.ncepu.rag.dto.SessionModelResp;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
 import com.ncepu.rag.entity.ChatCitation;
@@ -151,6 +152,30 @@ public class SessionService {
                 .setSql("updated_at = updated_at")
                 .set("memory_enabled", enabled));
         return getMemory(sessionId, userId);
+    }
+
+    /**
+     * 切换当前会话使用的模型：只更新 {@code chat_session.model_id}，不新建会话、不改标题。
+     *
+     * <p>历史消息各自的 {@code model_id} 不变，后续提问使用新模型。
+     * 与改标题一致，不刷新 {@code updated_at}，避免切模型把会话顶到列表最前。
+     */
+    public SessionModelResp updateModel(long sessionId, long userId, String rawModelId) {
+        requireOwned(sessionId, userId);
+        String modelId = normalizeModelId(rawModelId);
+        if (modelId == null) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "请指定模型");
+        }
+        if (!modelCatalog.contains(modelId)) {
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "模型不存在或未启用：" + modelId);
+        }
+        sessionMapper.update(null, Wrappers.<ChatSession>update()
+                .eq("id", sessionId)
+                .eq("user_id", userId)
+                .eq("deleted", 0)
+                .setSql("updated_at = updated_at")
+                .set("model_id", modelId));
+        return new SessionModelResp(String.valueOf(sessionId), modelId);
     }
 
     private void requireAvailableMemory(boolean enabled) {

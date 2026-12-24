@@ -365,4 +365,45 @@ class SessionServiceTest {
         assertThatThrownBy(() -> service.updateTitle(1L, 7L, "换行\n标题"))
                 .isInstanceOf(ChatException.class).hasMessageContaining("换行");
     }
+
+    // ------------------------------------------------------------------ 会话模型切换
+
+    @Test
+    @DisplayName("切换模型只更新当前会话 model_id，不新建会话、不刷新 updated_at")
+    @SuppressWarnings("unchecked")
+    void updateModelOnlyUpdatesCurrentSession() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, "已有会话", LocalDateTime.now()));
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<ChatSession>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+
+        var resp = service.updateModel(1L, 7L, "  deepseek-flash  ");
+
+        assertThat(resp.sessionId()).isEqualTo("1");
+        assertThat(resp.modelId()).isEqualTo("deepseek-flash");
+        verify(mapper).update(isNull(), captor.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ChatSession>) captor.getValue();
+        assertThat(wrapper.getParamNameValuePairs().values()).contains("deepseek-flash");
+        assertThat(wrapper.getSqlSet()).contains("updated_at = updated_at").contains("model_id");
+        verify(mapper, never()).insert(any(ChatSession.class));
+        verify(mapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    @DisplayName("切换模型：他人会话 1003、缺失/未启用模型 1001，均不更新")
+    void updateModelRejectsUnauthorizedOrInvalid() {
+        when(mapper.selectById(1L)).thenReturn(session(1L, 7L, 0));
+        when(mapper.selectById(2L)).thenReturn(session(2L, 99L, 0));
+        when(modelCatalog.contains("not-exist")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.updateModel(2L, 7L, "deepseek-flash"))
+                .isInstanceOf(ChatException.class)
+                .satisfies(e -> assertThat(((ChatException) e).getCode()).isEqualTo(ErrorCodes.FORBIDDEN));
+        assertThatThrownBy(() -> service.updateModel(1L, 7L, "  "))
+                .isInstanceOf(ChatException.class)
+                .satisfies(e -> assertThat(((ChatException) e).getCode()).isEqualTo(ErrorCodes.PARAM_INVALID));
+        assertThatThrownBy(() -> service.updateModel(1L, 7L, "not-exist"))
+                .isInstanceOf(ChatException.class)
+                .hasMessageContaining("模型不存在");
+        verify(mapper, never()).update(isNull(), any());
+    }
 }
