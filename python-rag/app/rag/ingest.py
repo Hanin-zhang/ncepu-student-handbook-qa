@@ -129,10 +129,16 @@ def retrieve_chunks(
     if top_k <= 0:
         raise ValueError("top_k 必须大于 0")
 
+    import logging
+    import time
+    start = time.perf_counter()
     query_vector = embedder.embed_query(query)
-
-    return store.search(
+    embedded = time.perf_counter()
+    hits = store.search(
         query_vector=query_vector,
         limit=top_k,
         score_threshold=score_threshold,
     )
+    logging.getLogger(__name__).debug("embedding_ms=%.2f vector_search_ms=%.2f",
+                                     (embedded - start) * 1000, (time.perf_counter() - embedded) * 1000)
+    return hits

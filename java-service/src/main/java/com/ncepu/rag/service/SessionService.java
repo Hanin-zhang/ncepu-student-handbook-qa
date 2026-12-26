@@ -11,6 +11,10 @@ import com.ncepu.rag.dto.SessionMemoryResp;
 import com.ncepu.rag.dto.SessionModelResp;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
+import com.ncepu.rag.dto.SessionWindow;
+import com.ncepu.rag.dto.SessionSummary;
+import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 import com.ncepu.rag.entity.ChatCitation;
 import com.ncepu.rag.entity.ChatMessage;
 import com.ncepu.rag.entity.ChatRole;
@@ -86,11 +90,12 @@ public class SessionService {
         row.setMemoryEnabled(memoryEnabled);
         row.setDeleted(0);
 
+        row.setUpdatedAt(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         sessionMapper.insert(row);
         if (row.getId() == null) {
             throw new ChatException(ErrorCodes.INTERNAL_ERROR, "会话创建失败：未返回主键");
         }
-        return new SessionCreatedResp(String.valueOf(row.getId()), memoryEnabled);
+        return new SessionCreatedResp(String.valueOf(row.getId()), memoryEnabled, SessionSummary.of(row));
     }
 
     /**
@@ -132,6 +137,77 @@ public class SessionService {
                     Boolean.TRUE.equals(row.getMemoryEnabled())));
         }
         return new PageResult<>(items, total, page, size);
+    }
+
+    // 边界取返回页最后一条的快照。即使该记录移动、删除，下一页也不依赖重新查询它。
+    private record Cursor(boolean pinned, LocalDateTime time, long id) {
+        static Cursor decode(String raw) {
+            if (raw == null || raw.isEmpty()) return null;
+            try {
+                if (raw.length() > 96) throw new IllegalArgumentException();
+                String[] parts = new String(Base64.getUrlDecoder().decode(raw), StandardCharsets.US_ASCII)
+                        .split("[|]", -1);
+                if (parts.length != 3 || !List.of("P", "N").contains(parts[0]))
+                    throw new IllegalArgumentException();
+                long id = Long.parseLong(parts[2]);
+                LocalDateTime time = LocalDateTime.parse(parts[1]);
+                if (id <= 0 || time.getYear() < 1000 || time.getYear() > 9999) throw new IllegalArgumentException();
+                return new Cursor(parts[0].equals("P"), time, id);
+            } catch (IllegalArgumentException | java.time.DateTimeException bad) {
+                throw new ChatException(ErrorCodes.PARAM_INVALID, "会话游标无效，请刷新列表");
+            }
+        }
+
+        static String encode(SessionSummary row) {
+            String boundary = (row.pinnedAt() == null ? "N|" + row.updatedAt() : "P|" + row.pinnedAt())
+                    + "|" + row.sessionId();
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(boundary.getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+
+    // 同一页跨置顶与普通两个分组时使用相同快照。
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public SessionWindow window(long userId, String raw, int size) {
+        validatePage(1, size);
+        Cursor cursor = Cursor.decode(raw);
+        List<SessionSummary> pinned = new ArrayList<>(), normal = new ArrayList<>();
+        if (cursor == null || cursor.pinned()) {
+            pinned.addAll(slice(userId, true, cursor, size + 1));
+        }
+        if (pinned.size() <= size) {
+            normal.addAll(slice(userId, false, cursor, size + 1 - pinned.size()));
+        }
+        boolean more = pinned.size() + normal.size() > size;
+        if (more) (normal.isEmpty() ? pinned : normal).removeLast();
+        var lastGroup = normal.isEmpty() ? pinned : normal;
+        return new SessionWindow(pinned, normal, more ? Cursor.encode(lastGroup.getLast()) : null, more);
+    }
+
+    private List<SessionSummary> slice(long userId, boolean pinned, Cursor cursor, int count) {
+        String key = pinned ? "pinned_at" : "updated_at";
+        var query = Wrappers.<ChatSession>query()
+                .select("id", "title", "model_id", "updated_at", "title_source", "memory_enabled", "pinned_at")
+                .eq("user_id", userId).eq("deleted", 0);
+        if (pinned) query.isNotNull("pinned_at");
+        else query.isNull("pinned_at");
+        if (cursor != null && cursor.pinned() == pinned) {
+            query.and(q -> q.lt(key, cursor.time())
+                    .or(inner -> inner.eq(key, cursor.time()).lt("id", cursor.id())));
+        }
+        return sessionMapper.selectList(query.orderByDesc(key, "id").last("LIMIT " + count))
+                .stream().map(SessionSummary::of).toList();
+    }
+
+    public SessionSummary pin(long id, long userId, Boolean pinned) {
+        if (pinned == null) throw new ChatException(ErrorCodes.PARAM_INVALID, "请指定是否置顶");
+        requireOwned(id, userId);
+        var update = Wrappers.<ChatSession>update().eq("id", id).eq("user_id", userId)
+                .eq("deleted", 0).setSql("updated_at = updated_at");
+        if (pinned) update.isNull("pinned_at").setSql("pinned_at = CURRENT_TIMESTAMP(3)");
+        else update.isNotNull("pinned_at").set("pinned_at", null);
+        sessionMapper.update(null, update);
+        return SessionSummary.of(requireOwned(id, userId));
     }
 
     public SessionMemoryResp getMemory(long sessionId, long userId) {
@@ -373,15 +449,20 @@ public class SessionService {
      * <p>用字符串列名而不是 Lambda，便于服务层脱离 Spring 上下文做单测
      * （与 P05 的状态更新同一理由）。
      */
-    public void touch(long sessionId, String question, boolean titleMissing) {
-        var wrapper = Wrappers.<ChatSession>update()
-                .eq("id", sessionId)
-                .set("updated_at", LocalDateTime.now());
-        if (titleMissing) {
-            wrapper.set("title", truncateCodePoints(question == null ? "" : question.trim(),
-                    TITLE_FROM_QUESTION_LEN));
+    public boolean touch(long sessionId, String question, boolean autoTitleNeeded) {
+        LocalDateTime now = LocalDateTime.now();
+        if (autoTitleNeeded) {
+            // 首问在消息事务内抢占默认标题。并发输家只更新活跃时间。
+            String provisional = truncateCodePoints(question.trim(), TITLE_FROM_QUESTION_LEN);
+            int claimed = sessionMapper.update(null, Wrappers.<ChatSession>update()
+                    .eq("id", sessionId).eq("deleted", 0).eq("title_source", "AUTO")
+                    .and(q -> q.isNull("title").or().eq("title", "").or().eq("title", DEFAULT_TITLE))
+                    .set("updated_at", now).set("title", provisional));
+            if (claimed == 1) return true;
         }
-        sessionMapper.update(null, wrapper);
+        sessionMapper.update(null, Wrappers.<ChatSession>update()
+                .eq("id", sessionId).eq("deleted", 0).set("updated_at", now));
+        return false;
     }
 
     // ------------------------------------------------------------------ 内部

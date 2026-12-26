@@ -13,6 +13,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
  *
  * <p>业务能力（认证、会话、SSE、上传）从 P05/P08/P09 开始逐步接入。
  */
+@org.springframework.scheduling.annotation.EnableScheduling
 @SpringBootApplication
 @ConfigurationPropertiesScan
 @MapperScan("com.ncepu.rag.mapper")

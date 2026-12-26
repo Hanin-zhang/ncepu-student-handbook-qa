@@ -32,8 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Level1 {@link TitleRules#suggest} 命中即写；否则 Level2 调轻量模型；
  * 模型失败/超时/结果不合规 → Level4 {@link TitleRules#fallback} 截断。
  *
- * <p><b>不阻塞问答</b>：独立线程池（2 个虚拟线程 + 200 有界队列），队列满直接丢弃，
- * 绝不回压到 SSE 请求线程。
+ * <p>队列满时沿用首问事务写入的截断标题，避免请求线程等待模型。
  *
  * <p><b>熔断</b>：模型连续失败 3 次后停用 5 分钟，期间只走规则/截断，
  * 避免每个请求都等到超时。
@@ -57,6 +56,8 @@ public class TitleService {
     private final ThreadPoolExecutor executor;
 
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
+    private final java.util.Set<Long> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final AtomicInteger fallbacks = new AtomicInteger();
     private volatile long circuitOpenUntil = 0L;
 
     public TitleService(TitleProperties props, ChatSessionMapper sessionMapper, ObjectMapper objectMapper) {
@@ -71,7 +72,7 @@ public class TitleService {
                 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(props.queueSize()),
                 Thread.ofVirtual().name("title-gen-", 0).factory(),
-                (task, pool) -> log.warn("标题队列已满（{}），丢弃本次生成", props.queueSize()));
+                new ThreadPoolExecutor.AbortPolicy());
         log.info("标题服务就绪 enabled={} base={} model={} concurrency={} timeout={}ms",
                 props.enabled(), props.baseUrl(), props.model(), props.concurrency(), props.timeoutMs());
     }
@@ -86,10 +87,34 @@ public class TitleService {
         if (!props.enabled() || question == null || question.isBlank()) {
             return;
         }
+        if (!pending.add(sessionId)) return;
         try {
-            executor.execute(() -> generate(sessionId, question));
+            executor.execute(() -> {
+                try {
+                    generate(sessionId, question);
+                } finally {
+                    pending.remove(sessionId);
+                }
+            });
         } catch (RejectedExecutionException exc) {
-            log.warn("标题任务被拒绝 session_id={}", sessionId);
+            int total = fallbacks.incrementAndGet();
+            if (total % 100 == 1) log.warn("标题队列繁忙，累计使用本地标题 {} 次", total);
+            pending.remove(sessionId);
+        }
+    }
+
+    @jakarta.annotation.PreDestroy
+    void shutdown() {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("标题线程池关闭，未开始任务数={}", executor.shutdownNow().size());
+            }
+        } catch (InterruptedException ex) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        } finally {
+            pending.clear();
         }
     }
 
@@ -157,7 +182,7 @@ public class TitleService {
                 .setSql("updated_at = updated_at")
                 .set("title", title);
         if (expectedCurrent == null || expectedCurrent.isBlank()) {
-            wrapper.isNull("title").or().eq("title", "");
+            wrapper.and(q -> q.isNull("title").or().eq("title", ""));
         } else {
             wrapper.eq("title", expectedCurrent);
         }

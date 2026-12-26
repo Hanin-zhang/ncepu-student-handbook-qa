@@ -706,6 +706,10 @@ class RagService(pb2_grpc.RagServiceServicer):
 
     async def aclose(self) -> None:
         try:
+            for provider in self._llm_cache.values():
+                close = getattr(provider, "aclose", None)
+                if close is not None:
+                    await close()
             if isinstance(self._retriever, HybridRetriever):
                 await self._retriever.aclose()
         finally:

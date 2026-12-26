@@ -119,6 +119,7 @@ public class ChatService {
                     "问题长度超过上限 " + maxLen);
         }
 
+        long requestStart = System.nanoTime();
         long sessionId = parseSessionId(req.sessionId());
         ChatSession session = sessionService.requireOwned(sessionId, user.userId());
 
@@ -152,6 +153,8 @@ public class ChatService {
         // 用户手改过（title_source=USER）则永不触发。
         boolean autoTitleNeeded = "AUTO".equalsIgnoreCase(session.getTitleSource())
                 && (titleMissing || "新会话".equals(session.getTitle().trim()));
+        var builder = requestBuilder(user, sessionId, question, effectiveTrace, modelId, snapshot,
+                Boolean.TRUE.equals(session.getMemoryEnabled()));
         long startedNanos = System.nanoTime();
 
         // Lambda 捕获要求 effectively final：trace 可能因“同 trace 不同问题”被换掉，
@@ -159,20 +162,22 @@ public class ChatService {
         final String finalTrace = effectiveTrace;
 
         try {
-            ChatContext chat = transactionTemplate.execute(status -> {
+            record Prepared(ChatContext context, boolean first) {}
+            Prepared prepared = transactionTemplate.execute(status -> {
                 long assistantId = insertTurn(user, sessionId, question, finalTrace, modelId);
-                sessionService.touch(sessionId, question, titleMissing);
-                ChatRequest grpcRequest = buildRequest(
-                        user, sessionId, question, finalTrace, modelId, snapshot, assistantId,
-                        Boolean.TRUE.equals(session.getMemoryEnabled()));
-                return new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
-                        question, modelId, grpcRequest, startedNanos, null);
+                boolean first = sessionService.touch(sessionId, question, autoTitleNeeded);
+                var quota = quotaService.current(user);
+                ChatRequest grpcRequest = builder.addAllHistory(loadHistory(user.userId(), sessionId, assistantId)).build();
+                return new Prepared(new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
+                        question, modelId, grpcRequest, requestStart, null, quota), first);
             });
+            log.debug("prepare trace={} lookup_us={} transaction_us={}", finalTrace,
+                    (startedNanos - requestStart) / 1000, (System.nanoTime() - startedNanos) / 1000);
             // 首问落库成功就投递标题生成（异步；不阻塞 SSE，也不影响回答）
-            if (autoTitleNeeded) {
+            if (prepared.first()) {
                 titleService.submit(sessionId, question);
             }
-            return chat;
+            return prepared.context();
         } catch (DuplicateKeyException | DailyQuotaExceededException | PessimisticLockingFailureException exc) {
             // 上一请求可能刚拿到最后一次额度。回滚后重查，优先按同 trace 的结果回放或返回 409。
             // 豁免用户不锁额度行，并发插入同一唯一键也可能触发 InnoDB 死锁。
@@ -259,9 +264,9 @@ public class ChatService {
         }
     }
 
-    private ChatRequest buildRequest(AuthUser user, long sessionId, String question,
+    private ChatRequest.Builder requestBuilder(AuthUser user, long sessionId, String question,
                                      String traceId, String modelId, BannedWordSnapshot snapshot,
-                                     long assistantId, boolean memoryEnabled) {
+                                     boolean memoryEnabled) {
         ChatRequest.Builder builder = ChatRequest.newBuilder()
                 .setUserId(String.valueOf(user.userId()))
                 .setSessionId(String.valueOf(sessionId))
@@ -273,15 +278,14 @@ public class ChatService {
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
                 .setMemoryEnabled(memoryEnabled)
-                .addAllBannedWords(snapshot.words())
-                .addAllHistory(loadHistory(user.userId(), sessionId, assistantId));
+                .addAllBannedWords(snapshot.words());
         if (!user.roles().isEmpty()) {
             builder.addAllUserRoles(user.roles());
         }
         if (modelId != null) {
             builder.setModelId(modelId);
         }
-        return builder.build();
+        return builder;
     }
 
     private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId) {
@@ -369,7 +373,7 @@ public class ChatService {
                     citationMapper.insert(toCitationRows(ctx.assistantMessageId(), outcome.citations()));
                 }
             });
-            log.info("问答收尾 status={} message_id={} latency_ms={} answer_len={} citations={} trace_id={}",
+            log.debug("问答收尾 status={} message_id={} latency_ms={} answer_len={} citations={} trace_id={}",
                     status, ctx.assistantMessageId(), latencyMs, content.length(),
                     outcome.citations().size(), ctx.traceId());
         } catch (RuntimeException exc) {

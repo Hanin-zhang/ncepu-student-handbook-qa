@@ -55,7 +55,7 @@ class EmailAuthServiceTest {
         passwordEncoder = mock(org.springframework.security.crypto.password.PasswordEncoder.class);
         when(passwordEncoder.encode(any())).thenReturn("$2a$10$hashed");
         service = new EmailAuthService(codes, userMapper, userRoleMapper, roleMapper,
-                jwtService, mock(AuditService.class), props, passwordEncoder);
+                jwtService, mock(AuditService.class), props, passwordEncoder, mock(LoginActivity.class), TestTransactions.template());
     }
 
     @Test

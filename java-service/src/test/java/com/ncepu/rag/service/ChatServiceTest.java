@@ -136,6 +136,7 @@ class ChatServiceTest {
         untitled.setTitleSource("AUTO");
         untitled.setMemoryEnabled(true);
         when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
+        when(sessionService.touch(7L, "那什么时候申请？", true)).thenReturn(true);
         var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
         var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
         var lastQuestion = message(12L, ChatRole.USER, ChatMessageStatus.OK, "有哪些限制？");

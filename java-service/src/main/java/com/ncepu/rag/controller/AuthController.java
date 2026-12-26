@@ -60,8 +60,6 @@ public class AuthController {
         try {
             return ApiResponse.ok(authService.login(request), trace);
         } catch (AuthException ex) {
-            // 失败必须在事务外留痕：AuthService.login 是 @Transactional，
-            // 在里面写审计会随 AuthException 一起回滚，导致「失败没记录」。
             auditService.loginFailure(request.username(), ex.getMessage(), trace);
             throw ex;
         }

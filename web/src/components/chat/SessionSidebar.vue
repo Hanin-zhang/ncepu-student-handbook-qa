@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { watch, computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SessionItem } from '@/api/types'
 
 const props = defineProps<{
   sessions: SessionItem[]
   activeId: string | null
   loading: boolean
+  hasMore: boolean
+  failed: boolean
   /** 纯视觉：侧栏收成图标条 */
   collapsed?: boolean
 }>()
@@ -14,6 +16,8 @@ const emit = defineEmits<{
   (e: 'create'): void
   (e: 'remove', id: string): void
   (e: 'rename', id: string, title: string): void
+  (e: 'pin', id: string): void
+  (e: 'more'): void
   (e: 'toggle-collapse'): void
 }>()
 
@@ -27,8 +31,24 @@ const searchOpen = ref(false)
 const keyword = ref('')
 const searchRef = ref<HTMLInputElement | null>(null)
 
-/** 置顶：纯前端标记，不落库、不调接口（刷新后恢复）。 */
-const pinned = ref<string[]>([])
+const container = ref<HTMLElement | null>(null)
+const sentinel = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | undefined
+let savedScroll = 0
+watch(searchOpen, async open => {
+  if (open) savedScroll = container.value?.scrollTop ?? 0
+  await nextTick()
+  if (container.value) container.value.scrollTop = open ? 0 : savedScroll
+})
+watch([container, sentinel, () => props.loading, () => props.failed, searchOpen], () => {
+  observer?.disconnect()
+  if (!container.value || !sentinel.value || props.loading || props.failed || searchOpen.value) return
+  observer = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting && !props.loading && props.hasMore && !searchOpen.value) emit('more')
+  }, { root: container.value, rootMargin: '0px 0px 90px' })
+  observer.observe(sentinel.value)
+}, { flush: 'post' })
+onBeforeUnmount(() => observer?.disconnect())
 
 /** 三点菜单：固定定位，避免被列表滚动容器裁掉。 */
 const menuFor = ref<string | null>(null)
@@ -96,7 +116,7 @@ function findSession(id: string | null): SessionItem | undefined {
 }
 
 function isPinned(id: string): boolean {
-  return pinned.value.includes(id)
+  return !!findSession(id)?.pinnedAt
 }
 
 function onMenuRename() {
@@ -109,7 +129,7 @@ function onMenuPin() {
   const id = menuFor.value
   menuFor.value = null
   if (!id) return
-  pinned.value = isPinned(id) ? pinned.value.filter((x) => x !== id) : [...pinned.value, id]
+  emit('pin', id)
 }
 
 function onMenuRemove() {
@@ -175,10 +195,10 @@ const groups = computed(() => {
     ? props.sessions.filter((s) => (s.title || '新会话').toLowerCase().includes(kw))
     : props.sessions
   const out: { key: string; label: string; items: SessionItem[] }[] = []
-  const top = list.filter((s) => isPinned(s.sessionId))
+  const top = list.filter((s) => s.pinnedAt)
   if (top.length) out.push({ key: 'pinned', label: '置顶', items: top })
   for (const g of GROUPS) {
-    const items = list.filter((s) => !isPinned(s.sessionId) && bucketOf(s.updatedAt) === g.key)
+    const items = list.filter((s) => !s.pinnedAt && bucketOf(s.updatedAt) === g.key)
     if (items.length) out.push({ key: g.key, label: g.label, items })
   }
   return out
@@ -245,21 +265,20 @@ const groups = computed(() => {
       <span class="lbl">新对话</span>
     </button>
 
-    <div v-if="loading" class="side-tip">加载中…</div>
-    <div v-else-if="!sessions.length" class="side-tip">还没有会话，提问会自动创建。</div>
-    <div v-else-if="!groups.length" class="side-tip">没有匹配的会话</div>
-
-    <div v-else class="list">
+    <div ref="container" class="list">
+      <div v-if="loading && !sessions.length" class="side-tip">加载中…</div>
+      <div v-else-if="!sessions.length && !failed" class="side-tip">还没有会话，提问会自动创建。</div>
+      <div v-else-if="!groups.length && !failed" class="side-tip">已加载的会话中没有匹配结果</div>
       <section v-for="g in groups" :key="g.key" class="group">
         <h3 class="group-title">{{ g.label }}</h3>
         <ul>
           <li
             v-for="s in g.items"
             :key="s.sessionId"
-            :class="{ active: s.sessionId === activeId, pinned: isPinned(s.sessionId) }"
+            :class="{ active: s.sessionId === activeId, pinned: !!s.pinnedAt }"
             @click="emit('select', s.sessionId)"
           >
-            <svg v-if="isPinned(s.sessionId)" class="pin-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg v-if="s.pinnedAt" class="pin-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 4h6l-1 6 3 3H7l3-3z" />
               <path d="M12 13v7" />
             </svg>
@@ -299,6 +318,10 @@ const groups = computed(() => {
           </li>
         </ul>
       </section>
+      <div v-if="searchOpen && sessions.length" class="side-tip">已搜索 {{ sessions.length }} 条会话</div>
+      <button v-if="hasMore || failed" ref="sentinel" class="load-more" :disabled="loading" @click="emit('more')">
+        {{ loading ? '正在加载…' : failed ? '加载失败，点击重试' : '加载更多历史会话' }}
+      </button>
     </div>
 
     <div
@@ -457,6 +480,8 @@ const groups = computed(() => {
 
 .side-tip { padding: var(--s-2) var(--s-2); font-size: var(--fs-12); color: var(--ink-2); }
 
+.load-more { display: block; padding: 12px 0; width: 100%; color: var(--moss); font-size: 13px; }
+.load-more:hover { text-decoration: underline; }
 .list { flex: 1; min-height: 0; overflow-y: auto; }
 .group { margin-top: 16px; }
 /* 分组标签：浅灰无衬线，与黑色会话标题形成明确层级（参考 DeepSeek 侧栏） */

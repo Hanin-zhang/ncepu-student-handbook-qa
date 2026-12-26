@@ -22,10 +22,7 @@ import java.util.Set;
 /**
  * 违禁词维护与快照（P07，FR-31 / FR-33）。
  *
- * <p><b>不做缓存</b>：{@link #enabledSnapshot()} 每次查库。词表是管理员手工维护的
- * 百条量级，问答 QPS 也低；每次读库换来的是“停用词条后下一次问答立即生效”，
- * 不需要等缓存过期或重启。
- *
+ * 单机按需加载快照。管理端写入成功后失效，下次问答重新加载。
  * <p><b>只支持 CONTAINS</b>：一期不做 EXACT/正则。写入时校验，读取旧数据时
  * 非 CONTAINS 一律按 CONTAINS 处理并 WARN，避免历史数据让匹配语义悄悄变化。
  *
@@ -49,6 +46,8 @@ public class BannedWordService {
         this.mapper = mapper;
     }
 
+    private volatile BannedWordSnapshot snapshot;
+
     /**
      * 启用中的词表快照（P09 的 {@code ChatService.prepare()} 消费）。
      *
@@ -56,6 +55,17 @@ public class BannedWordService {
      * 只用于日志与 HMAC digest，<b>不是缓存键</b>。
      */
     public BannedWordSnapshot enabledSnapshot() {
+        var current = snapshot;
+        if (current != null) return current;
+        synchronized (this) {
+            if (snapshot == null) snapshot = loadSnapshot();
+            return snapshot;
+        }
+    }
+
+    private synchronized void invalidate() { snapshot = null; }
+
+    private BannedWordSnapshot loadSnapshot() {
         List<BannedWord> rows = mapper.selectList(
                 Wrappers.<BannedWord>lambdaQuery()
                         .eq(BannedWord::getEnabled, 1)
@@ -116,6 +126,7 @@ public class BannedWordService {
             throw conflict(normalized.word(), normalized.scope());
         }
 
+        invalidate();
         BannedWord saved = row.getId() == null ? null : mapper.selectById(row.getId());
         return toView(saved == null ? row : saved);
     }
@@ -147,6 +158,7 @@ public class BannedWordService {
             throw conflict(normalized.word(), normalized.scope());
         }
 
+        invalidate();
         BannedWord saved = mapper.selectById(id);
         return toView(saved == null ? existing : saved);
     }
@@ -157,6 +169,7 @@ public class BannedWordService {
         if (affected == 0) {
             throw notFound(id);
         }
+        invalidate();
     }
 
     // ------------------------------------------------------------------ 内部

@@ -49,6 +49,7 @@ from app.rag.tokenizer import CharRatioCounter
 from app.store.memory_store import MemoryStore
 
 logger = logging.getLogger("rag_service.pipeline")
+_blocked_counts: dict[str, int] = {}
 
 _REFUSAL_REASON = {
     GuardReason.QUESTION_BANNED: pb2.REFUSAL_REASON_QUESTION_BANNED,
@@ -179,14 +180,11 @@ async def run_chat(
     guard_result = guard.check_question(question, banned_words)
     if guard_result.blocked:
         # 只记原因/命中词长度，不记问题原文、不记词条原文（NFR-12 / Q-13）。
-        logger.warning(
-            "问题被拦截 reason=%s hit_len=%d banned_words=%d version=%d trace_id=%s",
-            guard_result.reason.value if guard_result.reason else "UNKNOWN",
-            len(guard_result.hit or ""),
-            len(banned_words),
-            request.banned_words_version,
-            trace_id,
-        )
+        reason = guard_result.reason.value if guard_result.reason else "UNKNOWN"
+        count = _blocked_counts.get(reason, 0) + 1
+        _blocked_counts[reason] = count
+        if count % 100 == 1:
+            logger.warning("问题被拦截 reason=%s total=%d trace_id=%s", reason, count, trace_id)
         yield _event(
             pb2.CHAT_EVENT_REFUSAL,
             seq,
@@ -243,6 +241,7 @@ async def run_chat(
     follow_up = search_question != question
 
     try:
+        retrieval_start = time.perf_counter()
         chunks = await retriever.retrieve(
             search_question,
             top_k=top_k,
@@ -254,6 +253,7 @@ async def run_chat(
         logger.warning("检索不可用 trace_id=%s: %s", trace_id, exc)
         await _abort(context, grpc.StatusCode.UNAVAILABLE, "retrieval")
 
+    logger.debug("retrieval_ms=%.2f trace_id=%s", (time.perf_counter() - retrieval_start) * 1000, trace_id)
     if not chunks:
         if follow_up:
             for event in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
@@ -321,7 +321,12 @@ async def run_chat(
 
     had_content = False
     try:
+        model_start = time.perf_counter()
+        first_event = True
         async for event in stream.events():
+            if first_event:
+                first_event = False
+                logger.debug("model_first_event_ms=%.2f trace_id=%s", (time.perf_counter() - model_start) * 1000, trace_id)
             if isinstance(event, AnswerContent):
                 if not event.text:
                     continue

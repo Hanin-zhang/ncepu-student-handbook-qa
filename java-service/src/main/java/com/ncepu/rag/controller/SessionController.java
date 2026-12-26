@@ -13,6 +13,8 @@ import com.ncepu.rag.dto.SessionModelResp;
 import com.ncepu.rag.dto.SessionTitleReq;
 import com.ncepu.rag.dto.SessionTitleResp;
 import com.ncepu.rag.dto.SessionView;
+import com.ncepu.rag.dto.SessionSummary;
+import com.ncepu.rag.dto.SessionWindow;
 import com.ncepu.rag.security.CurrentUser;
 import com.ncepu.rag.service.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -63,6 +65,29 @@ public class SessionController {
         PageResult<SessionView> result = sessionService.list(
                 CurrentUser.require().userId(), page, size);
         return ApiResponse.ok(result, TraceId.fromRequest(httpRequest));
+    }
+
+    @GetMapping("/window")
+    public ApiResponse<SessionWindow> window(@RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size, HttpServletRequest request) {
+        int limit = size != null ? size : (cursor == null || cursor.isEmpty() ? 40 : 20);
+        return ApiResponse.ok(sessionService.window(CurrentUser.require().userId(), cursor, limit),
+                TraceId.fromRequest(request));
+    }
+
+    @GetMapping("/{id}")
+    public ApiResponse<SessionSummary> summary(@PathVariable String id, HttpServletRequest request) {
+        return ApiResponse.ok(SessionSummary.of(sessionService.requireOwned(parseId(id),
+                CurrentUser.require().userId())), TraceId.fromRequest(request));
+    }
+
+    public record PinRequest(Boolean pinned) {}
+
+    @PatchMapping("/{id}/pin")
+    public ApiResponse<SessionSummary> pin(@PathVariable String id, @RequestBody PinRequest body,
+                                          HttpServletRequest request) {
+        return ApiResponse.ok(sessionService.pin(parseId(id), CurrentUser.require().userId(), body.pinned()),
+                TraceId.fromRequest(request));
     }
 
     @GetMapping("/{id}/memory")
