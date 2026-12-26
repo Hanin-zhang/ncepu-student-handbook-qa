@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useSessionWindow } from '@/composables/useSessionWindow'
+import { commonQuestions, relatedQuestions } from '@/components/chat/questions'
 import { useDailyQuota } from '@/composables/useDailyQuota'
 import { useRouter } from 'vue-router'
 import SessionSidebar from '@/components/chat/SessionSidebar.vue'
@@ -7,14 +9,14 @@ import MessageItem, { type UiMessage } from '@/components/chat/MessageItem.vue'
 import ModelPicker from '@/components/chat/ModelPicker.vue'
 import UserMenu from '@/components/UserMenu.vue'
 import {
-  createSession, deleteSession, getSessionMemory, listMessages, listSessions, renameSession,
+  createSession, deleteSession, getSessionMemory, listMessages, renameSession,
   updateSessionMemory, updateSessionModel
 } from '@/api/chatApi'
 import { streamChat, type SseEvent } from '@/api/chat'
 import { ApiError, newTraceId } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useModelStore } from '@/stores/models'
-import { ErrorCode, type MessageItem as ApiMessage, type SessionItem } from '@/api/types'
+import { ErrorCode, type MessageItem as ApiMessage } from '@/api/types'
 
 const auth = useAuthStore()
 const models = useModelStore()
@@ -23,9 +25,9 @@ const router = useRouter()
 const MAX_LEN = 500
 const { quota, exhausted, resetLabel, refreshQuota, applyQuota } = useDailyQuota()
 
-const sessions = ref<SessionItem[]>([])
-const sessionsLoading = ref(false)
 const activeId = ref<string | null>(null)
+const { sessions, loading: sessionsLoading, cursor, failed: loadFailed, load, remove, changed,
+  upsert, togglePin, syncTitle, reconcile } = useSessionWindow(activeId, startNewChat)
 /** 尚未创建会话时用户选中的模型；只作用于之后新建的会话，不触发建会话。 */
 const pendingModel = ref<string | null>(null)
 const messages = ref<UiMessage[]>([])
@@ -99,17 +101,28 @@ async function scrollToBottom() {
   if (listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
 }
 
-async function loadSessions() {
-  sessionsLoading.value = true
+async function onPin(id: string) {
   try {
-    const page = await listSessions(1, 50)
-    sessions.value = page.items
-    if (!activeId.value && page.items.length) await selectSession(page.items[0].sessionId)
+    await togglePin(id)
   } catch (e) {
-    banner.value = e instanceof ApiError ? e.message : '会话列表加载失败'
-  } finally {
-    sessionsLoading.value = false
+    banner.value = e instanceof ApiError ? e.message : '置顶状态保存失败'
   }
+}
+
+const suggestions = computed(() => {
+  const last = messages.value[messages.value.length - 1]
+  if (streaming.value || last?.role !== 'ASSISTANT' || last.status !== 'OK' ||
+    !last.content.trim() || (last.raw?.length ?? 0) > last.content.length) return []
+  return relatedQuestions(messages.value.filter(m => m.role === 'USER').map(m => m.content))
+})
+
+function ask(text: string) {
+  if (draft.value.trim() && draft.value.trim() !== text) {
+    showNotice('请先发送或清空输入框中的草稿')
+    return
+  }
+  draft.value = text
+  void send()
 }
 
 async function selectSession(id: string) {
@@ -147,12 +160,16 @@ async function toggleMemory() {
   memorySaving.value = true
   banner.value = null
   try {
-    const result = id
-      ? await updateSessionMemory(id, enabled)
-      : await createSession(undefined, currentModel.value, enabled)
-    activeId.value = result.sessionId
-    memoryEnabled.value = result.memoryEnabled
-    if (!id) await loadSessions()
+    if (id) {
+      const result = await updateSessionMemory(id, enabled)
+      memoryEnabled.value = result.memoryEnabled
+      if (activeSession.value) activeSession.value.memoryEnabled = result.memoryEnabled
+    } else {
+      const created = await createSession(undefined, currentModel.value, enabled)
+      activeId.value = created.sessionId
+      memoryEnabled.value = created.memoryEnabled
+      upsert(created.session)
+    }
   } catch (e) {
     memoryEnabled.value = previous
     banner.value = e instanceof ApiError ? e.message : '长期记忆保存失败，请重试'
@@ -164,6 +181,8 @@ async function toggleMemory() {
 /** R-26：手动改标题；本地先更新，失败再回滚。 */
 async function onRenameSession(id: string, title: string) {
   const target = sessions.value.find((s) => s.sessionId === id)
+  changed()
+  const originalSource = target?.titleSource
   const previous = target?.title
   if (target) {
     target.title = title
@@ -173,7 +192,10 @@ async function onRenameSession(id: string, title: string) {
     const resp = await renameSession(id, title)
     if (target) target.title = resp.title
   } catch (e) {
-    if (target && previous !== undefined) target.title = previous
+    if (target && previous !== undefined) {
+      target.title = previous
+      target.titleSource = originalSource ?? null
+    }
     banner.value = e instanceof ApiError ? e.message : '重命名失败'
   }
 }
@@ -254,6 +276,7 @@ function buildInk() {
 
 function openDrawer() {
   drawerOpen.value = true
+  reconcile()
 }
 function closeDrawer() {
   drawerOpen.value = false
@@ -288,6 +311,7 @@ function showNotice(text: string) {
  */
 async function onModelSelect(id: string) {
   if (conversationBusy.value) return
+  changed()
   const session = activeSession.value
   if (!session) {
     pendingModel.value = id
@@ -315,7 +339,7 @@ async function onRemoveSession(id: string) {
     if (activeId.value === id) {
       startNewChat()
     }
-    await loadSessions()
+    remove(id)
   } catch (e) {
     banner.value = e instanceof ApiError ? e.message : '删除会话失败'
   }
@@ -379,6 +403,7 @@ async function send() {
       const created = await createSession(null, currentModel.value)
       sessionId = created.sessionId
       activeId.value = sessionId
+      upsert(created.session)
       memoryEnabled.value = created.memoryEnabled
     }
   } catch (e) {
@@ -408,14 +433,21 @@ async function send() {
   }, 1000)
   await scrollToBottom()
 
+  let started = false
+  let failed = false
   controller = new AbortController()
   try {
     await streamChat(sessionId, question, newTraceId(), controller.signal, {
       onEvent: (ev) => {
         if (ev.event === 'started') {
           if (draft.value === originalDraft) draft.value = ''
-          void refreshQuota()
+          started = true
+          if (ev.data.quota) applyQuota(ev.data.quota)
+          else void refreshQuota()
+          const current = activeSession.value
+          if (current) upsert({ ...current, updatedAt: new Date().toISOString() })
         }
+        if (ev.event === 'error') failed = true
         handleEvent(ev, live)
       },
       onPrepareError: (err, snapshot) => {
@@ -432,6 +464,7 @@ async function send() {
       }
     })
   } catch (e) {
+    failed = true
     if (controller.signal.aborted) {
       live.status = 'ABORTED'
     } else {
@@ -442,8 +475,8 @@ async function send() {
     streaming.value = false
     window.clearInterval(thinkingTimer)
     controller = null
-    void refreshQuota()
-    await loadSessions()
+    if (failed) void refreshQuota()
+    if (started) syncTitle(sessionId, question)
     await scrollToBottom()
   }
 }
@@ -465,7 +498,10 @@ watch(draft, () => {
 
 onMounted(async () => {
   await models.ensure()
-  await loadSessions()
+  const initial = selectionRevision
+  await load()
+  if (initial === selectionRevision && !activeId.value && sessions.value.length)
+    await selectSession(sessions.value[0].sessionId)
 })
 </script>
 
@@ -494,6 +530,10 @@ onMounted(async () => {
         :sessions="sessions"
         :active-id="activeId"
         :loading="sessionsLoading"
+        :has-more="!!cursor"
+        :failed="loadFailed"
+        @more="load(!!cursor)"
+        @pin="onPin"
         :collapsed="sideCollapsed"
         @select="onSelectSession"
         @create="onNewChat"
@@ -556,6 +596,11 @@ onMounted(async () => {
             <img src="/title-calligraphy.png" width="1355" height="194" alt="你好，我是学生手册助手" />
           </h2>
           <RouterLink to="/handbook" target="_blank" rel="noopener" class="browse">浏览手册速查 ↗</RouterLink>
+          <div v-if="!conversationLoading" class="questions" aria-label="常见问题">
+            <button v-for="q in commonQuestions" :key="q" :disabled="exhausted || conversationBusy" @click="ask(q)">
+              {{ q }} <span aria-hidden="true">↗</span>
+            </button>
+          </div>
         </div>
         <div class="thread" data-reveal>
           <MessageItem
@@ -565,6 +610,12 @@ onMounted(async () => {
             :thinking-seconds="thinkingSeconds"
             :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
           />
+          <div v-if="suggestions.length" class="questions follow-ups">
+            <p>你可能还想问</p>
+            <button v-for="q in suggestions" :key="q" :disabled="exhausted || conversationBusy" @click="ask(q)">
+              {{ q }} <span aria-hidden="true">↗</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -853,6 +904,38 @@ onMounted(async () => {
 .welcome-title img { display: block; width: 100%; height: auto; }
 .browse { padding: var(--s-2); color: var(--moss); }
 .browse:hover { text-decoration: underline; }
+.questions { width: min(100%, 360px); }
+.questions button {
+  width: 100%;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  font-size: 14px;
+  color: var(--ink-2);
+  padding: 7px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  border-top: 1px solid color-mix(in srgb, var(--moss) 14%, transparent);
+  transition: background .18s, color .18s;
+}
+.questions button span { color: var(--moss); opacity: .68; }
+.questions button:hover:not(:disabled), .questions button:focus-visible {
+  background: color-mix(in srgb, var(--moss) 6%, transparent);
+  color: var(--moss);
+}
+.questions button:disabled { opacity: .55; }
+.follow-ups { margin: 16px 0 12px; }
+.follow-ups p { font-size: 13px; color: var(--moss); margin: 0 0 8px 12px; }
+@media (max-height: 700px) {
+  .welcome { gap: 6px; }
+  .welcome-logo { width: 70px; }
+  .welcome-title { width: min(94%, 350px); }
+  .questions button { min-height: 36px; padding-block: 5px; }
+}
 
 /* 输入区 */
 .composer-wrap { flex: 0 0 auto; padding: var(--s-2) var(--s-6) var(--s-6); }
@@ -993,6 +1076,26 @@ onMounted(async () => {
   .composer-left { flex: 1 1 auto; }
   .composer-right { flex: 0 0 auto; }
   .composer .icon-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
+
+@media (max-height: 620px) {
+  .messages:has(.welcome) { padding-block: 4px; }
+  .welcome { gap: 3px; }
+  .welcome-logo { width: 58px; }
+  .browse { padding: 3px 8px; }
+}
+
+@media (max-height: 520px) and (min-width: 560px) {
+  .welcome:has(.questions) {
+    display: grid;
+    grid-template-columns: minmax(0, 320px) minmax(0, 310px);
+    grid-template-rows: auto auto auto;
+    align-content: center;
+    justify-items: center;
+    column-gap: 4vw;
+  }
+  .welcome .questions { grid-column: 2; grid-row: 1 / 4; }
+  .welcome .questions button { min-height: 31px; padding-block: 3px; }
 }
 
 @media (max-height: 520px) {

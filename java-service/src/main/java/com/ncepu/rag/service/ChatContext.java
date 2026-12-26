@@ -22,7 +22,12 @@ public record ChatContext(
         String modelId,
         ChatRequest grpcRequest,
         long startedNanos,
-        ReplayData replay) {
+        ReplayData replay,
+        com.ncepu.rag.dto.DailyQuotaView quota) {
+    public ChatContext(long userId, long sessionId, long assistantMessageId, String traceId, String question,
+                       String modelId, ChatRequest grpcRequest, long startedNanos, ReplayData replay) {
+        this(userId, sessionId, assistantMessageId, traceId, question, modelId, grpcRequest, startedNanos, replay, null);
+    }
 
     public boolean isReplay() {
         return replay != null;

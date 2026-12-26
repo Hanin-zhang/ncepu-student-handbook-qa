@@ -18,8 +18,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 
 /** 登录、用户身份加载与 JWT 签发（FR-01）。 */
@@ -32,9 +30,12 @@ public class AuthService {
     private final AppProperties properties;
     private final AuditService auditService;
 
+    private final LoginActivity activity;
+
     public AuthService(SysUserMapper userMapper, SysUserRoleMapper userRoleMapper,
                        PasswordEncoder passwordEncoder, JwtService jwtService,
-                       AppProperties properties, AuditService auditService) {
+                       AppProperties properties, AuditService auditService, LoginActivity activity) {
+        this.activity = activity;
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.passwordEncoder = passwordEncoder;
@@ -43,7 +44,6 @@ public class AuthService {
         this.auditService = auditService;
     }
 
-    @Transactional
     public LoginResp login(LoginReq request) {
         SysUser user = findByUsername(request.username());
         if (user == null || user.getStatus() == null || user.getStatus() != 1
@@ -53,6 +53,13 @@ public class AuthService {
             throw new AuthException(ErrorCodes.UNAUTHORIZED, "用户名或密码错误或账号不可用");
         }
 
+        // BCrypt 不持有数据库连接。签发前复核校验期间可能变化的状态和密码版本。
+        SysUser current = userMapper.selectById(user.getId());
+        if (current == null || !Integer.valueOf(1).equals(current.getStatus())
+                || !user.getPasswordHash().equals(current.getPasswordHash())) {
+            throw new AuthException(ErrorCodes.UNAUTHORIZED, "用户名或密码错误或账号不可用");
+        }
+        user = current;
         List<String> roles = userRoleMapper.selectRoleCodesByUserId(user.getId());
         if (roles == null || roles.isEmpty()) {
             throw new AuthException(ErrorCodes.FORBIDDEN, "账号尚未分配角色，请联系管理员");
@@ -60,11 +67,7 @@ public class AuthService {
 
         AuthUser principal = new AuthUser(user.getId(), user.getUsername(), user.getDisplayName(), roles);
         String token = jwtService.issue(principal);
-        userMapper.update(null, new LambdaUpdateWrapper<SysUser>()
-                .eq(SysUser::getId, user.getId())
-                .set(SysUser::getLastLoginAt, LocalDateTime.now(ZoneOffset.UTC)));
-
-        // 登录成功留痕：此时事务内的写库已全部完成，审计失败也不影响返回（AuditService 内部吞异常）。
+        activity.record(user.getId());
         auditService.loginSuccess(principal, null);
 
         return new LoginResp(token, properties.jwt().expireSeconds(), roles, user.getDisplayName());

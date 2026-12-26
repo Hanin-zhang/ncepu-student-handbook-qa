@@ -257,7 +257,9 @@ class OpenAICompatibleProvider(LLMProvider):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.spec = spec
-        self._transport = transport
+        self._client = httpx.AsyncClient(transport=transport, limits=httpx.Limits(
+            max_connections=100, max_keepalive_connections=20, keepalive_expiry=30.0
+        ))
 
     @property
     def _url(self) -> str:
@@ -294,49 +296,46 @@ class OpenAICompatibleProvider(LLMProvider):
 
         try:
             async with asyncio.timeout(self.spec.timeout_total):
-                async with httpx.AsyncClient(
-                    timeout=timeout, transport=self._transport
-                ) as client:
-                    async with client.stream(
-                        "POST", self._url, json=self._payload(messages, **opts), headers=self._headers()
-                    ) as response:
-                        if response.status_code >= 400:
-                            body = (await response.aread()).decode("utf-8", "replace")
-                            raise _map_status(response.status_code, body)
+                async with self._client.stream(
+                    "POST", self._url, timeout=timeout, json=self._payload(messages, **opts), headers=self._headers()
+                ) as response:
+                    if response.status_code >= 400:
+                        body = (await response.aread()).decode("utf-8", "replace")
+                        raise _map_status(response.status_code, body)
 
-                        async for line in response.aiter_lines():
-                            if not line or line.startswith(":"):
-                                continue
-                            if not line.startswith("data:"):
-                                continue
-                            data = line[5:].strip()
-                            if data == "[DONE]":
-                                break
-                            try:
-                                event = json.loads(data)
-                            except json.JSONDecodeError:
-                                logger.warning("忽略无法解析的 SSE 行: %s", data[:120])
-                                continue
-                            choices = event.get("choices") or []
-                            if not choices:
-                                continue
-                            delta = choices[0].get("delta") or {}
-                            content = delta.get("content")
-                            if not content:
-                                # reasoning_content / role 等字段一律不作为正文
-                                if not seen_content and loop.time() > first_content_deadline:
-                                    raise LLMTimeoutError("等待首个正文 token 超时")
-                                continue
-                            if not seen_content:
-                                seen_content = True
-                            yield str(content)
+                    async for line in response.aiter_lines():
+                        if not line or line.startswith(":"):
+                            continue
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            event = json.loads(data)
+                        except json.JSONDecodeError:
+                            logger.warning("忽略无法解析的 SSE 行: %s", data[:120])
+                            continue
+                        choices = event.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        content = delta.get("content")
+                        if not content:
+                            # reasoning_content / role 等字段一律不作为正文
+                            if not seen_content and loop.time() > first_content_deadline:
+                                raise LLMTimeoutError("等待首个正文 token 超时")
+                            continue
+                        if not seen_content:
+                            seen_content = True
+                        yield str(content)
 
-                if not seen_content:
-                    # 典型场景：reasoning 模型把 max_tokens 全用在 reasoning_content 上。
-                    # 这种情况不能当成“答案为空”静默返回，否则前端会看到空答案。
-                    raise LLMUnavailableError(
-                        "模型流结束但未返回正文（reasoning 可能占满了 max_tokens）"
-                    )
+            if not seen_content:
+                # 典型场景：reasoning 模型把 max_tokens 全用在 reasoning_content 上。
+                # 这种情况不能当成“答案为空”静默返回，否则前端会看到空答案。
+                raise LLMUnavailableError(
+                    "模型流结束但未返回正文（reasoning 可能占满了 max_tokens）"
+                )
         except TimeoutError as exc:
             raise LLMTimeoutError("LLM 总耗时超时") from exc
         except httpx.TimeoutException as exc:
@@ -359,11 +358,13 @@ class OpenAICompatibleProvider(LLMProvider):
         }
         payload.update(dict(self.spec.extra_body))
         try:
-            async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
-                response = await client.post(self._url, json=payload, headers=self._headers())
-                return response.status_code < 400
+            response = await self._client.post(self._url, json=payload, headers=self._headers(), timeout=timeout)
+            return response.status_code < 400
         except (httpx.HTTPError, TimeoutError):
             return False
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
 
 class MockLLMProvider(LLMProvider):

@@ -38,7 +38,7 @@ class ProfileServiceTest {
         roleMapper = mock(SysUserRoleMapper.class);
         service = new AuthService(userMapper, roleMapper,
                 mock(PasswordEncoder.class), mock(JwtService.class),
-                mock(AppProperties.class), mock(AuditService.class));
+                mock(AppProperties.class), mock(AuditService.class), mock(LoginActivity.class));
         when(roleMapper.selectRoleCodesByUserId(1L)).thenReturn(List.of("STUDENT"));
     }
 

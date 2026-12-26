@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     hmac_key_id: str = Field(..., pattern=r"^[A-Za-z0-9._-]{1,64}$")
     hmac_secret: str = Field(..., pattern=r"\S", repr=False)
     hmac_clock_skew_seconds: int = Field(default=60, ge=1, le=600)
-    nonce_cache_max: int = Field(default=20000, ge=1)
+    nonce_cache_max: int = Field(default=120000, ge=1)
 
     # ---- Qdrant ----
     qdrant_url: str = Field(...)          # 必填

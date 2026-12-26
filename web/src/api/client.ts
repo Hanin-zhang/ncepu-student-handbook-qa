@@ -31,10 +31,15 @@ export class ApiError extends Error {
   }
 }
 
-type UnauthorizedHandler = () => void
+type UnauthorizedHandler = (message: string) => void
 let onUnauthorized: UnauthorizedHandler = () => {}
 export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
   onUnauthorized = fn
+}
+
+// 迟到的旧凭证响应不能注销刚刚登录的新账号。
+export function unauthorized(token: string | null, message: string) {
+  if (token && token === getToken()) onUnauthorized(message)
 }
 
 export function newTraceId(): string {
@@ -72,11 +77,12 @@ export function authHeaders(extra?: Record<string, string>): Record<string, stri
 /**
  * 统一请求：
  * - 解析 `{code,data,message,traceId}`；非 0 抛 ApiError
- * - 401 自动走未授权处理（跳令牌页）
+ * - 已登录凭证失效时清理状态，登录接口保留自身的错误提示
  * - 413 可能来自网关或应用，不能据此判断单个文件的大小
  */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', query, body, headers, formData } = options
+  const token = getToken()
   const init: RequestInit = {
     method,
     headers: authHeaders({
@@ -106,7 +112,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (payload && payload.code !== ErrorCode.OK) {
     const retryAfter = resp.headers.get('Retry-After')
-    if (payload.code === ErrorCode.UNAUTHORIZED) onUnauthorized()
+    if (payload.code === ErrorCode.UNAUTHORIZED && !path.endsWith('/login')) unauthorized(token, payload.message)
     throw new ApiError(
       payload.code,
       resp.status,
@@ -122,6 +128,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
 /** 204 等无响应体的请求。 */
 export async function requestVoid(path: string, options: RequestOptions = {}): Promise<void> {
+  const token = getToken()
   const resp = await fetch(buildUrl(path, options.query), {
     method: options.method ?? 'GET',
     headers: authHeaders({ 'Content-Type': 'application/json', ...options.headers })
@@ -134,7 +141,7 @@ export async function requestVoid(path: string, options: RequestOptions = {}): P
     /* 无 body */
   }
   if (payload && payload.code !== ErrorCode.OK) {
-    if (payload.code === ErrorCode.UNAUTHORIZED) onUnauthorized()
+    if (payload.code === ErrorCode.UNAUTHORIZED) unauthorized(token, payload.message)
     throw new ApiError(payload.code, resp.status, payload.message, payload.traceId)
   }
   if (!resp.ok) throw new ApiError(0, resp.status, `请求失败（HTTP ${resp.status}）`, '')

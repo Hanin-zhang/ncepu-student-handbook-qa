@@ -44,11 +44,15 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       /* 登出失败不影响本地清理 */
     }
+    clearLogin()
+  }
+
+  function clearLogin() {
     token.value = null
     user.value = null
     loaded.value = false
     setToken(null)
   }
 
-  return { token, user, loaded, isAuthed, isAdmin, fetchMe, loginWithPassword, loginWithEmail, logout }
+  return { token, user, loaded, isAuthed, isAdmin, fetchMe, loginWithPassword, loginWithEmail, logout, clearLogin }
 })

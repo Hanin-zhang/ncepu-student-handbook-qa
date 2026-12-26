@@ -71,7 +71,8 @@ export interface SessionItem {
   title: string
   modelId: string | null
   updatedAt: string
-  messageCount: number
+  messageCount?: number
+  pinnedAt?: string | null
   titleSource: 'AUTO' | 'USER' | null
   memoryEnabled: boolean
 }

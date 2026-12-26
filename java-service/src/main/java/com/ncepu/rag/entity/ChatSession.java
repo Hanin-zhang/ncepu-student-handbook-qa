@@ -31,6 +31,10 @@ public class ChatSession {
     private Integer deleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private LocalDateTime pinnedAt;
+
+    public LocalDateTime getPinnedAt() { return pinnedAt; }
+    public void setPinnedAt(LocalDateTime pinnedAt) { this.pinnedAt = pinnedAt; }
 
     public Long getId() {
         return id;

@@ -122,7 +122,7 @@ public class SseStreamBridge {
 
         sender.send("started", new ChatSseEvents.Started(
                 String.valueOf(ctx.assistantMessageId()), ctx.traceId(),
-                String.valueOf(ctx.sessionId())));
+                String.valueOf(ctx.sessionId()), ctx.quota()));
 
         ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(() -> {
             if (closed.get() || finished.get()) {
@@ -303,7 +303,7 @@ public class SseStreamBridge {
             ReplayData data = ctx.replay();
             sender.send("started", new ChatSseEvents.Started(
                     String.valueOf(ctx.assistantMessageId()), ctx.traceId(),
-                    String.valueOf(ctx.sessionId())));
+                    String.valueOf(ctx.sessionId()), ctx.quota()));
 
             if (data.status() == ChatMessageStatus.OK) {
                 if (!data.content().isEmpty()) {

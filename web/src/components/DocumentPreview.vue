@@ -89,7 +89,8 @@ onMounted(async () => {
     const bytes = await file.arrayBuffer()
     if (controller.signal.aborted) return
     lib.GlobalWorkerOptions.workerSrc = worker.default
-    loadTask = lib.getDocument({ data: bytes, isEvalSupported: false })
+    const options = { data: bytes, isEvalSupported: false }
+    loadTask = lib.getDocument(options)
     pdf = await loadTask.promise
     await nextTick()
     await showPage(1)

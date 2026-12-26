@@ -12,7 +12,7 @@ import java.util.List;
 public final class ChatSseEvents {
 
     /** 首帧：让浏览器在第一帧就拿到 messageId，用于流结束后对账。 */
-    public record Started(String messageId, String traceId, String sessionId) {
+    public record Started(String messageId, String traceId, String sessionId, DailyQuotaView quota) {
     }
 
     /** 正文增量。{@code seq} 来自 Python 的 ChatChunk.seq，从 1 递增。 */

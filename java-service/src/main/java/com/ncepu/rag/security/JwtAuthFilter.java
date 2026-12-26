@@ -37,6 +37,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 var authentication = new UsernamePasswordAuthenticationToken(user, null, authorities);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (JwtException | IllegalArgumentException ex) {
+                if (ex instanceof JwtService.SessionEnded)
+                    request.setAttribute("loginEnded", ex.getMessage());
                 SecurityContextHolder.clearContext();
                 // 不在这里直接写响应：由 SecurityFilterChain 的统一 401 出口处理。
             }
