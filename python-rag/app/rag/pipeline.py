@@ -30,6 +30,7 @@ from app.grpc_gen_loader import pb2
 from app.models.llm_provider import LLMError
 from app.rag.banned_words import BannedWordMatcher, from_proto_words
 from app.rag.context import QueryContext, resolve_question, timing_evidence
+from app.rag.evidence import direct_article, exam_evidence, organize, sensitive, supported
 from app.rag.generator import (
     AnswerContent,
     AnswerRefusal,
@@ -270,7 +271,7 @@ async def run_chat(
 
     fixed_text = skill.system_prompt + search_question
     kept = select_chunks_within_budget(
-        chunks,
+        organize(search_question, chunks),
         budget_tokens=settings.prompt_budget_tokens,
         fixed_text=fixed_text,
     )
@@ -293,7 +294,8 @@ async def run_chat(
             except Exception as exc:
                 logger.warning("长期记忆检索失败 trace_id=%s type=%s", trace_id, type(exc).__name__)
 
-    evidence = timing_evidence(query, kept)
+    evidence = (direct_article(search_question, kept) or exam_evidence(search_question, kept)
+                or timing_evidence(query, kept))
     if evidence:
         citations = build_citations(range(1, len(evidence) + 1), evidence,
                                     snippet_length=settings.citation_snippet_length)
@@ -307,7 +309,8 @@ async def run_chat(
 
     # Keep streaming for ordinary answers. A follow-up without direct evidence or an
     # explicit layout preference needs the final citations before the text can be shown.
-    buffer_answer = follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
+    verify = sensitive(search_question, kept)
+    buffer_answer = verify or follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
     messages = build_messages(skill, search_question, kept, memory_context=memory_context)
 
     stream = AnswerStream(
@@ -352,7 +355,8 @@ async def run_chat(
                 return
             elif isinstance(event, AnswerResult):
                 if buffer_answer:
-                    if follow_up and not event.citations:
+                    if (follow_up and not event.citations) or (verify and not supported(
+                            search_question, event.content, event.citations, kept)):
                         for reply in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
                             yield reply
                         return

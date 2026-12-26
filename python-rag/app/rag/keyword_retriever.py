@@ -32,6 +32,10 @@ def has_article(text: str) -> bool:
     return bool(_ARTICLE.search(unicodedata.normalize("NFKC", text)))
 
 
+def article_numbers(text: str) -> set[str]:
+    return {_article(m).strip() for m in _ARTICLE.finditer(unicodedata.normalize("NFKC", text))}
+
+
 class KeywordRetriever:
     def __init__(self, payloads, settings):
         # 在重建线程加载。可选依赖故障不会阻塞已有向量链路。
