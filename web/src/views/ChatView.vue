@@ -551,11 +551,10 @@ onMounted(async () => {
 
       <div ref="listRef" class="messages">
         <div v-if="!messages.length" class="welcome">
-          <div class="scene">
-            <h2>你好，华电同学</h2>
-            <p>想了解手册里的哪项规定？</p>
-          </div>
-          <p>可以问我转专业、学籍、奖助学金、住宿等问题，答案会附带手册出处。</p>
+          <img class="welcome-logo" src="/logo-mark.png" width="460" height="460" alt="" />
+          <h2 class="welcome-title">
+            <img src="/title-calligraphy.png" width="1355" height="194" alt="你好，我是学生手册助手" />
+          </h2>
           <RouterLink to="/handbook" target="_blank" rel="noopener" class="browse">浏览手册速查 ↗</RouterLink>
         </div>
         <div class="thread" data-reveal>
@@ -836,17 +835,23 @@ onMounted(async () => {
 .messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-6) var(--s-6) var(--s-4); }
 .thread { width: 100%; max-width: 760px; margin: 0 auto; }
 
-.welcome { max-width: 760px; margin: min(9vh, 82px) auto 0; }
-.scene {
-  border-radius: 20px;
-  padding: clamp(30px, 5vw, 72px) 5%;
-  background: linear-gradient(90deg, #fdf7ea 0%, #fdf7eadd 31%, transparent 64%),
-    url('/campus.webp') right center / cover;
+.welcome {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2vh, 20px);
 }
-.scene h2 { font: bold clamp(22px, 3vw, 35px) var(--font-display); color: var(--moss); margin: 0; }
-.welcome p { margin: 12px 0 0; color: var(--ink-2); }
-.welcome > p { text-align: center; }
-.browse { display: block; text-align: center; margin-top: 16px; color: var(--moss); }
+.welcome-logo {
+  width: clamp(84px, min(32vw, 19vh), 164px);
+  height: auto;
+  /* 图标右侧留白较宽，按图案中心对齐题字。 */
+  transform: translateX(6%);
+}
+.welcome-title { width: min(94%, 520px); margin: 0; }
+.welcome-title img { display: block; width: 100%; height: auto; }
+.browse { padding: var(--s-2); color: var(--moss); }
 .browse:hover { text-decoration: underline; }
 
 /* 输入区 */
@@ -980,9 +985,6 @@ onMounted(async () => {
   .banner,
   .notice { margin: 0 var(--s-4); }
   .messages { padding: var(--s-4) var(--s-4) var(--s-2); }
-  .welcome { margin-top: 2vh; }
-  .scene { background-image: linear-gradient(90deg, #fdf7ea 0%, #fdf7eacc 42%, transparent 75%), url('/campus.webp'); background-size: 100% 100%, cover; padding: 28px 14px; }
-  .scene p { font-size: 12px; margin-top: 6px; }
   .composer-wrap { padding: var(--s-2) var(--s-3) 0; padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
   .composer { padding: var(--s-2); }
   .composer .composer-input { font-size: var(--fs-16); }
@@ -991,6 +993,14 @@ onMounted(async () => {
   .composer-left { flex: 1 1 auto; }
   .composer-right { flex: 0 0 auto; }
   .composer .icon-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
+
+@media (max-height: 520px) {
+  .messages:has(.welcome) { padding-block: 4px; }
+  .welcome { gap: 2px; }
+  .welcome-logo { width: clamp(36px, 13vh, 64px); }
+  .welcome-title { width: min(90%, 74vh, 320px); }
+  .browse { padding: 3px 8px; font-size: var(--fs-14); }
 }
 
 @media (prefers-reduced-motion: reduce) {
