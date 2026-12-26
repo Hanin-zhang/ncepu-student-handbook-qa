@@ -86,6 +86,7 @@ const canSend = computed(() => !exhausted.value && !conversationBusy.value
 function toUi(m: ApiMessage): UiMessage {
   return {
     id: m.messageId,
+    feedback: m.feedback,
     role: m.role,
     content: m.content ?? '',
     status: m.status,
@@ -608,8 +609,10 @@ onMounted(async () => {
             v-for="m in messages"
             :key="m.id"
             :message="m"
+            @feedback="m.feedback = $event"
             :thinking-seconds="thinkingSeconds"
-            :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING')"
+            :typing="m.role === 'ASSISTANT' && ((m.raw?.length ?? 0) > m.content.length || m.status === 'STREAMING'
+              || (streaming && m === messages.at(-1) && m.status === 'OK'))"
           />
           <div v-if="suggestions.length" class="questions follow-ups">
             <p>你可能还想问</p>

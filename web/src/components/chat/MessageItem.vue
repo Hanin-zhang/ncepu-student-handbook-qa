@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import CitationList from './CitationList.vue'
+import AnswerFeedback from './AnswerFeedback.vue'
+import type { FeedbackState } from '@/api/feedback'
 import { renderMarkdown } from '@/utils/markdown'
 import type { Citation } from '@/api/types'
 
 export interface UiMessage {
   id: string
+  feedback?: FeedbackState | null
   /** SSE 原文累积；界面显示 content，打字机从 raw 逐步搬到 content */
   raw?: string
   role: 'USER' | 'ASSISTANT'
@@ -20,6 +23,7 @@ export interface UiMessage {
 }
 
 const props = defineProps<{ message: UiMessage; thinkingSeconds?: number; typing?: boolean }>()
+defineEmits<{ feedback: [value: FeedbackState] }>()
 
 const html = computed(() => renderMarkdown(props.message.content))
 const isStreaming = computed(() => props.typing === true)
@@ -71,6 +75,10 @@ const REFUSAL_LABEL: Record<string, string> = {
       <CitationList v-if="message.role === 'ASSISTANT' && message.status === 'OK'" :citations="message.citations" />
 
       <div v-if="message.role === 'ASSISTANT' && message.latencyMs" class="muted meta">耗时 {{ message.latencyMs }} ms</div>
+      <AnswerFeedback
+        v-if="message.role === 'ASSISTANT' && message.status === 'OK' && !isStreaming && message.content.trim()"
+        :id="message.id" :feedback="message.feedback" @saved="$emit('feedback', $event)"
+      />
     </div>
 
     <div v-if="message.role === 'USER'" class="avatar me" aria-hidden="true">我</div>
@@ -106,7 +114,7 @@ const REFUSAL_LABEL: Record<string, string> = {
 .avatar.me { color: #fff; background: var(--moss); border: 0; border-radius: 50%; }
 
 .bubble { min-width: 0; max-width: min(720px, 100%); }
-.msg.theirs .bubble { max-width: 100%; padding-top: 2px; }
+.msg.theirs .bubble { max-width: 100%; flex: 1; padding-top: 2px; }
 .msg.mine .bubble {
   max-width: min(560px, 100%);
   padding: 11px 18px;

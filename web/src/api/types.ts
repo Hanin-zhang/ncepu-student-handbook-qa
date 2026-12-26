@@ -107,6 +107,7 @@ export interface Citation {
 }
 
 export interface MessageItem {
+  feedback?: import('./feedback').FeedbackState | null
   messageId: string
   role: 'USER' | 'ASSISTANT'
   content: string
