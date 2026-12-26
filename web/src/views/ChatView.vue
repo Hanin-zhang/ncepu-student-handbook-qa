@@ -595,6 +595,7 @@ onMounted(async () => {
           <h2 class="welcome-title">
             <img src="/title-calligraphy.png" width="1355" height="194" alt="你好，我是学生手册助手" />
           </h2>
+          <p class="welcome-note">可以咨询学生手册相关问题，小电随时为您服务~</p>
           <RouterLink to="/handbook" target="_blank" rel="noopener" class="browse">浏览手册速查 ↗</RouterLink>
           <div v-if="!conversationLoading" class="questions" aria-label="常见问题">
             <button v-for="q in commonQuestions" :key="q" :disabled="exhausted || conversationBusy" @click="ask(q)">
@@ -902,6 +903,14 @@ onMounted(async () => {
 }
 .welcome-title { width: min(94%, 520px); margin: 0; }
 .welcome-title img { display: block; width: 100%; height: auto; }
+.welcome-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
 .browse { padding: var(--s-2); color: var(--moss); }
 .browse:hover { text-decoration: underline; }
 .questions { width: min(100%, 360px); }
@@ -1081,7 +1090,8 @@ onMounted(async () => {
 @media (max-height: 620px) {
   .messages:has(.welcome) { padding-block: 4px; }
   .welcome { gap: 3px; }
-  .welcome-logo { width: 58px; }
+  .welcome-logo { width: 48px; }
+  .welcome-note { font-size: var(--fs-12); }
   .browse { padding: 3px 8px; }
 }
 
@@ -1089,12 +1099,12 @@ onMounted(async () => {
   .welcome:has(.questions) {
     display: grid;
     grid-template-columns: minmax(0, 320px) minmax(0, 310px);
-    grid-template-rows: auto auto auto;
+    grid-template-rows: repeat(4, auto);
     align-content: center;
     justify-items: center;
     column-gap: 4vw;
   }
-  .welcome .questions { grid-column: 2; grid-row: 1 / 4; }
+  .welcome .questions { grid-column: 2; grid-row: 1 / -1; }
   .welcome .questions button { min-height: 31px; padding-block: 3px; }
 }
 
