@@ -23,10 +23,11 @@ public record ChatContext(
         ChatRequest grpcRequest,
         long startedNanos,
         ReplayData replay,
-        com.ncepu.rag.dto.DailyQuotaView quota) {
+        com.ncepu.rag.dto.DailyQuotaView quota,
+        boolean reviewRequired) {
     public ChatContext(long userId, long sessionId, long assistantMessageId, String traceId, String question,
                        String modelId, ChatRequest grpcRequest, long startedNanos, ReplayData replay) {
-        this(userId, sessionId, assistantMessageId, traceId, question, modelId, grpcRequest, startedNanos, replay, null);
+        this(userId, sessionId, assistantMessageId, traceId, question, modelId, grpcRequest, startedNanos, replay, null, false);
     }
 
     public boolean isReplay() {

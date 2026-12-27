@@ -87,9 +87,19 @@ class PolicyParserTest {
     }
 
     @Test
+    void ordinaryHtmlNeedsNoTemplateLongParagraphsOrTitle() {
+        var simple = parser.parse("<body onload='trap()'><div>普通说明</div><iframe src='https://other.example'></iframe>"
+                + "<script>trap()</script><style>trap</style><img src='bad' onerror='trap()'></body>");
+        assertThat(simple.title()).isEmpty();
+        assertThat(simple.body()).isEqualTo("普通说明");
+        var multiple = parser.parse("<title>通告</title><nav>跳过</nav><main><article>甲</article><article>乙</article></main>");
+        assertThat(multiple.body()).isEqualTo("甲\n\n乙");
+    }
+
+    @Test
     void rejectsIndexesLoginPagesAttachmentShellsAndCorruptPages() {
         for (String html : new String[]{
-                "<title>动态列表</title><article>" + TEXT + "</article><article>" + TEXT + "</article>",
+                "<title>仅脚本</title><script>document.write('动态内容')</script><div id='app'></div>",
                 "<title>校内新闻</title><article><a href='/news'>" + TEXT + "</a></article>",
                 "<title>通知</title><article><div class='attachment'>" + TEXT + "</div></article>",
                 "<title>附件</title><article><ul>" + "<li></li>".repeat(100) + "</ul></article>",

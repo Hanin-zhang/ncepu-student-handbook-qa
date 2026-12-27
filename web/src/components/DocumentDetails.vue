@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ApiError, request } from '@/api/client'
+import ChunkText from './ChunkText.vue'
 import type { DocumentDetail } from '@/api/types'
 import { webSource } from '@/api/webPolicy'
 import { formatBytes } from '@/utils/format'
@@ -13,7 +14,7 @@ const detail = ref<DocumentDetail>()
 const officialUrl = ref('')
 const detailError = ref('')
 const expanded = ref<number | null>(null)
-const chunks = ref(new Map<number, { text?: string; error?: string }>())
+const opened = ref(new Set<number>())
 
 onMounted(async () => {
   dialog.value?.showModal()
@@ -27,20 +28,9 @@ onMounted(async () => {
   }
 })
 
-async function readChunk(index: number) {
-  chunks.value.set(index, {})
-  try {
-    const text = await request<string>(url + '/chunks/' + index)
-    if (!text) throw new Error()
-    chunks.value.set(index, { text })
-  } catch (e) {
-    chunks.value.set(index, { error: e instanceof ApiError ? e.message : '正文加载失败' })
-  }
-}
-
 function toggleChunk(index: number) {
   expanded.value = expanded.value === index ? null : index
-  if (expanded.value !== null && !chunks.value.has(index)) void readChunk(index)
+  opened.value.add(index)
 }
 </script>
 
@@ -62,7 +52,7 @@ function toggleChunk(index: number) {
           <div>
             <dt>来源</dt>
             <dd>{{ detail.source || '—' }}
-              <a v-if="officialUrl" :href="officialUrl" target="_blank" rel="noopener noreferrer">查看官网原文 ↗</a>
+              <a v-if="officialUrl" :href="officialUrl" target="_blank" rel="noopener noreferrer">查看网页原文 ↗</a>
             </dd>
           </div>
           <div><dt>状态</dt><dd>{{ labels[detail.status] || detail.status }}</dd></div>
@@ -90,14 +80,8 @@ function toggleChunk(index: number) {
                 {{ expanded === c.chunkIndex ? '收起' : '查看正文' }}
               </button>
             </div>
-            <div v-if="expanded === c.chunkIndex" class="chunk-text" aria-live="polite">
-              <div v-if="chunks.get(c.chunkIndex)?.error" role="alert">
-                {{ chunks.get(c.chunkIndex)?.error }}
-                <button @click="readChunk(c.chunkIndex)">重试</button>
-              </div>
-              <div v-else-if="chunks.get(c.chunkIndex)?.text">{{ chunks.get(c.chunkIndex)?.text }}</div>
-              <span v-else>正在读取正文…</span>
-            </div>
+            <ChunkText v-if="opened.has(c.chunkIndex)" v-show="expanded === c.chunkIndex"
+                       :doc-id="docId" :index="c.chunkIndex" />
           </article>
         </template>
       </template>
@@ -132,7 +116,6 @@ article { border-top: 1px solid var(--rule); }
 .chunk-meta { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .chunk-row .index, .chunk-row button { color: var(--moss); flex: none; }
 .chunk-row button { padding-inline: 6px; }
-.chunk-text { padding: 14px; margin-bottom: 14px; background: #edf3ec; border-radius: var(--r-2); line-height: 1.8; white-space: pre-wrap; }
 .active strong { color: var(--moss); }
 @media(max-width: 480px) {
   dl > div:nth-child(-n+2) { grid-column: 1 / -1; }

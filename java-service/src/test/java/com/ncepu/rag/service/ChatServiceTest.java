@@ -59,6 +59,7 @@ class ChatServiceTest {
     private AuditService auditService;
     private TitleService titleService;
     private ChatService service;
+    private ReviewService reviews;
 
     private final AuthUser user = new AuthUser(1L, "u1", "u1", List.of("STUDENT"));
 
@@ -70,12 +71,40 @@ class ChatServiceTest {
         bannedWordService = mock(BannedWordService.class);
         auditService = mock(AuditService.class);
         titleService = mock(TitleService.class);
+        reviews = mock(ReviewService.class);
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
-                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class));
+                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class), reviews);
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
+    }
+
+    @Test
+    void reviewModeIsFixedAtPreparationEvenIfDisabledDuringGeneration() {
+        when(reviews.required()).thenReturn(true);
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        stubInsertIds();
+        ChatContext ctx = service.prepare(user, new ChatReq("7", "转专业"), "manual");
+        when(reviews.required()).thenReturn(false);
+        service.finish(ctx, new ChatOutcome("未审核", List.of(), null, null));
+        verify(reviews).enqueue(eq(101L), eq("未审核"), eq(List.of()), org.mockito.ArgumentMatchers.anyInt());
+        verify(messageMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void partialManualDraftIsNotPersistedOnError() {
+        when(reviews.required()).thenReturn(true);
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        when(messageMapper.update(any(), any())).thenReturn(1);
+        stubInsertIds();
+        ChatContext ctx = service.prepare(user, new ChatReq("7", "转专业"), "interrupted");
+        var error = ErrorInfo.newBuilder().setCode("LLM_INTERRUPTED").build();
+        service.finish(ctx, new ChatOutcome("未审核", List.of(), null, error));
+        assertThat(captureUpdate().getParamNameValuePairs().values())
+                .contains("ERROR").doesNotContain("未审核");
     }
 
     @Test
@@ -84,7 +113,7 @@ class ChatServiceTest {
         when(sources.activeIds()).thenReturn(List.of("web-current"));
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
-                auditService, titleService, mock(DailyQuotaService.class), sources);
+                auditService, titleService, mock(DailyQuotaService.class), sources, mock(ReviewService.class));
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
         stubInsertIds();

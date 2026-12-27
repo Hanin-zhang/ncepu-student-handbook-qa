@@ -18,7 +18,7 @@ class PolicyFetcherTest {
     private static final String LINK = "https://" + DOMAIN + "/notice/index.htm";
 
     private PolicyFetcher fixture(Interceptor handler) {
-        return new PolicyFetcher(DOMAIN, new OkHttpClient.Builder().addInterceptor(handler));
+        return new PolicyFetcher(new OkHttpClient.Builder().addInterceptor(handler));
     }
 
     private Response.Builder reply(Interceptor.Chain chain, int code, String type, byte[] body) {
@@ -31,10 +31,23 @@ class PolicyFetcherTest {
         AtomicInteger sent = new AtomicInteger();
         var fetcher = fixture(chain -> {
             sent.incrementAndGet();
-            return reply(chain, 302, "text/html", new byte[0]).header("Location", "//outside.example/policy").build();
+            return reply(chain, 302, "text/html", new byte[0]).header("Location", "//127.0.0.1/policy").build();
         });
         assertThatThrownBy(() -> fetcher.fetch(LINK)).isInstanceOf(ChatException.class);
         assertThat(sent.get()).isOne();
+    }
+
+    @Test
+    void acceptsPublicCrossSiteRedirectsAndChecksContentInsteadOfPathSuffix() {
+        var fetcher = fixture(chain -> {
+            if (chain.request().url().host().equals("example.org"))
+                return reply(chain, 302, "text/html", new byte[0])
+                        .header("Location", "https://other.example/page.pdf?lang=zh").build();
+            return reply(chain, 200, "application/xhtml+xml", "<p>页面正文</p>".getBytes(java.nio.charset.StandardCharsets.UTF_8)).build();
+        });
+        var page = fetcher.fetch("http://example.org/?id=42");
+        assertThat(page.canonical()).isEqualTo("https://other.example/page.pdf?lang=zh");
+        assertThat(page.html()).contains("页面正文");
     }
 
     @Test

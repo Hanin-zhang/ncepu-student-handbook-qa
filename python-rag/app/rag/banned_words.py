@@ -1,11 +1,6 @@
 """违禁词流式匹配（P06 的 B 机制；词表来源在 P07）。
 
-为什么单独抽一个原语：
-
-* P07 的 ``Guard.check_answer`` 是**全量**检查，解决不了“边流边发现”；
-* P06 需要在 token 流中提前发现命中，立即停止生成；
-* 两边必须用**同一套归一化**（去空白、全角转半角、大小写折叠），否则会出现
-  “流式放过、全量拦截”或反过来的不一致。P07 直接复用本模块即可。
+问题全量检查与答案增量检查共享归一化和前缀树，跨片段保留尚未匹配完的词。
 
 匹配口径：
 
@@ -17,7 +12,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 
 
 @dataclass(frozen=True)
@@ -35,123 +31,98 @@ class BannedHit:
     match_type: str
 
 
+def _normalize_char(ch: str) -> str:
+    code = ord(ch)
+    if 0xFF01 <= code <= 0xFF5E:
+        ch = chr(code - 0xFEE0)
+    return "" if ch.isspace() else ch.casefold()
+
+
 def normalize_text(text: str) -> str:
     """去空白 + 全角 ASCII 转半角 + casefold。"""
-    parts: list[str] = []
-    for ch in text:
-        code = ord(ch)
-        if 0xFF01 <= code <= 0xFF5E:
-            ch = chr(code - 0xFEE0)
-        if ch.isspace():
+    return "".join(_normalize_char(ch) for ch in text)
+
+
+@dataclass(slots=True)
+class _Node:
+    children: dict[str, _Node] = field(default_factory=dict)
+    word: str | None = None
+
+
+@lru_cache(maxsize=4)
+def _compile(
+    words: tuple[BannedWord, ...], scope: str
+) -> tuple[_Node, tuple[tuple[str, BannedWord], ...]]:
+    """按词表内容和作用域复用只读前缀树，匹配进度始终属于单次请求。"""
+    root = _Node()
+    exact = []
+    for entry in words:
+        if (entry.scope or "BOTH").upper() not in {scope, "BOTH"}:
             continue
-        parts.append(ch.casefold())
-    return "".join(parts)
-
-
-def _normalized_with_offsets(text: str) -> tuple[str, list[int]]:
-    """返回归一化串，以及每个归一化字符对应的原始下标。
-
-    ``casefold`` 可能把 1 个字符扩成多个（如 ß→ss），这些字符共享同一个原始下标；
-    空白被丢弃，因此归一化长度可能小于原始长度。命中位置用该映射回退到 raw。
-    """
-    chars: list[str] = []
-    offsets: list[int] = []
-    for raw_index, ch in enumerate(text):
-        code = ord(ch)
-        if 0xFF01 <= code <= 0xFF5E:
-            ch = chr(code - 0xFEE0)
-        if ch.isspace():
+        word = normalize_text(entry.word)
+        if not word:
             continue
-        folded = ch.casefold()
-        for normalized_char in folded:
-            chars.append(normalized_char)
-            offsets.append(raw_index)
-    return "".join(chars), offsets
+        if (entry.match_type or "").upper() == "EXACT":
+            exact.append((word, entry))
+            continue
+        node = root
+        for ch in word:
+            if ch not in node.children:
+                node.children[ch] = _Node()
+            node = node.children[ch]
+        node.word = word
+    return root, tuple(exact)
 
 
 class BannedWordMatcher:
-    """增量匹配器：每次喂入一个 delta，返回首个命中（若有）。
-
-    调用方应保留 ``holdback_chars`` 个原始字符不输出，这样命中词本身不会先露出。
-    """
+    """匹配清洗后的正文，safe_end 之前的字符才可以发给用户。"""
 
     def __init__(self, words: Sequence[BannedWord], *, scope: str = "ANSWER") -> None:
         self._scope = scope.upper()
-        selected = [
-            w
-            for w in words
-            if w.word and (w.scope or "BOTH").upper() in {scope.upper(), "BOTH"}
-        ]
-        self._contains = [
-            normalize_text(w.word)
-            for w in selected
-            if (w.match_type or "CONTAINS").upper() != "EXACT"
-        ]
-        self._contains = [w for w in self._contains if w]
-        self._exact = [
-            (normalize_text(w.word), w)
-            for w in selected
-            if (w.match_type or "").upper() == "EXACT" and w.word
-        ]
-        self._raw = ""
-        self._norm = ""
-        self._offsets: list[int] = []
-        self._scan_start = 0
+        self._root, self._exact = _compile(tuple(words), self._scope)
+        self._active: list[tuple[_Node, int]] = []
+        self._length = 0
 
     @property
-    def holdback_chars(self) -> int:
-        """安全 hold-back：归一化会删空白/扩字符，这里给 2 倍余量。"""
-        longest = max((len(w) for w in self._contains), default=0)
-        return longest * 2 if longest else 0
+    def safe_end(self) -> int:
+        # EXACT 必须等整段结束。CONTAINS 仅扣留最早仍可命中的前缀及其后的空白。
+        if self._exact:
+            return 0
+        return self._active[0][1] if self._active else self._length
 
-    @property
-    def has_contains(self) -> bool:
-        return bool(self._contains)
+    def _scan(self, text: str, active: list[tuple[_Node, int]], base: int) -> BannedHit | None:
+        if not self._root.children:
+            return None
+        for index, raw in enumerate(text, start=base):
+            for ch in _normalize_char(raw):
+                if not active and ch not in self._root.children:
+                    continue
+                # 同时保留重叠的起点，大小写折叠扩出的字符共用原始下标。
+                active.append((self._root, index))
+                advanced = []
+                for node, start in active:
+                    child = node.children.get(ch)
+                    if child is None:
+                        continue
+                    if child.word:
+                        return BannedHit(child.word, start, self._scope, "CONTAINS")
+                    advanced.append((child, start))
+                active[:] = advanced
+        return None
 
     def feed(self, delta: str) -> BannedHit | None:
-        if not delta:
-            return None
-        self._raw += delta
-        norm, offsets = _normalized_with_offsets(delta)
-        base = len(self._norm)
-        self._norm += norm
-        self._offsets.extend(offsets)
-
-        # 只需要从“新字符可能补全的最早位置”开始扫，避免每次 O(n) 全扫。
-        start = max(0, base - max((len(w) for w in self._contains), default=0) + 1)
-        for word in self._contains:
-            pos = self._norm.find(word, start)
-            if pos != -1:
-                raw_index = self._offsets[pos] if pos < len(self._offsets) else 0
-                return BannedHit(
-                    word=word,
-                    raw_index=raw_index,
-                    scope=self._scope,
-                    match_type="CONTAINS",
-                )
-        return None
+        hit = self._scan(delta, self._active, self._length)
+        self._length += len(delta)
+        return hit
 
     def check_full(self, text: str) -> BannedHit | None:
-        """流末尾兜底：处理 EXACT，以及被引用标记切断的 CONTAINS。"""
-        norm = normalize_text(text)
-        for word, original in self._exact:
-            if norm == word:
-                return BannedHit(
-                    word=original.word,
-                    raw_index=0,
-                    scope=original.scope,
-                    match_type="EXACT",
-                )
-        for word in self._contains:
-            if word and word in norm:
-                pos = norm.find(word)
-                return BannedHit(
-                    word=word,
-                    raw_index=0,
-                    scope=self._scope,
-                    match_type="CONTAINS",
-                )
-        return None
+        """独立全量检查，不影响当前的流式进度。"""
+        if self._exact:
+            norm = normalize_text(text)
+            for word, original in self._exact:
+                if norm == word:
+                    return BannedHit(original.word, 0, original.scope, "EXACT")
+        return self._scan(text, [], 0)
 
 
 def from_proto_words(words: Iterable[object]) -> list[BannedWord]:

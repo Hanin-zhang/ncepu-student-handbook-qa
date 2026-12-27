@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
-import java.util.Comparator;
 import java.util.regex.Pattern;
 
 import static com.ncepu.rag.service.PolicyFetcher.invalid;
@@ -36,12 +35,13 @@ public class PolicyParser {
         Element root = doc.selectFirst(TEMPLATE);
         String parser = root == null ? "GENERIC" : "NCEPU";
         if (root == null) root = genericContent(doc);
-        if (root == null || root.select("a").text().length() > root.text().length() / 2)
-            throw invalid("未识别出政策正文，请使用详情页，附件请单独上传");
+        String visible = root.text();
+        if (visible.isBlank() || root.select("a").text().equals(visible))
+            throw invalid("未识别出静态正文，脚本渲染的内容和附件无法导入");
 
         String title = title(doc, root);
-        if (title.isBlank() || title.matches("(?i).*(404 not found|页面不存在|网页不存在|统一身份认证|登录系统|访问受限).*"))
-            throw invalid("未识别到有效标题，请使用公开的政策详情页");
+        if (title.matches("(?i).*(404 not found|页面不存在|网页不存在|统一身份认证|登录系统|访问受限).*"))
+            throw invalid("请使用无需登录、可直接访问的公开网页");
         var container = root.closest(".pageArticle,.page_article");
         String info = clean((container == null ? doc : container).select(BYLINE).text());
         var source = SOURCE.matcher(info);
@@ -58,22 +58,23 @@ public class PolicyParser {
         StringBuilder out = new StringBuilder();
         append(root, out, 0);
         String body = format(out.toString(), title);
-        if (body.length() > 200_000 || body.contains("\uFFFD") || root.text().length() < 80 || body.length() < 80)
-            throw invalid("正文过短、过长或存在乱码，仅支持 80 至 20 万字的公开静态正文");
+        if (body.isBlank() || root.text().isBlank() || body.length() > 200_000 || body.contains("\uFFFD"))
+            throw invalid("正文为空、超过 20 万字或存在乱码，请检查网页内容");
         return new Article(title, publisher, publishedAt(info), body, parser);
     }
 
     private static Element genericContent(Document doc) {
-        // 找不到学校模板时，优先采用独立正文容器。禁止回退到整页，防止把栏目列表和页脚带入知识库。
+        // 优先独立文章。普通说明页、表格页和多段公告可直接提取 main 或清理后的 body。
         var articles = doc.select("article");
-        if (articles.size() > 1) return null;
-        var contents = (articles.isEmpty() ? doc : articles.first()).select(".article-content,.article");
-        if (contents.size() > 1) return null;
-        if (!contents.isEmpty()) return contents.first();
-        if (!articles.isEmpty()) return articles.first();
-        return doc.select("main,.content,div:has(> p)").stream()
-                .filter(e -> e.select("> p").size() >= 2)
-                .max(Comparator.comparingInt(e -> e.select("> p").text().length())).orElse(null);
+        Element root = articles.size() == 1 ? articles.first() : doc.body();
+        var contents = root.select(".article-content,.article");
+        if (contents.size() == 1 && contents.first().hasText()) return contents.first();
+        if (articles.size() == 1) return root;
+        var main = doc.selectFirst("main,[role=main]");
+        if (main != null && main.hasText()) return main;
+        var content = doc.select(".content");
+        if (content.size() == 1 && content.first().hasText()) return content.first();
+        return doc.body();
     }
 
     private static String title(Document doc, Element root) {

@@ -9,12 +9,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public interface WebSourceMapper {
-    record Current(String docId, String contentHash, int revision, String status) {}
+    record Current(String docId, String contentHash, int revision, String status, String title, String version) {}
     record Source(String docId, String originalUrl, String canonicalUrl, String urlHash, String contentHash,
                   String publisher, LocalDate publishedAt, LocalDateTime fetchedAt, String parserType, int revision) {}
 
     @Select("""
-        SELECT w.doc_id,w.content_hash,w.revision,d.status
+        SELECT w.doc_id,w.content_hash,w.revision,d.status,d.title,d.version
           FROM doc_web_source w JOIN doc_document d ON d.id=w.doc_id
           WHERE w.current_url=#{urlHash}
         """)

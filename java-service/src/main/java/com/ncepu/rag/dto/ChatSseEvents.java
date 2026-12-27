@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * SSE 帧载荷（P09 契约，与 docs/api/chat-sse.md 逐字段一致）。
  *
- * <p>7 个帧名：{@code started/content/citation/refusal/error/done} 六类业务事件
+ * <p>8 个帧名：{@code started/content/citation/refusal/error/review_pending/done} 七类业务事件
  * + {@code ping} 心跳。{@code started} 必为首帧、{@code done} 必为末帧，
  * 包括拒答与错误路径。
  */
@@ -37,6 +37,8 @@ public final class ChatSseEvents {
      */
     public record ErrorEvent(String code, String message) {
     }
+
+    public record ReviewPending(String messageId) {}
 
     /** 末帧：无论正常、拒答还是错误都会发，前端据此结束 loading。 */
     public record Done(String messageId, int answerLen, int citationCount) {

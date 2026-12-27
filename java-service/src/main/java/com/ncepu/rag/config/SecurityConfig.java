@@ -144,8 +144,12 @@ public class SecurityConfig {
                         // 禁止外部访问 Actuator。
                         .requestMatchers("/actuator/**").denyAll()
 
-                        // 管理员接口仅允许 ADMIN 角色。
+                        // 审核员仅能读取审核任务绑定的分块，方法级再核对 docId/index。
+                        .requestMatchers(HttpMethod.GET, "/api/admin/documents/*/chunks/*")
+                            .hasAnyRole("ADMIN", "REVIEWER")
+                        // 其余管理员接口仅允许 ADMIN 角色。
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/reviews", "/api/reviews/**").hasAnyRole("ADMIN", "REVIEWER")
 
                         // 其他 API 必须经过身份认证。
                         .requestMatchers("/api/**").authenticated()

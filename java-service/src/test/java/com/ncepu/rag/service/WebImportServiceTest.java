@@ -26,19 +26,24 @@ class WebImportServiceTest {
         """;
 
     @Test
-    void onlyExplicitHttpsHostsAndPublicAddresses() throws Exception {
-        var web = new PolicyFetcher("www.ncepu.edu.cn,not-school.com");
+    void acceptsPublicWebsitesAndRejectsNonPublicDestinations() throws Exception {
+        var web = new PolicyFetcher();
+        assertThat(web.validate("http://example.org/news?id=1").toString()).isEqualTo("http://example.org/news?id=1");
+        assertThat(web.validate("https://例子.测试/通知").getHost()).startsWith("xn--");
+        assertThat(web.validate("https://outside.example/file.PDF").getPath()).isEqualTo("/file.PDF");
         assertThat(web.validate(BASE + "info/a.htm#title").toString()).isEqualTo(BASE + "info/a.htm");
-        for (String url : new String[]{"https://not-school.com", "http://www.ncepu.edu.cn",
-                "https://x.www.ncepu.edu.cn", "https://www.ncepu.edu.cn.example.org", "https://127.0.0.1",
-                "https://user@www.ncepu.edu.cn", "https://www.ncepu.edu.cn:8000/a", BASE+"file.PDF"}) {
+        for (String url : new String[]{"file:///sample", "javascript:alert(1)", "ftp://example.org",
+                "http://localhost", "http://internal.local", "https://127.0.0.1", "https://127.1",
+                "http://[::1]", "http://[::ffff:10.0.0.1]", "https://169.254.169.254", "http://10.0.0.1/",
+                "https://user@www.ncepu.edu.cn", "https://www.ncepu.edu.cn:8000/a", "http://2130706433/"}) {
             assertThatThrownBy(() -> web.validate(url)).isInstanceOf(ChatException.class);
         }
-        for (String ip : new String[]{"127.0.0.1", "192.168.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254",
-                "0.0.0.0", "172.16.0.2", "198.18.0.1", "::1", "fc00::1"}) {
-            assertThat(PolicyFetcher.publicV4(InetAddress.getByName(ip))).isFalse();
+        for (String ip : new String[]{"127.0.0.1", "192.168.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "168.63.129.16",
+                "0.0.0.0", "172.16.0.2", "198.18.0.1", "::1", "fc00::1", "2001:db8::1", "2002:7f00:1::1", "fe80::1"}) {
+            assertThat(PolicyFetcher.publicAddress(InetAddress.getByName(ip))).isFalse();
         }
-        assertThat(PolicyFetcher.publicV4(InetAddress.getByName("1.1.1.1"))).isTrue();
+        assertThat(PolicyFetcher.publicAddress(InetAddress.getByName("1.1.1.1"))).isTrue();
+        assertThat(PolicyFetcher.publicAddress(InetAddress.getByName("2606:4700:4700::1111"))).isTrue();
     }
 
     @Test
@@ -55,23 +60,44 @@ class WebImportServiceTest {
     }
 
     @Test
+    void titleAndVersionAreOptionalAndSourceFallsBackToFinalHost() {
+        var documents = mock(DocumentService.class);
+        var fetcher = mock(PolicyFetcher.class);
+        when(fetcher.fetch(BASE)).thenReturn(new PolicyFetcher.Page(BASE, "https://news.example/", "<p>公开网页正文</p>"));
+        var service = new WebImportService(documents, mock(WebSourceMapper.class), fetcher, new PolicyParser());
+        var p = service.preview(BASE, 3L);
+        assertThat(p.title()).isEqualTo("news.example");
+        assertThat(p.version()).isEqualTo("v1");
+        for (String bad : new String[]{"v".repeat(33), "v1\n正文"}) {
+            var req = new WebImportService.Confirmation(p.token(), null, bad, null, false, false);
+            assertThatThrownBy(() -> service.confirm(req, 3L, "t")).isInstanceOf(ChatException.class);
+        }
+        verifyNoInteractions(documents);
+        when(documents.upload(any(), eq("news.example"), eq("v1"), eq("news.example"), eq(3L), eq("t"), any()))
+                .thenReturn(new UploadResult(0, "完成", "new", "SUCCESS", 1, "t"));
+        var req = new WebImportService.Confirmation(p.token(), "", null, "", false, false);
+        assertThat(service.confirm(req, 3L, "t").success()).isTrue();
+    }
+
+    @Test
     void previewBoundToOwnerAndRevisionAndOnlyPublishedOnSuccess() {
         var documents = mock(DocumentService.class);
         var sources = mock(WebSourceMapper.class);
         var fetcher = mock(PolicyFetcher.class);
         when(fetcher.fetch(BASE)).thenReturn(new PolicyFetcher.Page(BASE, BASE, HTML));
-        var current = new WebSourceMapper.Current("old", "different", 1, "SUCCESS");
+        var current = new WebSourceMapper.Current("old", "different", 1, "SUCCESS", "旧版", "2024");
         when(sources.current(anyString())).thenReturn(current);
         var service = new WebImportService(documents, sources, fetcher, new PolicyParser());
         var p = service.preview(BASE, 3L);
         assertThat(p.replacing()).isTrue();
-        var req = new WebImportService.Confirmation(p.token(), p.title(), "", true, false);
+        var req = new WebImportService.Confirmation(p.token(), p.title(), "2026 春季版", "", true, false);
         assertThatThrownBy(() -> service.confirm(req, 2L, "t")).isInstanceOf(ChatException.class);
-        assertThatThrownBy(() -> service.confirm(new WebImportService.Confirmation(p.token(), "a", "", false, false),
+        assertThatThrownBy(() -> service.confirm(new WebImportService.Confirmation(p.token(), "a", null, "", false, false),
                 3L, "t")).isInstanceOf(ChatException.class);
         when(documents.upload(any(), any(), any(), any(), anyLong(), any(), any()))
                 .thenReturn(new UploadResult(1,"失败","","FAILED",0,"t"))
                 .thenAnswer(i -> {
+                    assertThat(i.<String>getArgument(2)).isEqualTo("2026 春季版");
                     assertThat(new String(i.<MultipartFile>getArgument(0).getBytes(), java.nio.charset.StandardCharsets.UTF_8))
                             .contains(p.body());
                     i.<Consumer<String>>getArgument(6).accept("new");

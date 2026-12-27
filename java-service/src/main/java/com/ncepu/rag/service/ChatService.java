@@ -12,7 +12,7 @@ import com.ncepu.rag.entity.ChatMessageStatus;
 import com.ncepu.rag.entity.ChatRole;
 import com.ncepu.rag.entity.ChatSession;
 import com.ncepu.rag.grpc.ChatRequest;
-import com.ncepu.rag.grpc.Citation;
+import com.ncepu.rag.sse.ChatEventMapper;
 import com.ncepu.rag.grpc.HistoryTurn;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.grpc.RetrievalMode;
@@ -70,6 +70,7 @@ public class ChatService {
     private static final int MAX_SNIPPET_LEN = 512;
     private static final String REFUSAL_PREFIX = "REFUSAL_REASON_";
 
+    private final ReviewService reviews;
     private final DailyQuotaService quotaService;
     private final WebSourceMapper webSources;
     private final SessionService sessionService;
@@ -91,7 +92,8 @@ public class ChatService {
             AuditService auditService,
             com.ncepu.rag.title.TitleService titleService,
             DailyQuotaService quotaService,
-            WebSourceMapper webSources) {
+            WebSourceMapper webSources, ReviewService reviews) {
+        this.reviews = reviews;
         this.webSources = webSources;
         this.quotaService = quotaService;
         this.sessionService = sessionService;
@@ -159,6 +161,7 @@ public class ChatService {
                 && (titleMissing || "新会话".equals(session.getTitle().trim()));
         var builder = requestBuilder(user, sessionId, question, effectiveTrace, modelId, snapshot,
                 Boolean.TRUE.equals(session.getMemoryEnabled()));
+        boolean review = reviews.required();
         long startedNanos = System.nanoTime();
 
         // Lambda 捕获要求 effectively final：trace 可能因“同 trace 不同问题”被换掉，
@@ -168,12 +171,12 @@ public class ChatService {
         try {
             record Prepared(ChatContext context, boolean first) {}
             Prepared prepared = transactionTemplate.execute(status -> {
-                long assistantId = insertTurn(user, sessionId, question, finalTrace, modelId);
+                long assistantId = insertTurn(user, sessionId, question, finalTrace, modelId, review);
                 boolean first = sessionService.touch(sessionId, question, autoTitleNeeded);
                 var quota = quotaService.current(user);
                 ChatRequest grpcRequest = builder.addAllHistory(loadHistory(user.userId(), sessionId, assistantId)).build();
                 return new Prepared(new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
-                        question, modelId, grpcRequest, requestStart, null, quota), first);
+                        question, modelId, grpcRequest, requestStart, null, quota, review), first);
             });
             log.debug("prepare trace={} lookup_us={} transaction_us={}", finalTrace,
                     (startedNanos - requestStart) / 1000, (System.nanoTime() - startedNanos) / 1000);
@@ -206,7 +209,7 @@ public class ChatService {
 
     /** 先写 USER（OK），再写 ASSISTANT（PENDING），返回 ASSISTANT 的自增 id。 */
     private long insertTurn(AuthUser user, long sessionId, String question,
-                            String traceId, String modelId) {
+                            String traceId, String modelId, boolean review) {
         long userId = user.userId();
         // 固定写入顺序：先按账号锁定当天额度，再竞争消息唯一键。重复 trace 会回滚本次扣减。
         var quotaDate = quotaService.reserve(user);
@@ -221,6 +224,7 @@ public class ChatService {
 
         ChatMessage assistant = new ChatMessage();
         assistant.setQuotaDate(quotaDate);
+        assistant.setReviewMode(review ? 1 : 0);
         assistant.setSessionId(sessionId);
         assistant.setUserId(userId);
         assistant.setRole(ChatRole.ASSISTANT.name());
@@ -242,6 +246,11 @@ public class ChatService {
         }
         ChatMessageStatus status = parseStatus(assistant.getStatus());
         switch (status) {
+            case REVIEWING -> {
+                return new ChatContext(user.userId(), session.getId(), assistant.getId(), traceId,
+                        question, modelId, null, System.nanoTime(),
+                        new ReplayData(status, "", null, List.of()));
+            }
             case PENDING -> throw new ChatException(ErrorCodes.STATE_CONFLICT,
                     "同一请求正在处理中，请勿重复提交");
             case ERROR -> throw new ChatException(ErrorCodes.STATE_CONFLICT,
@@ -331,16 +340,20 @@ public class ChatService {
     // ------------------------------------------------------------------ finish
 
     /**
-     * 流结束后收尾：PENDING → 终态，OK 时写引用。
+     * 流结束后收尾。人工审核的草稿先转为 REVIEWING，通过后再写正式正文和引用。
      *
      * <p>用 {@code WHERE status='PENDING'} 做条件更新，天然防重复收尾；
      * 影响行数为 0 说明已经收过尾（或行不存在），只记 debug，不再写引用。
      *
-     * <p>落库失败不向调用方抛：响应已经写完，抛异常只会污染虚拟线程；按 03 §3.7.1
-     * 记 ERROR 日志 + 一条 {@code CHAT_FINISH_FAIL} 审计，由管理员人工对账。
+     * <p>直发路径沿用失败审计。审核入队失败需让 SSE 桥执行错误收尾并退次。
      */
     public void finish(ChatContext ctx, ChatOutcome outcome) {
         if (ctx == null || ctx.isReplay()) {
+            return;
+        }
+        if (ctx.reviewRequired() && outcome.refusal() == null && outcome.error() == null) {
+            // 提交失败必须向桥接层报告，不能提前通知学生“已进入审核”。
+            reviews.enqueue(ctx.assistantMessageId(), outcome.answer(), outcome.citations(), latencyMs(ctx));
             return;
         }
 
@@ -349,7 +362,7 @@ public class ChatService {
                 : (outcome.error() != null ? ChatMessageStatus.ERROR : ChatMessageStatus.OK);
         String content = status == ChatMessageStatus.REFUSED
                 ? nullToEmpty(outcome.refusal().getMessage())
-                : nullToEmpty(outcome.answer());
+                : ctx.reviewRequired() ? "" : nullToEmpty(outcome.answer());
         String refusalReason = status == ChatMessageStatus.REFUSED
                 ? storedRefusalReason(outcome.refusal())
                 : null;
@@ -375,7 +388,7 @@ public class ChatService {
                     quotaService.refund(ctx.assistantMessageId());
                 }
                 if (status == ChatMessageStatus.OK && !outcome.citations().isEmpty()) {
-                    citationMapper.insert(toCitationRows(ctx.assistantMessageId(), outcome.citations()));
+                    citationMapper.insert(toCitationRows(ctx.assistantMessageId(), ChatEventMapper.toViews(outcome.citations())));
                 }
             });
             log.debug("问答收尾 status={} message_id={} latency_ms={} answer_len={} citations={} trace_id={}",
@@ -441,23 +454,23 @@ public class ChatService {
         return views;
     }
 
-    private List<ChatCitation> toCitationRows(long messageId, List<Citation> citations) {
+    static List<ChatCitation> toCitationRows(long messageId, List<ChatCitationView> citations) {
         List<ChatCitation> rows = new ArrayList<>(citations.size());
         for (int i = 0; i < citations.size(); i++) {
-            Citation citation = citations.get(i);
+            ChatCitationView citation = citations.get(i);
             ChatCitation row = new ChatCitation();
             row.setMessageId(messageId);
-            row.setDocId(truncate(citation.getDocId(), MAX_DOC_ID_LEN));
-            row.setTitle(truncate(citation.getTitle(), MAX_TITLE_LEN));
-            row.setSectionPath(truncate(citation.getSectionPath(), MAX_SECTION_PATH_LEN));
-            row.setClause(truncate(citation.getClause(), MAX_CLAUSE_LEN));
-            row.setSource(truncate(citation.getSource(), MAX_SOURCE_LEN));
-            row.setVersion(truncate(citation.getVersion(), MAX_VERSION_LEN));
-            row.setChunkIndex(citation.getChunkIndex());
-            row.setScore(BigDecimal.valueOf(citation.getScore())
+            row.setDocId(truncate(citation.docId(), MAX_DOC_ID_LEN));
+            row.setTitle(truncate(citation.title(), MAX_TITLE_LEN));
+            row.setSectionPath(truncate(citation.sectionPath(), MAX_SECTION_PATH_LEN));
+            row.setClause(truncate(citation.clause(), MAX_CLAUSE_LEN));
+            row.setSource(truncate(citation.source(), MAX_SOURCE_LEN));
+            row.setVersion(truncate(citation.version(), MAX_VERSION_LEN));
+            row.setChunkIndex(citation.chunkIndex());
+            row.setScore(BigDecimal.valueOf(citation.score())
                     .setScale(4, RoundingMode.HALF_UP));
-            row.setRankNo(citation.getRank() > 0 ? citation.getRank() : i + 1);
-            row.setSnippet(truncate(citation.getSnippet(), MAX_SNIPPET_LEN));
+            row.setRankNo(citation.rank());
+            row.setSnippet(truncate(citation.snippet(), MAX_SNIPPET_LEN));
             rows.add(row);
         }
         return rows;

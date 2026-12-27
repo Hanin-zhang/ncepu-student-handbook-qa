@@ -29,6 +29,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      ANSWER_REVIEW_FILE: /app/review.env
       RAG_HOST: ${RAG_HOST:?Python 主机地址}
       RAG_PORT: "50051"
       RAG_TLS_CA_PATH: /app/certs/ca.crt
@@ -42,6 +43,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"   # 由 web 容器反代，不直接对外
     volumes:
+      - ./.env:/app/review.env:ro
       - ./certs:/app/certs:ro
       - ./storage:/app/storage
       # 注意：不要挂载 ./config 到 /app/config——镜像里没有该目录，

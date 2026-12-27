@@ -63,21 +63,26 @@ class WebSourceMySqlIT {
     }
 
     private UploadResult publish(WebImportService.Preview p) {
-        var request = new WebImportService.Confirmation(p.token(), p.title(), p.publisher(), p.replacing(), false);
+        var request = new WebImportService.Confirmation(p.token(), p.title(), null, p.publisher(), p.replacing(), false);
         return imports.confirm(request, 1, TraceId.newId());
     }
 
     @Test
     void sameUrlSwitchesOnlyOnSuccessfulPublish() {
-        var first = publish(preview("三日内"));
+        var initial = preview("三日内");
+        var first = imports.confirm(new WebImportService.Confirmation(initial.token(), "自定义标题", "秋季版",
+                initial.publisher(), false, false), 1, TraceId.newId());
         assertThat(first.success()).isTrue();
         assertThat(sources.activeIds()).contains(first.docId());
         var same = preview("三日内");
         assertThat(same.unchanged()).isTrue();
+        assertThat(same.title()).isEqualTo("自定义标题");
+        assertThat(same.version()).isEqualTo("秋季版");
         assertThatThrownBy(() -> publish(same)).isInstanceOf(ChatException.class);
         var stale = preview("五日内");
         var replacement = preview("七日内");
         assertThat(replacement.revision()).isEqualTo(2);
+        assertThat(replacement.version()).isEqualTo("v2");
         var second = publish(replacement);
         assertThat(second.success()).isTrue();
         assertThat(sources.activeIds()).contains(second.docId()).doesNotContain(first.docId());

@@ -29,6 +29,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * 会话接口（P09 只交付 R-05 新建）。
  *
@@ -103,6 +105,13 @@ public class SessionController {
         var result = sessionService.updateMemory(
                 parseId(id), CurrentUser.require().userId(), body.memoryEnabled());
         return ApiResponse.ok(result, TraceId.fromRequest(request));
+    }
+
+    @GetMapping("/{id}/answers")
+    public ApiResponse<List<MessageView>> answers(@PathVariable("id") String id,
+            @RequestParam("ids") List<Long> ids, HttpServletRequest request) {
+        return ApiResponse.ok(sessionService.answers(parseId(id), CurrentUser.require().userId(), ids),
+                TraceId.fromRequest(request));
     }
 
     /** R-06：会话消息分页（含引用回显），页内按时间正序。 */
