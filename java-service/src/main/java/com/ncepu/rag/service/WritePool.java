@@ -4,11 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.TransientDataAccessException;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
-/** 非关键写入。满载由提交线程协助处理，仅重试明确可恢复的数据库异常。 */
+/** 满载由提交线程协助处理，仅重试明确可恢复的数据库异常。 */
 final class WritePool implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WritePool.class);
     private final String name;
@@ -31,16 +33,28 @@ final class WritePool implements AutoCloseable {
     }
 
     void execute(Runnable operation) {
+        try {
+            write(() -> { operation.run(); return null; });
+        } catch (RuntimeException ex) {
+            log.warn("{} 写入失败 type={}", name, ex.getClass().getSimpleName());
+        }
+    }
+
+    /** 将事务结果交还给 MVC 异步响应，失败不会被当作已保存。 */
+    <T> CompletableFuture<T> submitConfirmed(Supplier<T> operation) {
+        return CompletableFuture.supplyAsync(() -> write(operation), executor);
+    }
+
+    private <T> T write(Supplier<T> operation) {
         for (int attempt = 0; ; attempt++) {
             try {
-                operation.run();
+                T result = operation.get();
                 written.increment();
-                return;
+                return result;
             } catch (RuntimeException ex) {
                 if (attempt >= 2 || !(ex instanceof TransientDataAccessException)) {
                     failed.increment();
-                    log.warn("{} 写入失败 type={}", name, ex.getClass().getSimpleName());
-                    return;
+                    throw ex;
                 }
                 try {
                     Thread.sleep(attempt == 0 ? 200 : 1000);
@@ -48,7 +62,7 @@ final class WritePool implements AutoCloseable {
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     failed.increment();
-                    return;
+                    throw ex;
                 }
             }
         }

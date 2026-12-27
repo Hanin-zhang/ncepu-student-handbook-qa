@@ -5,6 +5,8 @@ import com.ncepu.rag.common.ErrorCodes;
 import com.ncepu.rag.dto.SessionCreateReq;
 import com.ncepu.rag.dto.ChatCitationView;
 import com.ncepu.rag.dto.MessageView;
+import com.ncepu.rag.dto.Feedback;
+import com.ncepu.rag.mapper.FeedbackMapper;
 import com.ncepu.rag.dto.PageResult;
 import com.ncepu.rag.dto.SessionCreatedResp;
 import com.ncepu.rag.dto.SessionMemoryResp;
@@ -54,17 +56,20 @@ public class SessionService {
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final ChatCitationMapper citationMapper;
+    private final FeedbackMapper feedbackMapper;
     private final com.ncepu.rag.config.ModelCatalog modelCatalog;
     private final boolean memoryAvailable;
 
     public SessionService(ChatSessionMapper sessionMapper,
                           ChatMessageMapper messageMapper,
                           ChatCitationMapper citationMapper,
+                          FeedbackMapper feedbackMapper,
                           com.ncepu.rag.config.ModelCatalog modelCatalog,
                           @Value("${MEMORY_GATEWAY_TOKEN:}") String memoryGatewayToken) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
+        this.feedbackMapper = feedbackMapper;
         this.modelCatalog = modelCatalog;
         this.memoryAvailable = !memoryGatewayToken.isEmpty();
     }
@@ -315,9 +320,13 @@ public class SessionService {
         rows = new ArrayList<>(rows);
         Collections.reverse(rows);
 
-        Map<Long, List<ChatCitationView>> citations = loadCitations(
-                rows.stream().filter(r -> ChatRole.ASSISTANT.name().equals(r.getRole()))
-                        .map(ChatMessage::getId).toList());
+        List<Long> answers = rows.stream().filter(r -> ChatRole.ASSISTANT.name().equals(r.getRole()))
+                .map(ChatMessage::getId).toList();
+        Map<Long, List<ChatCitationView>> citations = loadCitations(answers);
+        Map<String, Feedback.State> feedback = new HashMap<>();
+        if (!answers.isEmpty()) {
+            feedbackMapper.states(userId, answers).forEach(f -> feedback.put(f.messageId(), f));
+        }
 
         List<MessageView> items = new ArrayList<>(rows.size());
         for (ChatMessage row : rows) {
@@ -330,7 +339,8 @@ public class SessionService {
                     row.getModelId(),
                     row.getLatencyMs(),
                     row.getCreatedAt(),
-                    citations.getOrDefault(row.getId(), List.of())));
+                    citations.getOrDefault(row.getId(), List.of()),
+                    feedback.get(String.valueOf(row.getId()))));
         }
         return new PageResult<>(items, total, page, size);
     }
@@ -372,7 +382,7 @@ public class SessionService {
         return counts;
     }
 
-    private Map<Long, List<ChatCitationView>> loadCitations(List<Long> messageIds) {
+    Map<Long, List<ChatCitationView>> loadCitations(List<Long> messageIds) {
         if (messageIds.isEmpty()) {
             return Map.of();
         }

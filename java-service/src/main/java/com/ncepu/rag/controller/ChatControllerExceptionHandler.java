@@ -31,7 +31,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
  * 异常响应被内容协商成 406（P09 修正）。traceId 统一走
  * {@link TraceId#fromRequest}（X-Trace-Id 优先），与日志/链路一致。
  */
-@RestControllerAdvice(assignableTypes = {ChatController.class, SessionController.class})
+@RestControllerAdvice(assignableTypes = {ChatController.class, SessionController.class, FeedbackController.class})
 public class ChatControllerExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ChatControllerExceptionHandler.class);

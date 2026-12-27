@@ -18,7 +18,8 @@ public record MessageView(
         String modelId,
         Integer latencyMs,
         LocalDateTime createdAt,
-        List<ChatCitationView> citations) {
+        List<ChatCitationView> citations,
+        Feedback.State feedback) {
 
     public MessageView {
         citations = citations == null ? List.of() : List.copyOf(citations);

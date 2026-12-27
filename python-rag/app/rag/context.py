@@ -74,7 +74,7 @@ def timing_evidence(query: QueryContext, chunks: Sequence[RetrievedChunk]) -> li
     """Return exact numbered sentences that state a date for the requested topic."""
     question = query.question
     if (not query.topic or not _TIME_QUESTION.search(question) or not _ACTION.search(question)
-            or _OTHER_INTENT.search(question)):
+            or _OTHER_INTENT.search(question) or re.search(r"\d{4}年|具体日期|截止日期|《|第.+条", question)):
         return []
     found = []
     seen = set()
@@ -86,12 +86,13 @@ def timing_evidence(query: QueryContext, chunks: Sequence[RetrievedChunk]) -> li
                 sentence = re.sub(r"^\s*\d+[.、]\s*", "", sentence).strip()
                 if query.topic not in _topics(sentence) or not _TIME_VALUE.search(sentence):
                     continue
-                if not _ACTION.search(sentence):
+                if not _ACTION.search(sentence) and not re.search("进行.{0,20}组织", sentence):
                     # 重排首条有时间依据但缺少动作词，交给生成阶段综合判断，避免直接跳过它。
                     if chunk.rerank_score is not None and chunk.final_rank == 1:
                         return []
                     continue
-                if ("研究生" in question and "本科" in chunk.title and "研究生" not in chunk.title):
+                path = chunk.title + chunk.section_path
+                if ("研究生" in question and "本科" in path and "研究生" not in path):
                     continue
                 key = (chunk.doc_id, chunk.section_path, article.group(1))
                 if key not in seen:
@@ -101,5 +102,5 @@ def timing_evidence(query: QueryContext, chunks: Sequence[RetrievedChunk]) -> li
     action = "申请" if "申请" in question and "办理" not in question else "办理"
     # 重排后不再用动作词覆盖模型给出的排名；未重排保留原时间问答策略。
     if not any(chunk.rerank_score is not None for chunk in found):
-        found.sort(key=lambda chunk: (action not in chunk.text, -chunk.score))
+        found.sort(key=lambda chunk: ("统一组织" not in chunk.text, action not in chunk.text, -chunk.score))
     return found[:2]

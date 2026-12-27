@@ -28,10 +28,10 @@ class HybridRetriever:
         if self.reranker is not None:
             await self.reranker.provider.aclose()
 
-    async def _keywords(self, snapshot, question, excluded):
+    async def _keywords(self, snapshot, question, excluded, active_web_ids):
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(snapshot.search, question, self.settings.bm25_top_k, excluded),
+                asyncio.to_thread(snapshot.search, question, self.settings.bm25_top_k, excluded, active_web_ids),
                 timeout=self.settings.bm25_timeout_ms / 1000,
             )
         except Exception as exc:
@@ -39,25 +39,28 @@ class HybridRetriever:
             return []
 
     async def retrieve(self, question, *, top_k=5, score_threshold=0.0, mode=0,
-                       trace: RerankTrace | None = None):
+                       trace: RerankTrace | None = None, active_web_ids: tuple[str, ...] = ()):
         if mode not in (0, 1, 2):
             raise ValueError("非法检索模式")
         s = self.settings
         limit = min(max(1, top_k), s.retrieval_max_top_k)
         hybrid = mode == pb2.RETRIEVAL_MODE_HYBRID
+        # 向量、关键词、重排后重试必须使用同一份发布清单。
+        active_web_ids = tuple(active_web_ids)
+        visibility = {"active_web_ids": active_web_ids} if active_web_ids else {}
         if self.index is None:
             if hybrid:
                 logger.info("retrieval=HYBRID actual=VECTOR reason=disabled")
-            return await self.vector.retrieve(question, top_k=limit, score_threshold=score_threshold)
+            return await self.vector.retrieve(question, top_k=limit, score_threshold=score_threshold, **visibility)
         if hybrid:
             self.index.start()
         for attempt in range(2):
             snapshot, excluded, generation = self.index.read()
             use_keywords = hybrid and snapshot is not None
             count = max(limit, s.hybrid_vector_top_k) if use_keywords else limit
-            search = self.vector.retrieve(question, top_k=count, score_threshold=score_threshold)
+            search = self.vector.retrieve(question, top_k=count, score_threshold=score_threshold, **visibility)
             if use_keywords:
-                keyword_task = asyncio.create_task(self._keywords(snapshot, question, excluded))
+                keyword_task = asyncio.create_task(self._keywords(snapshot, question, excluded, active_web_ids))
                 try:
                     vectors = await search
                     keywords = await keyword_task

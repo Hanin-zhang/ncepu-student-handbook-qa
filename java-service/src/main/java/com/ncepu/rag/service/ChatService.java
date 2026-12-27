@@ -17,6 +17,7 @@ import com.ncepu.rag.grpc.HistoryTurn;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.grpc.RetrievalMode;
 import com.ncepu.rag.grpc.RetrievalOptions;
+import com.ncepu.rag.mapper.WebSourceMapper;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.security.AuthUser;
@@ -70,6 +71,7 @@ public class ChatService {
     private static final String REFUSAL_PREFIX = "REFUSAL_REASON_";
 
     private final DailyQuotaService quotaService;
+    private final WebSourceMapper webSources;
     private final SessionService sessionService;
     private final ChatMessageMapper messageMapper;
     private final ChatCitationMapper citationMapper;
@@ -88,7 +90,9 @@ public class ChatService {
             AppProperties props,
             AuditService auditService,
             com.ncepu.rag.title.TitleService titleService,
-            DailyQuotaService quotaService) {
+            DailyQuotaService quotaService,
+            WebSourceMapper webSources) {
+        this.webSources = webSources;
         this.quotaService = quotaService;
         this.sessionService = sessionService;
         this.messageMapper = messageMapper;
@@ -271,7 +275,8 @@ public class ChatService {
                 .setUserId(String.valueOf(user.userId()))
                 .setSessionId(String.valueOf(sessionId))
                 .setQuestion(question)
-                .setRetrieval(RetrievalOptions.newBuilder().setMode(switch (props.chat().retrievalMode()) {
+                .setRetrieval(RetrievalOptions.newBuilder().addAllActiveWebIds(webSources.activeIds())
+                        .setMode(switch (props.chat().retrievalMode()) {
                     case VECTOR -> RetrievalMode.RETRIEVAL_MODE_VECTOR;
                     case HYBRID -> RetrievalMode.RETRIEVAL_MODE_HYBRID;
                 }))

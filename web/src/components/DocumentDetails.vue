@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ApiError, request } from '@/api/client'
 import type { DocumentDetail } from '@/api/types'
+import { webSource } from '@/api/webPolicy'
 import { formatBytes } from '@/utils/format'
 
 const props = defineProps<{ docId: string; labels: Record<string, string> }>()
@@ -9,6 +10,7 @@ const emit = defineEmits<{ close: [] }>()
 const url = '/api/admin/documents/' + encodeURIComponent(props.docId)
 const dialog = ref<HTMLDialogElement>()
 const detail = ref<DocumentDetail>()
+const officialUrl = ref('')
 const detailError = ref('')
 const expanded = ref<number | null>(null)
 const chunks = ref(new Map<number, { text?: string; error?: string }>())
@@ -17,6 +19,9 @@ onMounted(async () => {
   dialog.value?.showModal()
   try {
     detail.value = await request<DocumentDetail>(url)
+    if (props.docId.startsWith('web-') && detail.value.status === 'SUCCESS') {
+      officialUrl.value = await webSource(props.docId).catch(() => '')
+    }
   } catch (e) {
     detailError.value = e instanceof ApiError ? e.message : '详情加载失败'
   }
@@ -54,7 +59,12 @@ function toggleChunk(index: number) {
           <div><dt>文件</dt><dd>{{ detail.fileName }}</dd></div>
           <div><dt>标题</dt><dd>{{ detail.title }}</dd></div>
           <div><dt>版本</dt><dd>{{ detail.version }}</dd></div>
-          <div><dt>来源</dt><dd>{{ detail.source || '—' }}</dd></div>
+          <div>
+            <dt>来源</dt>
+            <dd>{{ detail.source || '—' }}
+              <a v-if="officialUrl" :href="officialUrl" target="_blank" rel="noopener noreferrer">查看官网原文 ↗</a>
+            </dd>
+          </div>
           <div><dt>状态</dt><dd>{{ labels[detail.status] || detail.status }}</dd></div>
           <div><dt>分块数</dt><dd>{{ detail.chunkCount ?? 0 }}</dd></div>
           <div><dt>大小</dt><dd>{{ formatBytes(detail.sizeBytes) }}</dd></div>

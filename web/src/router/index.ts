@@ -17,6 +17,7 @@ const router = createRouter({
         { path: 'documents', name: 'admin-documents', component: () => import('@/views/admin/DocumentsView.vue') },
         { path: 'banned-words', name: 'admin-words', component: () => import('@/views/admin/BannedWordsView.vue') },
         { path: 'chat-logs', name: 'admin-chat-logs', component: () => import('@/views/admin/ChatLogsView.vue') },
+        { path: 'feedback', name: 'admin-feedback', component: () => import('@/views/admin/FeedbackView.vue') },
         { path: 'audit-logs', name: 'admin-audit-logs', component: () => import('@/views/admin/AuditLogsView.vue') },
         { path: 'health', name: 'admin-health', component: () => import('@/views/admin/HealthView.vue') }
       ]

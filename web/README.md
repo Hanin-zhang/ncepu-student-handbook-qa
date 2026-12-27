@@ -26,6 +26,7 @@ npm test           # 在完整仓库中校验速查摘录和出处
 | `/admin/documents` | 文档上传 / 列表 / 详情+分块预览 | ADMIN |
 | `/admin/banned-words` | 违禁词 CRUD | ADMIN |
 | `/admin/chat-logs` | 问答日志（拒答筛选、时间区间） | ADMIN |
+| `/admin/feedback` | 回答反馈筛选、查看问答与引用、记录处理结果 | ADMIN |
 | `/admin/audit-logs` | 审计日志 | ADMIN |
 | `/admin/health` | 系统健康（Java / Python / 依赖） | ADMIN |
 

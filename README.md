@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | 后端（业务） | Java 21 · Spring Boot 3.5.16 · Maven | 认证、会话、文档、审计、SSE 网关 |
 | 并发模型 | JDK 21 虚拟线程 | `SPRING_THREADS_VIRTUAL_ENABLED=true`；SSE driver、标题生成、审计写入均显式使用 `Thread.ofVirtual()` |
-| 持久层 | MyBatis-Plus · MySQL 8.0 | 12 张表：用户/角色/会话/消息/引用/文档/分块/违禁词/审计/邮箱验证码/每日提问额度 |
+| 持久层 | MyBatis-Plus · MySQL 8.0 | 14 张业务表，覆盖用户与角色、会话、消息、引用、反馈、文档、官网来源、分块、违禁词、审计、邮箱验证码与每日提问额度 |
 | 安全 | Spring Security + JWT（jjwt）· BCrypt | stateless，401/403 统一出口 |
 | 跨语言通信 | gRPC 1.65.1（netty-shaded）· Protocol Buffers | 5 个 RPC（Chat / IngestDocument / PreviewDocument / DeleteDocument / HealthCheck），强制 TLS 和 HMAC 验签 |
 | 后端（AI） | Python 3.11 · grpcio 1.62.3 · pydantic 2.8 | 解析、分块、检索、生成、边界守卫 |
@@ -120,7 +120,8 @@ flowchart LR
 
 - **入库**：管理员上传文档（Markdown / TXT / 文本型 PDF / DOCX），Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。PDF / DOCX 支持原文与解析结果对照预览，详见 [P19 实现说明](docs/P19-实现说明.md)与[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
 - **问答**：Java 校验会话归属并加载历史，Python 只取最近两组完整问答参与追问改写；结合当前问题与可识别主题检索后，结果流式返回。详见 [SSE 事件](docs/api/chat-sse.md)与 [gRPC 契约](proto/rag_service.proto)。
-- **混合检索** 默认 `RETRIEVAL_MODE=VECTOR`；设为 `HYBRID` 后 Python 并发查询向量和 BM25，按 RRF 融合，新索引在后台构建、旧快照继续服务。P21 在 42 道题上实测：Hit@5 由 39/42 提升至 42/42，MRR 由 0.7607 提升至 0.8500。详见 [P20 实现与评测](docs/P20-实现说明.md)。
+- **官网导入** 管理员在「文档管理 → 官网链接」粘贴华电公开政策详情页，核对正文后确认入库。支持手动检查更新、归档历史版本和从回答引用跳转原文。参阅[操作与联调说明](docs/P24-官网政策链接导入.md)和 [P24 实现说明与分块对照](docs/P24-官网政策链接导入实现说明.md)。
+- **混合检索** Java 默认 `RETRIEVAL_MODE=HYBRID`。Python 并发查询向量和 BM25，按 RRF 融合并组织条文级证据。固定题集上，完整引用目标条款的问题由纯向量基线的 36/64 提升至 64/64。参阅 [P20 混合检索](docs/P20-实现说明.md)、[P0 引用优化实现说明](docs/P0-问答准确性与引用溯源优化实现说明.md)和[问答准确性与引用溯源优化测试报告](docs/问答准确性与引用溯源优化测试报告.md)。
 - **可选重排** 在混合检索后通过百炼 `qwen3.7-text-rerank` 对前 10 个候选打分，默认取前 5 个，`RERANK_ENABLED` 默认关闭；调用失败沿用融合顺序。P21 实测合计 MRR 升至 0.9226，但核心题主条款引用命中由 11/12 降至 9/12、检索 P50 由 89ms 升至 223ms，因此暂不默认启用。见 [P21 使用与评测](docs/P21-实现说明.md)。
 - **维护**：前端在 [web](web/)，业务服务在 [java-service](java-service/)，检索生成在 [python-rag](python-rag/)，模型清单见 [config/models.yaml](config/models.yaml)。
 
@@ -339,6 +340,8 @@ P18 启动前需执行 [文档删除迁移](java-service/src/main/resources/db/p
 
 P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_document_preview.sql)，更新 Python 和 Web 依赖并重新生成协议桩。旧环境检查 `UPLOAD_ALLOWED_EXT=md,txt,pdf,docx`。详见 [P19 实现说明](docs/P19-实现说明.md)。
 
+P24 启动前通过上述命令执行[官网来源迁移](java-service/src/main/resources/db/p24_web_source.sql)。问答会读取官网当前版本清单，即使尚未导入网页也需要该表。Java 和 Python 须按同一份协议重新生成 gRPC 代码并配套更新，详见 [P24 说明](docs/P24-官网政策链接导入.md)。
+
 **3. 导入手册并验证**
 
 1. 用管理员账号进入[文档管理](http://127.0.0.1:5173/admin/documents)，上传 [学生手册.md](学生手册.md)；
@@ -361,7 +364,8 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 | `AUTH_EMAIL_ENABLED` | `false` | 关闭时邮箱验证码接口返回参数错误 |
 | `AVATAR_STORAGE` | `local` | 切 `oss` 时读取 `OSS_*` 配置 |
 | `TITLE_ENABLED` | `true` | 会话标题自动生成；失败自动降级为规则截断 |
-| `RETRIEVAL_MODE` | `VECTOR` | Java 选择纯向量或 `HYBRID`，修改后重启 Java |
+| `RETRIEVAL_MODE` | `HYBRID` | Java 选择混合检索或纯向量 `VECTOR`，修改后重启 Java |
+| `POLICY_ALLOWED_HOSTS` | 见 [.env.example](.env.example) | 导入官网及跳转原文允许的华电主机名，逗号分隔、精确匹配。修改后重启 Java |
 | `BM25_ENABLED` | `true` | Python 后台维护内存快照，关闭时使用纯向量 |
 | `RERANK_ENABLED` | `false` | Python 重排开关，启用需配置独立的 `RERANK_API_KEY` 和对应工作空间 |
 | `RETRIEVAL_MIN_SCORE` | `0` | 仅过滤向量相似度，非正值关闭 |
@@ -523,9 +527,9 @@ P19 启动前执行 [MIME 扩容迁移](java-service/src/main/resources/db/p19_d
 
 | 项 | 说明 |
 | --- | --- |
-| 文档格式 | 每次一份 Markdown、TXT、文本型 PDF 或 DOCX，拒绝扫描和混合扫描件 |
+| 文档格式 | 每次一份 Markdown、TXT、文本型 PDF、DOCX 或一个官网静态详情页。拒绝扫描和混合扫描件，网页附件须单独上传 |
 | 检索策略 | BM25 快照适用于单进程、低频写入。Qwen 重排默认关闭，启用后候选分块会提交给云端重排服务；P21 实测核心题主条款引用命中未同步提升，见 [P21 使用与评测](docs/P21-实现说明.md) |
-| 权限模型 | 无文档级 ACL 过滤；`query_filter` 恒为 `None` 并有回归测试锁定 |
+| 权限模型 | 检索前按官网政策的发布状态过滤。尚无按用户或角色区分的文档级 ACL |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
 | 运维 | 无监控告警、无 Redis Streams、无 K8s 部署；`HealthCheck` 当前固定返回 `healthy=true` 且 `dependencies` 为空，不探测下游依赖 |
 | 人工审核 | 无 AI 答案审核队列，仅保留问答日志 |
