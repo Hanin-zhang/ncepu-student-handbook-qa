@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import DocumentDetails from '@/components/DocumentDetails.vue'
 import DocumentDeleteDialog from '@/components/DocumentDeleteDialog.vue'
+import WebPolicyImport from '@/components/WebPolicyImport.vue'
 import PaginationBar from '@/components/PaginationBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorBanner from '@/components/ErrorBanner.vue'
@@ -30,6 +31,22 @@ const form = reactive({ title: '', version: '', source: '' })
 
 const pendingFile = ref<File | null>(null)
 const detailId = ref<string | null>(null)
+const webMode = ref(false)
+const importer = ref<InstanceType<typeof WebPolicyImport>>()
+const uploadSection = ref<HTMLElement>()
+
+async function checkForUpdates(docId: string) {
+  webMode.value = true
+  await nextTick()
+  uploadSection.value?.scrollIntoView({ block: 'start' })
+  await importer.value?.checkForUpdates(docId)
+}
+
+function webImported(message: string) {
+  notify(message)
+  status.value = ''
+  onStatusChange()
+}
 
 const STATUS_TAG: Record<string, string> = {
   SUCCESS: 'ok',
@@ -79,7 +96,7 @@ async function confirmDelete() {
     })
     if (disposed) return
     if (result?.documentId !== id || result.status !== 'DELETED') throw new Error()
-    notify(`已删除「${target.fileName}」`)
+    notify(`已删除「${target.title || target.fileName}」`)
     if (detailId.value === id) detailId.value = null
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       leaving.add(id)
@@ -222,7 +239,19 @@ onUnmounted(() => {
 
     <ErrorBanner :message="paged.error.value" @retry="load" />
 
-    <section class="sheet upload">
+    <section ref="uploadSection" class="sheet upload">
+      <div class="import-types" role="group" aria-label="导入方式">
+        <button :aria-pressed="!webMode" :disabled="importer?.busy" @click="webMode = false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 12h8M8 16h5" /></svg>
+          本地文件
+        </button>
+        <button :aria-pressed="webMode" :disabled="uploading" @click="webMode = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6m-5 0 4-4a4 4 0 0 1 6 6l-4 4m-2 0-4 4a4 4 0 0 1-6-6l4-4" /></svg>
+          官网链接
+        </button>
+      </div>
+      <WebPolicyImport v-show="webMode" ref="importer" @complete="webImported" @refresh="load" />
+      <template v-if="!webMode">
       <div class="upload-fields">
         <label class="field">
           <span>标题</span>
@@ -264,6 +293,7 @@ onUnmounted(() => {
           {{ uploading ? '正在上传与解析…' : '确认上传' }}
         </button>
       </div>
+      </template>
     </section>
 
     <div class="filters">
@@ -283,7 +313,7 @@ onUnmounted(() => {
       <EmptyState
         v-if="!paged.items.value.length && !paged.loading.value"
         :text="status ? '没有符合条件的文档' : '还没有文档'"
-        :hint="status ? '试试其他状态' : '可上传 PDF、DOCX、MD 或 TXT 文档'"
+        :hint="status ? '试试其他状态' : '可上传本地文件或导入官网政策链接'"
       />
       <div v-else class="table-scroll">
         <table class="records">
@@ -297,8 +327,12 @@ onUnmounted(() => {
             <tr v-for="d in paged.items.value" :key="d.docId" class="doc-row"
                 :class="{ leaving: leaving.has(d.docId) }" :aria-busy="rowStatus(d) === 'DELETING'">
               <td data-label="文件名">{{ d.fileName }}</td>
-              <td data-label="标题">{{ d.title }}</td>
-              <td data-label="版本">{{ d.version }}</td>
+              <td data-label="标题" class="td-wrap">{{ d.title }}</td>
+              <td data-label="版本">
+                {{ d.version }}
+                <span v-if="d.webActive != null && rowStatus(d) === 'SUCCESS'" class="tag"
+                      :class="{ brand: d.webActive }">{{ d.webActive ? '官网现行版' : '官网历史版' }}</span>
+              </td>
               <td data-label="状态">
                 <span class="tag doc-status" :class="STATUS_TAG[rowStatus(d)]">
                   <i v-if="rowStatus(d) === 'DELETING'" class="spinner" aria-hidden="true" />
@@ -311,6 +345,8 @@ onUnmounted(() => {
               <td data-label="创建时间" class="nowrap">{{ formatTime(d.createdAt) }}</td>
               <td data-label="操作" class="nowrap col-actions">
                 <button class="ghost" :disabled="deleting.has(d.docId)" @click="detailId = d.docId">详情</button>
+                <button v-if="d.webActive && rowStatus(d) === 'SUCCESS'" class="ghost"
+                        :disabled="uploading || importer?.busy" @click="checkForUpdates(d.docId)">检查更新</button>
                 <button v-if="d.status === 'SUCCESS' && /\.(pdf|docx)$/i.test(d.fileName)"
                         class="ghost" :disabled="deleting.has(d.docId)" @click="preview = d">对照预览</button>
                 <button v-if="['SUCCESS', 'DELETE_FAILED', 'CLEANUP_FAILED'].includes(d.status)" class="ghost remove"
@@ -377,7 +413,15 @@ onUnmounted(() => {
   .notice-enter-from, .notice-leave-to { opacity: 0; transform: translateY(-8px); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.upload { padding: var(--s-4); margin-bottom: var(--s-4); }
+.upload { padding: var(--s-4); margin-bottom: var(--s-4); scroll-margin-top: var(--s-4); }
+.import-types { display: inline-flex; margin-bottom: var(--s-4); padding: 3px; gap: 2px; border-radius: var(--r-2); background: var(--paper); }
+.import-types button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-color: transparent; background: transparent; color: var(--ink-2); border-radius: 6px;
+  transition: background .16s, color .16s;
+}
+.import-types button[aria-pressed="true"] { background: var(--moss); border-color: var(--moss); color: white; }
+.import-types svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .upload-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -399,6 +443,9 @@ onUnmounted(() => {
 .upload-footer { justify-content: space-between; margin-top: var(--s-3); }
 .upload-footer button { min-width: 116px; flex-shrink: 0; }
 @media (max-width: 560px) {
+  .import-types { display: flex; }
+  .import-types button { flex: 1; padding-inline: 4px; }
+  .doc-row td.col-actions { width: auto; white-space: normal; }
   .file-actions { margin-left: auto; }
   .upload-footer { display: grid; grid-template-columns: 1fr; }
   .upload-action { padding: var(--s-3); }

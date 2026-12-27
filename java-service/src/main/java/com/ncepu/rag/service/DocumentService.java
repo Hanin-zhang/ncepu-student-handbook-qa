@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -94,6 +95,11 @@ public class DocumentService {
             String source,
             long uploaderId,
             String traceId) {
+        return upload(file, title, version, source, uploaderId, traceId, null);
+    }
+
+    UploadResult upload(MultipartFile file, String title, String version, String source, long uploaderId,
+                        String traceId, Consumer<String> publishWebSource) {
 
         // trace 在入口就归一化：非 ASCII 会被 gRPC 的 ASCII marshaller 静默替换成 '?'，
         // Java 日志与原值一致、Python 收到的却是另一个号。这里换掉，全链路只用一个合法值。
@@ -126,6 +132,7 @@ public class DocumentService {
         }
 
         DocDocument document = newDocument(fileName, title, version, source, size, uploaderId);
+        if (publishWebSource != null) document.setId("web-" + document.getId().replace("-", ""));
         try {
             documentMapper.insert(document);
         } catch (RuntimeException exc) {
@@ -243,7 +250,7 @@ public class DocumentService {
         }
 
         try {
-            persistSuccess(document, result);
+            persistSuccess(document, result, publishWebSource);
         } catch (RuntimeException exc) {
             log.error("落库成功状态失败 doc_id={}", document.getId(), exc);
             // 提交结果不明时先确认状态，避免补偿误删已提交的文档。
@@ -251,6 +258,11 @@ public class DocumentService {
             if (saved != null && DocumentStatus.SUCCESS.name().equals(saved.getStatus())) {
                 return failure(ErrorCodes.DOC_INGEST_FAILED, "入库状态已变化，请刷新核对",
                         document.getId(), saved.getStatus(), effectiveTraceId);
+            }
+            if (exc instanceof ChatException conflict && conflict.getCode() == ErrorCodes.STATE_CONFLICT) {
+                var cleanup = compensate(document, conflict.getMessage(), effectiveTraceId);
+                if (!DocumentStatus.FAILED.name().equals(cleanup.status())) return cleanup;
+                return failure(conflict.getCode(), conflict.getMessage(), document.getId(), cleanup.status(), effectiveTraceId);
             }
             return compensate(document, "保存入库结果失败", effectiveTraceId);
         }
@@ -289,7 +301,8 @@ public class DocumentService {
         return failure(ErrorCodes.DOC_INGEST_FAILED, reason, doc.getId(), doc.getStatus(), trace);
     }
 
-    private void persistSuccess(DocDocument document, IngestResult result) {
+    private void persistSuccess(DocDocument document, IngestResult result,
+                                Consumer<String> publishWebSource) {
         DocumentStatus current = DocumentStatus.parse(document.getStatus());
         // PROCESSING 的更新发生在最后一块发出后的回调里，正常情况下一定先于本方法；
         // 但回调允许失败（只记日志），所以这里把 UPLOADING 沿白名单推到 SUCCESS，
@@ -328,6 +341,8 @@ public class DocumentService {
             if (!rows.isEmpty()) {
                 chunkMetaMapper.upsertBatch(rows);
             }
+            // 同一个短事务发布新版本。提交前，聊天服务只会把旧版 ID 交给检索层。
+            if (publishWebSource != null) publishWebSource.accept(document.getId());
         });
 
         document.setStatus(DocumentStatus.SUCCESS.name());

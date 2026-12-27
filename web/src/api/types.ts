@@ -121,6 +121,7 @@ export interface MessageItem {
 
 export interface DocumentItem {
   docId: string
+  webActive?: boolean | null
   fileName: string
   title: string
   version: string

@@ -126,6 +126,7 @@ message RetrievalOptions {
   int32         top_k           = 1; // 一期默认由 Python 配置决定，客户端可覆盖
   float         score_threshold = 2; // 一期默认 0 表示不过滤（见 03 §4.4）
   RetrievalMode mode            = 3; // HYBRID 的 BM25 不可用时沿用向量结果
+  repeated string active_web_ids = 4; // 本次问答可见的官网版本，空集合表示没有已发布网页
 }
 
 // ===========================================================================

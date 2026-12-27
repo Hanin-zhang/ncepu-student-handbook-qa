@@ -56,6 +56,7 @@ class KeywordRetriever:
                 raise ValueError("分块无效或重复")
             chunks[c.key] = c
         self.chunks = tuple(chunks[k] for k in sorted(chunks))
+        self.web_ids = frozenset(c.doc_id for c in self.chunks if c.doc_id.startswith("web-"))
         corpus = [self.tokens(self._document(c)) for c in self.chunks]
         # delta=0 保证无匹配时得分为零；该 IDF 在单块语料中也为正。
         self.model = BM25Plus(corpus, k1=settings.bm25_k1, b=settings.bm25_b,
@@ -82,9 +83,13 @@ class KeywordRetriever:
                              if w.isalnum() and w not in _STOP)
         return words
 
-    def search(self, question: str, limit: int, excluded: frozenset[str]) -> list[RetrievedChunk]:
+    def search(self, question: str, limit: int, excluded: frozenset[str],
+               active_web_ids: tuple[str, ...] = ()) -> list[RetrievedChunk]:
         if self.model is None:
             return []
+        # 按请求应用数据库发布快照，缺省不发布任何网页。不可修改共享的分词索引。
+        if self.web_ids:
+            excluded = excluded | self.web_ids.difference(active_web_ids)
         terms = list(dict.fromkeys(self.tokens(question)))
         # 条号是明确的查找条件，补一次查询词频，避免被“学籍”等多义词淹没。
         articles = [term for term in terms if _ARTICLE.fullmatch(term)]

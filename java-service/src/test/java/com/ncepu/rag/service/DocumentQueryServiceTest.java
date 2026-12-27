@@ -8,6 +8,7 @@ import com.ncepu.rag.entity.DocChunkMeta;
 import com.ncepu.rag.entity.DocDocument;
 import com.ncepu.rag.mapper.DocChunkMetaMapper;
 import com.ncepu.rag.mapper.DocDocumentMapper;
+import com.ncepu.rag.mapper.WebSourceMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class DocumentQueryServiceTest {
     void setUp() {
         documentMapper = mock(DocDocumentMapper.class);
         chunkMetaMapper = mock(DocChunkMetaMapper.class);
-        service = new DocumentQueryService(documentMapper, chunkMetaMapper);
+        service = new DocumentQueryService(documentMapper, chunkMetaMapper, mock(WebSourceMapper.class));
     }
 
     @Test

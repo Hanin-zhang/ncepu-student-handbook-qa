@@ -1,9 +1,27 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { Citation } from '@/api/types'
+import { webSource } from '@/api/webPolicy'
 
-defineProps<{ citations: Citation[] }>()
+const props = defineProps<{ citations: Citation[] }>()
 const expanded = ref(false)
+const sources = reactive(new Map<string, string | null>())
+
+async function readSource(id: string) {
+  sources.set(id, null)
+  try {
+    sources.set(id, await webSource(id))
+  } catch {
+    sources.set(id, '')
+  }
+}
+
+// 同一条回答里可能多次引用同一网页。展开时只请求一次，个别失效的链接不影响其他引用。
+watch(() => expanded.value ? props.citations.map(c => c.docId) : [], ids => {
+  for (const id of ids) {
+    if (id?.startsWith('web-') && !sources.has(id)) void readSource(id)
+  }
+})
 </script>
 
 <template>
@@ -26,6 +44,10 @@ const expanded = ref(false)
         <div class="cite-src">
           <span v-if="c.source">{{ c.source }}</span>
           <span v-if="c.version">{{ c.version }}</span>
+          <a v-if="sources.get(c.docId)" :href="sources.get(c.docId) || undefined"
+             target="_blank" rel="noopener noreferrer">查看官网原文 <span aria-hidden="true">↗</span></a>
+          <button v-else-if="sources.get(c.docId) === ''" class="ghost" @click="readSource(c.docId)">重新加载官网链接</button>
+          <span v-else-if="sources.has(c.docId)">正在读取官网来源…</span>
         </div>
       </li>
     </ol>
@@ -99,12 +121,16 @@ const expanded = ref(false)
 }
 .cite-src {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--s-3);
   margin-top: var(--s-2);
   font-size: var(--fs-12);
   color: color-mix(in srgb, var(--ink-2) 80%, var(--surface));
 }
+.cite-src a { color: var(--moss); font-weight: 500; }
+.cite-src a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cite-src button.ghost { padding: 0; font-size: inherit; min-height: 26px; }
 
 .cite-empty {
   margin-top: var(--s-3);

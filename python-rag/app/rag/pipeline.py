@@ -243,11 +243,13 @@ async def run_chat(
 
     try:
         retrieval_start = time.perf_counter()
+        active_web_ids = tuple(request.retrieval.active_web_ids)
         chunks = await retriever.retrieve(
             search_question,
             top_k=top_k,
             score_threshold=threshold,
             mode=mode,
+            **({"active_web_ids": active_web_ids} if active_web_ids else {}),
         )
 
     except RetrievalError as exc:

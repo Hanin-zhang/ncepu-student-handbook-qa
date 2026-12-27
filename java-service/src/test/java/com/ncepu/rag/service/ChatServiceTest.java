@@ -17,6 +17,7 @@ import com.ncepu.rag.grpc.ErrorInfo;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
+import com.ncepu.rag.mapper.WebSourceMapper;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.title.TitleService;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,21 +73,24 @@ class ChatServiceTest {
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
-                titleService, mock(DailyQuotaService.class));
+                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class));
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
 
     @Test
     void hybridModeIsIncludedInChatRequest() {
+        WebSourceMapper sources = mock(WebSourceMapper.class);
+        when(sources.activeIds()).thenReturn(List.of("web-current"));
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
-                auditService, titleService, mock(DailyQuotaService.class));
+                auditService, titleService, mock(DailyQuotaService.class), sources);
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
         stubInsertIds();
         var request = service.prepare(user, new ChatReq("7", "转专业"), "p20").grpcRequest();
         assertThat(request.getRetrieval().getModeValue()).isEqualTo(2);
+        assertThat(request.getRetrieval().getActiveWebIdsList()).containsExactly("web-current");
     }
 
     // ---------------------------------------------------------------- prepare
