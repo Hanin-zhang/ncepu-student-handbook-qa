@@ -206,49 +206,54 @@ class AnswerStream:
         self._refusal_message = refusal_message
         self._snippet_length = snippet_length
         self._matcher = BannedWordMatcher(banned_words, scope="ANSWER")
-        self._filter = StreamingTextFilter(holdback=self._matcher.holdback_chars)
+        self._filter = StreamingTextFilter()
         self._framer = SentenceFramer(max_chars=frame_max_chars)
-        self._cleaned_parts: list[str] = []
+
+    async def _clean_pieces(self, stream: AsyncIterator[str]) -> AsyncIterator[str]:
+        async for delta in stream:
+            for piece in self._filter.feed(delta):
+                yield piece
+        for piece in self._filter.flush():
+            yield piece
 
     async def events(self) -> AsyncIterator[AnswerEvent]:
         stream = self._llm.stream_chat(self._messages)
+        cleaned_parts: list[str] = []
+        pending = ""
+        released = 0
         try:
-            async for delta in stream:
-                if not delta:
-                    continue
-                hit = self._matcher.feed(delta)
+            # 用与前端相同的正文做匹配，避免引用标记把一个词拆成两段。
+            async for piece in self._clean_pieces(stream):
+                hit = self._matcher.feed(piece)
                 if hit is not None:
-                    logger.warning(
-                        "答案命中违禁词，停止生成 word_len=%d", len(hit.word)
-                    )
-                    yield AnswerRefusal(
-                        reason="ANSWER_BANNED",
-                        message=self._refusal_message,
-                    )
+                    logger.warning("答案命中违禁词，停止生成 word_len=%d", len(hit.word))
+                    yield AnswerRefusal(reason="ANSWER_BANNED", message=self._refusal_message)
                     return
 
-                for piece in self._filter.feed(delta):
-                    self._cleaned_parts.append(piece)
-                    for frame in self._framer.feed(piece):
+                cleaned_parts.append(piece)
+                pending += piece
+                count = self._matcher.safe_end - released
+                if count:
+                    for frame in self._framer.feed(pending[:count]):
                         yield AnswerContent(frame)
-
-            for piece in self._filter.flush():
-                self._cleaned_parts.append(piece)
-                for frame in self._framer.feed(piece):
-                    yield AnswerContent(frame)
-            for frame in self._framer.flush():
-                yield AnswerContent(frame)
+                    pending = pending[count:]
+                    released += count
         finally:
             aclose = getattr(stream, "aclose", None)
             if aclose is not None:
                 await aclose()
 
-        cleaned = "".join(self._cleaned_parts)
+        cleaned = "".join(cleaned_parts)
         full_hit = self._matcher.check_full(cleaned)
         if full_hit is not None:
             logger.warning("答案全量检查命中违禁词 type=%s", full_hit.match_type)
             yield AnswerRefusal(reason="ANSWER_BANNED", message=self._refusal_message)
             return
+
+        for frame in self._framer.feed(pending):
+            yield AnswerContent(frame)
+        for frame in self._framer.flush():
+            yield AnswerContent(frame)
 
         citations = build_citations(
             self._filter.citation_indices,

@@ -122,6 +122,7 @@ async function onPin(id: string) {
 }
 
 const suggestions = computed(() => {
+  if (import.meta.env.VITE_CHAT_FOLLOW_UPS !== 'true') return []
   const last = messages.value[messages.value.length - 1]
   if (streaming.value || last?.role !== 'ASSISTANT' || last.status !== 'OK' ||
     !last.content.trim() || (last.raw?.length ?? 0) > last.content.length) return []
@@ -169,19 +170,14 @@ async function toggleMemory() {
   const enabled = !previous
   const id = activeId.value
   memoryEnabled.value = enabled
-  memorySaving.value = true
   banner.value = null
+  // 空白页的开关与待用模型一样，等首次发送时一起保存，避免生成空会话。
+  if (!id) return
+  memorySaving.value = true
   try {
-    if (id) {
-      const result = await updateSessionMemory(id, enabled)
-      memoryEnabled.value = result.memoryEnabled
-      if (activeSession.value) activeSession.value.memoryEnabled = result.memoryEnabled
-    } else {
-      const created = await createSession(undefined, currentModel.value, enabled)
-      activeId.value = created.sessionId
-      memoryEnabled.value = created.memoryEnabled
-      upsert(created.session)
-    }
+    const result = await updateSessionMemory(id, enabled)
+    memoryEnabled.value = result.memoryEnabled
+    if (activeSession.value) activeSession.value.memoryEnabled = result.memoryEnabled
   } catch (e) {
     memoryEnabled.value = previous
     banner.value = e instanceof ApiError ? e.message : '长期记忆保存失败，请重试'
@@ -418,7 +414,7 @@ async function send() {
   try {
     if (!sessionId) {
       creatingSession.value = true
-      const created = await createSession(null, currentModel.value)
+      const created = await createSession(null, currentModel.value, memoryEnabled.value)
       sessionId = created.sessionId
       activeId.value = sessionId
       upsert(created.session)

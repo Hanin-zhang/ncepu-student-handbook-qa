@@ -22,15 +22,9 @@ def _partial_marker_start(text: str) -> int:
 
 
 class StreamingTextFilter:
-    """剥离 ``[[Cn]]`` 并保留 hold-back，避免把半个标记发给前端。
+    """剥离 ``[[Cn]]``，跨片段保留可能的标记前缀。"""
 
-    :param holdback: 额外扣住的原始字符数（用于违禁词匹配，防止词本身先露出）。
-    """
-
-    def __init__(self, *, holdback: int = 0) -> None:
-        if holdback < 0:
-            raise ValueError("holdback 不能为负")
-        self._holdback = holdback
+    def __init__(self) -> None:
         self._buf = ""
         self.citation_indices: list[int] = []
 
@@ -48,9 +42,7 @@ class StreamingTextFilter:
             self.citation_indices.append(int(match.group(1)))
             self._buf = self._buf[match.end():]
 
-        # 同时扣住：① 可能是标记前缀的尾部；② 违禁词匹配需要的 hold-back。
-        safe_len = max(0, len(self._buf) - self._holdback)
-        emit_len = min(safe_len, _partial_marker_start(self._buf))
+        emit_len = _partial_marker_start(self._buf)
         if emit_len > 0:
             pieces.append(self._buf[:emit_len])
             self._buf = self._buf[emit_len:]

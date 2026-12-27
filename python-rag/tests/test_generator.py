@@ -143,6 +143,41 @@ def test_answer_stream_stops_on_banned_word_without_leaking_it() -> None:
     assert refusal and refusal[0].reason == "ANSWER_BANNED"
 
 
+def test_banned_word_split_by_citation_never_sent() -> None:
+    events = _run(AnswerStream(
+        MockLLMProvider(["正常。违[[C", "1]]禁词。", "后续。"]),
+        [], [_chunk(0, "正文")], banned_words=[BannedWord("违禁词")],
+        refusal_message="命中", frame_max_chars=1,
+    ))
+    text = "".join(e.text for e in events if isinstance(e, AnswerContent))
+    assert text == "正常。"
+    assert isinstance(events[-1], AnswerRefusal)
+    assert not any(isinstance(e, AnswerResult) for e in events)
+
+
+def test_banned_prefix_with_long_whitespace_never_sent() -> None:
+    events = _run(AnswerStream(
+        MockLLMProvider(["正常。Ａ", " " * 100, "Ｂ", "Ｃ。"]),
+        [], [], banned_words=[BannedWord("abc")],
+        refusal_message="命中", frame_max_chars=1,
+    ))
+    assert "".join(e.text for e in events if isinstance(e, AnswerContent)) == "正常。"
+    assert isinstance(events[-1], AnswerRefusal)
+
+
+def test_safe_partial_prefix_is_released_and_citation_preserved() -> None:
+    events = _run(AnswerStream(
+        MockLLMProvider(["申请。转", "[[C1]]", "学。转专"]),
+        [], [_chunk(0, "正文")], banned_words=[BannedWord("转专业")],
+        refusal_message="命中", frame_max_chars=1,
+    ))
+    result = events[-1]
+    assert isinstance(result, AnswerResult)
+    assert "".join(e.text for e in events if isinstance(e, AnswerContent)) == result.content
+    assert result.content == "申请。转学。转专"
+    assert len(result.citations) == 1
+
+
 def test_answer_stream_exact_word_checked_at_end() -> None:
     llm = MockLLMProvider(["违禁词"])
     events = _run(
@@ -155,3 +190,4 @@ def test_answer_stream_exact_word_checked_at_end() -> None:
         )
     )
     assert any(isinstance(e, AnswerRefusal) for e in events)
+    assert not any(isinstance(e, AnswerContent) for e in events)
