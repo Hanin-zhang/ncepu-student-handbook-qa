@@ -4,6 +4,7 @@ export interface PolicyPreview {
   token: string
   url: string
   title: string
+  version: string
   publisher: string
   publishedAt: string | null
   fetchedAt: string
@@ -18,18 +19,28 @@ export interface PolicyPreview {
 export interface Confirmation {
   token: string
   title: string
+  version: string
   publisher: string
   replace: boolean
   allowDuplicate: boolean
 }
 
-// 服务端按配置精确校验站点。显示链接时再检查协议和学校域名，绝不直接跳转到引用中的 source。
-export function isSchoolPage(value: string) {
-  if (!/^https:\/\//i.test(value) || /[\s\\]/.test(value)) return false
+// 只接受 HTTP(S) 链接。服务端在连接时校验实际解析到的公网地址及每一次跳转。
+export function isWebPage(value: string) {
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1]
+  if (!authority || /[@%]/.test(authority) || /[\s\\]/.test(value)) return false
   try {
     const url = new URL(value)
-    return !url.username && !url.password && !url.port &&
-      (url.hostname === 'ncepu.edu.cn' || url.hostname.endsWith('.ncepu.edu.cn'))
+    const host = url.hostname.replace(/\.$/, '')
+    if (url.username || url.password || url.port) return false
+    if (host.startsWith('[')) return /^\[[23][0-9a-f]{3}:/.test(host)
+    if (!host.includes('.') || /\.(localhost|internal|local|home\.arpa)$/.test(host)) return false
+    if (/^[0-9.]+$/.test(host)) {
+      const [a, b] = host.split('.').map(Number)
+      return a > 0 && a < 224 && a !== 127 && a !== 10 && !(a === 169 && b === 254) &&
+        !(a === 172 && b >= 16 && b <= 31) && !(a === 192 && b === 168) && !(a === 100 && b >= 64 && b <= 127)
+    }
+    return true
   } catch {
     return false
   }
@@ -37,7 +48,7 @@ export function isSchoolPage(value: string) {
 
 export async function webSource(docId: string) {
   const data = await request<{ url: string }>(`/api/documents/${encodeURIComponent(docId)}/web-source`)
-  if (!isSchoolPage(data?.url)) throw new Error('官网来源不可用')
+  if (!isWebPage(data?.url)) throw new Error('网页来源不可用')
   return data.url
 }
 
@@ -45,7 +56,7 @@ export async function previewPolicy(url: string) {
   const data = await request<PolicyPreview>('/api/admin/documents/web/preview', {
     method: 'POST', body: { url }
   })
-  if (!data?.token || !data.body || !isSchoolPage(data.url)) throw new Error('无法预览此网页')
+  if (!data?.token || !data.body || !isWebPage(data.url)) throw new Error('无法预览此网页')
   return data
 }
 

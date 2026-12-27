@@ -11,6 +11,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
@@ -43,10 +44,10 @@ public class WebImportService {
         this.parser = parser;
     }
 
-    public record Preview(String token, String url, String title, String publisher, LocalDate publishedAt,
+    public record Preview(String token, String url, String title, String version, String publisher, LocalDate publishedAt,
                           LocalDateTime fetchedAt, String parser, String body, String duplicateTitle,
                           boolean unchanged, boolean replacing, int revision) {}
-    public record Confirmation(String token, String title, String publisher, boolean replace, boolean allowDuplicate) {}
+    public record Confirmation(String token, String title, String version, String publisher, boolean replace, boolean allowDuplicate) {}
     private record Snapshot(long owner, Preview preview, String original, String urlHash, String contentHash,
                             Current current) {}
 
@@ -59,9 +60,12 @@ public class WebImportService {
         Current current = sources.current(urlHash);
         boolean existing = current != null && !"DELETED".equals(current.status());
         boolean unchanged = existing && current.contentHash().equals(contentHash);
-        var p = new Preview(UUID.randomUUID().toString(), page.canonical(), article.title(), article.publisher(),
-                article.publishedAt(), now, article.parser(), article.body(), sources.duplicate(contentHash, urlHash),
-                unchanged, existing && !unchanged, current == null ? 1 : current.revision() + (unchanged ? 0 : 1));
+        int revision = current == null ? 1 : current.revision() + (unchanged ? 0 : 1);
+        String title = article.title().isBlank() ? URI.create(page.canonical()).getHost() : article.title();
+        var p = new Preview(UUID.randomUUID().toString(), page.canonical(),
+                unchanged ? current.title() : title, unchanged ? current.version() : "v" + revision,
+                article.publisher(), article.publishedAt(), now, article.parser(), article.body(),
+                sources.duplicate(contentHash, urlHash), unchanged, existing && !unchanged, revision);
         synchronized (previews) {
             previews.values().removeIf(x -> x.preview.fetchedAt.isBefore(now.minusMinutes(10)));
             if (previews.size() >= 32) previews.pollFirstEntry();
@@ -76,11 +80,11 @@ public class WebImportService {
             snap = previews.get(request.token);
         }
         if (snap == null || snap.owner != user || snap.preview.fetchedAt.isBefore(LocalDateTime.now().minusMinutes(10)))
-            throw invalid("预览已失效，请重新解析官网链接");
+            throw invalid("预览已失效，请重新解析网页链接");
         var p = snap.preview;
-        String title = field(request.title, 200);
+        String title = field(request.title == null || request.title.isBlank() ? p.title : request.title, 255);
+        String version = field(request.version == null || request.version.isBlank() ? p.version : request.version, 32);
         String publisher = field(request.publisher, 128);
-        if (title.isEmpty()) throw invalid("请填写政策标题");
         if (p.unchanged) throw conflict("当前网页正文已入库，无需重复导入");
         if (p.replacing && !request.replace) throw invalid("请先确认更新旧版本");
         if (!importing.add(snap.urlHash)) throw conflict("该链接正在导入，请稍后刷新");
@@ -93,10 +97,10 @@ public class WebImportService {
             if (p.replacing && !"SUCCESS".equals(snap.current.status())) throw conflict("旧版本状态已变化，请先检查文档列表");
             if (sources.duplicate(snap.contentHash, snap.urlHash) != null && !request.allowDuplicate)
                 throw conflict("另一个链接已有相同正文，请重新核对并确认");
-            String source = publisher.isBlank() ? "学校官网" : publisher;
+            String source = publisher.isBlank() ? URI.create(p.url).getHost() : publisher;
             if (p.publishedAt != null) source += " · " + p.publishedAt;
             var file = new Markdown(("# " + title + "\n\n" + p.body + "\n").getBytes(StandardCharsets.UTF_8));
-            var result = documents.upload(file, title, "v" + p.revision, source, user, trace, id -> {
+            var result = documents.upload(file, title, version, source, user, trace, id -> {
                 if (snap.current != null && sources.archive(snap.current) != 1)
                     throw conflict("网页版本已被其他人更新");
                 sources.insert(new WebSourceMapper.Source(id, snap.original, p.url, snap.urlHash, snap.contentHash,
@@ -114,7 +118,7 @@ public class WebImportService {
 
     public String link(String docId) {
         String url = sources.link(docId);
-        if (url == null) throw new ChatException(ErrorCodes.NOT_FOUND, "没有对应的官网来源");
+        if (url == null) throw new ChatException(ErrorCodes.NOT_FOUND, "没有对应的网页来源");
         return fetcher.validate(url).toASCIIString();
     }
 
@@ -125,7 +129,7 @@ public class WebImportService {
     private static String field(String value, int max) {
         String clean = value == null ? "" : value.strip();
         if (clean.length() > max || clean.chars().anyMatch(Character::isISOControl))
-            throw invalid("标题或发布单位过长，或包含换行等控制字符");
+            throw invalid("标题、版本或发布单位过长，或包含换行等控制字符");
         return clean;
     }
 
@@ -140,7 +144,7 @@ public class WebImportService {
 
     private record Markdown(byte[] data) implements MultipartFile {
         public String getName() { return "file"; }
-        public String getOriginalFilename() { return "官网政策.md"; }
+        public String getOriginalFilename() { return "网页正文.md"; }
         public String getContentType() { return "text/markdown"; }
         public boolean isEmpty() { return data.length == 0; }
         public long getSize() { return data.length; }

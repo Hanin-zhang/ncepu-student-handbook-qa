@@ -47,9 +47,9 @@ watch(() => expanded.value ? props.citations.map(c => c.docId) : [], ids => {
           <span v-if="c.source">{{ c.source }}</span>
           <span v-if="c.version">{{ c.version }}</span>
           <a v-if="sources.get(c.docId)" :href="sources.get(c.docId) || undefined"
-             target="_blank" rel="noopener noreferrer">查看官网原文 <span aria-hidden="true">↗</span></a>
-          <button v-else-if="sources.get(c.docId) === ''" class="ghost" @click="readSource(c.docId)">重新加载官网链接</button>
-          <span v-else-if="sources.has(c.docId)">正在读取官网来源…</span>
+             target="_blank" rel="noopener noreferrer">查看网页原文 <span aria-hidden="true">↗</span></a>
+          <button v-else-if="sources.get(c.docId) === ''" class="ghost" @click="readSource(c.docId)">重新加载网页链接</button>
+          <span v-else-if="sources.has(c.docId)">正在读取网页来源…</span>
           <button v-if="review" class="ghost" :aria-expanded="opened.has(c.rank)"
                   @click="opened.has(c.rank) ? opened.delete(c.rank) : opened.add(c.rank)">
             {{ opened.has(c.rank) ? '收起正文' : '查看原始分块' }} · #{{ c.chunkIndex }}

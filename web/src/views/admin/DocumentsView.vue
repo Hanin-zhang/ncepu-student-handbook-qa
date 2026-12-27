@@ -2,6 +2,7 @@
 import { defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import DocumentDetails from '@/components/DocumentDetails.vue'
 import DocumentDeleteDialog from '@/components/DocumentDeleteDialog.vue'
+import UploadMetadata from '@/components/UploadMetadata.vue'
 import WebPolicyImport from '@/components/WebPolicyImport.vue'
 import PaginationBar from '@/components/PaginationBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -247,25 +248,17 @@ onUnmounted(() => {
         </button>
         <button :aria-pressed="webMode" :disabled="uploading" @click="webMode = true">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6m-5 0 4-4a4 4 0 0 1 6 6l-4 4m-2 0-4 4a4 4 0 0 1-6-6l4-4" /></svg>
-          官网链接
+          网页链接
         </button>
       </div>
       <WebPolicyImport v-show="webMode" ref="importer" @complete="webImported" @refresh="load" />
       <template v-if="!webMode">
-      <div class="upload-fields">
-        <label class="field">
-          <span>标题</span>
-          <input :disabled="uploading" v-model="form.title" placeholder="可选，默认使用不含扩展名的文件名" />
-        </label>
-        <label class="field">
-          <span>版本</span>
-          <input :disabled="uploading" v-model="form.version" placeholder="可选，默认 v1" />
-        </label>
+      <UploadMetadata v-model:title="form.title" v-model:version="form.version" :disabled="uploading">
         <label class="field">
           <span>来源</span>
           <input :disabled="uploading" v-model="form.source" placeholder="可选，默认使用原文件名" />
         </label>
-      </div>
+      </UploadMetadata>
       <div class="upload-action" :class="{ dragging }" @dragover.prevent="dragging = !uploading"
            @dragleave.self="dragging = false" @drop.prevent="selectFile(Array.from($event.dataTransfer?.files || []))">
         <svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -313,7 +306,7 @@ onUnmounted(() => {
       <EmptyState
         v-if="!paged.items.value.length && !paged.loading.value"
         :text="status ? '没有符合条件的文档' : '还没有文档'"
-        :hint="status ? '试试其他状态' : '可上传本地文件或导入官网政策链接'"
+        :hint="status ? '试试其他状态' : '可上传本地文件或导入公开网页链接'"
       />
       <div v-else class="table-scroll">
         <table class="records">
@@ -331,7 +324,7 @@ onUnmounted(() => {
               <td data-label="版本">
                 {{ d.version }}
                 <span v-if="d.webActive != null && rowStatus(d) === 'SUCCESS'" class="tag"
-                      :class="{ brand: d.webActive }">{{ d.webActive ? '官网现行版' : '官网历史版' }}</span>
+                      :class="{ brand: d.webActive }">{{ d.webActive ? '网页现行版' : '网页历史版' }}</span>
               </td>
               <td data-label="状态">
                 <span class="tag doc-status" :class="STATUS_TAG[rowStatus(d)]">
@@ -422,11 +415,6 @@ onUnmounted(() => {
 }
 .import-types button[aria-pressed="true"] { background: var(--moss); border-color: var(--moss); color: white; }
 .import-types svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
-.upload-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--s-3);
-}
 .upload-action {
   display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: var(--s-3);
   background: #f5f8f3; color: var(--moss); border: 1px dashed #adc0ac; border-radius: 12px;

@@ -52,7 +52,7 @@ function toggleChunk(index: number) {
           <div>
             <dt>来源</dt>
             <dd>{{ detail.source || '—' }}
-              <a v-if="officialUrl" :href="officialUrl" target="_blank" rel="noopener noreferrer">查看官网原文 ↗</a>
+              <a v-if="officialUrl" :href="officialUrl" target="_blank" rel="noopener noreferrer">查看网页原文 ↗</a>
             </dd>
           </div>
           <div><dt>状态</dt><dd>{{ labels[detail.status] || detail.status }}</dd></div>

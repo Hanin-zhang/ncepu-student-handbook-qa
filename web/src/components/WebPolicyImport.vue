@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import UploadMetadata from './UploadMetadata.vue'
 import { ApiError } from '@/api/client'
-import { confirmPolicy, isSchoolPage, previewPolicy, webSource, type PolicyPreview } from '@/api/webPolicy'
+import { confirmPolicy, isWebPage, previewPolicy, webSource, type PolicyPreview } from '@/api/webPolicy'
 import { formatTime } from '@/utils/format'
 import { policyBlocks } from '@/utils/policyPreview'
 
@@ -10,7 +11,11 @@ const address = ref('')
 const preview = ref<PolicyPreview>()
 const blocks = computed(() => policyBlocks(preview.value?.body ?? ''))
 const title = ref('')
+const version = ref('')
 const publisher = ref('')
+const displayTitle = computed(() => title.value.trim() || preview.value?.title || '')
+const displayVersion = computed(() => version.value.trim() || preview.value?.version || 'v1')
+const sourceHost = computed(() => preview.value ? new URL(preview.value.url).host : '')
 const replace = ref(false)
 const allowDuplicate = ref(false)
 const error = ref('')
@@ -19,11 +24,15 @@ const saving = ref(false)
 const busy = computed(() => loading.value || saving.value)
 const canSubmit = computed(() => {
   const p = preview.value
-  return !busy.value && p && !p.unchanged && title.value.trim() &&
+  return !busy.value && p && !p.unchanged && displayTitle.value &&
     (!p.replacing || replace.value) && (!p.duplicateTitle || allowDuplicate.value)
 })
 
 function resetPreview() {
+  if (preview.value) {
+    title.value = ''
+    version.value = ''
+  }
   preview.value = undefined
   replace.value = false
   allowDuplicate.value = false
@@ -32,7 +41,12 @@ function resetPreview() {
 
 async function parse(docId?: string) {
   if (busy.value) return
+  const previous = preview.value
+  const customTitle = title.value !== previous?.title ? title.value : ''
+  const customVersion = version.value !== previous?.version ? version.value : ''
   resetPreview()
+  title.value = docId ? '' : customTitle
+  version.value = docId ? '' : customVersion
   loading.value = true
   try {
     if (docId) {
@@ -40,16 +54,17 @@ async function parse(docId?: string) {
       address.value = await webSource(docId)
     }
     const url = address.value.trim()
-    if (!isSchoolPage(url)) {
-      error.value = '请填写一个以 https:// 开头的华电官网链接'
+    if (!isWebPage(url)) {
+      error.value = '请填写公开的 HTTP 或 HTTPS 网页链接，使用默认端口'
       return
     }
     const data = await previewPolicy(url)
     preview.value = data
-    title.value = data.title
+    if (data.unchanged || !title.value.trim()) title.value = data.title
+    if (data.unchanged || !version.value.trim()) version.value = data.version
     publisher.value = data.publisher
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '未能读取官网页面，请检查链接后重试'
+    error.value = e instanceof ApiError ? e.message : '未能读取网页，请检查链接后重试'
   } finally {
     loading.value = false
   }
@@ -61,7 +76,8 @@ async function confirm() {
   error.value = ''
   try {
     const result = await confirmPolicy({
-      token: preview.value.token, title: title.value.trim(), publisher: publisher.value.trim(),
+      token: preview.value.token, title: displayTitle.value, version: displayVersion.value,
+      publisher: publisher.value.trim(),
       replace: replace.value, allowDuplicate: allowDuplicate.value
     })
     resetPreview()
@@ -80,30 +96,28 @@ defineExpose({ busy, checkForUpdates: parse })
 
 <template>
   <div class="web-policy" :aria-busy="busy">
+    <UploadMetadata v-model:title="title" v-model:version="version" :disabled="busy || preview?.unchanged"
+                    :title-placeholder="preview?.title || '可选，默认使用网页标题'"
+                    :version-placeholder="preview ? '可选，默认 ' + preview.version : '可选，默认 v1'">
+      <label v-if="preview" class="field">
+        <span>发布单位</span>
+        <input v-model="publisher" :disabled="busy || preview.unchanged" maxlength="128" :placeholder="sourceHost" />
+      </label>
+    </UploadMetadata>
     <form class="url-row" @submit.prevent="parse()">
-      <input v-model="address" aria-label="官网链接地址" aria-describedby="policy-help"
-             inputmode="url" placeholder="粘贴学校官网政策详情页链接" :spellcheck="false"
+      <input v-model="address" aria-label="网页链接地址" aria-describedby="policy-help"
+             inputmode="url" placeholder="粘贴公开网页链接，例如 https://example.org/article" :spellcheck="false"
              :disabled="busy" @input="resetPreview" />
       <button :class="{ primary: !preview }" :disabled="busy || !address.trim()">
         {{ loading ? '正在解析…' : preview ? '重新解析' : '解析并预览' }}
       </button>
     </form>
-    <p id="policy-help" class="muted">每次导入一个公开的静态网页。仅收录网页正文，附件请通过本地文件上传。</p>
-    <section v-if="preview" class="preview" aria-label="政策预览">
+    <p id="policy-help" class="muted">支持全网公开 HTML 页面。只提取静态正文，不执行脚本或下载附件。原文链接会展示给学生，请勿使用私密链接。</p>
+    <section v-if="preview" class="preview" aria-label="网页预览">
       <div class="preview-head">
-        <h2>核对政策内容</h2>
-        <span class="tag brand">v{{ preview.revision }}</span>
-        <a :href="preview.url" target="_blank" rel="noopener noreferrer">查看官网原文 ↗</a>
-      </div>
-      <div class="meta">
-        <label class="field">
-          <span>政策标题</span>
-          <input v-model="title" :disabled="busy || preview.unchanged" maxlength="200" required />
-        </label>
-        <label class="field">
-          <span>发布单位</span>
-          <input v-model="publisher" :disabled="busy || preview.unchanged" maxlength="128" placeholder="未注明，可补充" />
-        </label>
+        <h2>{{ displayTitle }}</h2>
+        <span class="tag brand">{{ displayVersion }}</span>
+        <a :href="preview.url" target="_blank" rel="noopener noreferrer">{{ sourceHost }} · 查看原文 ↗</a>
       </div>
       <div class="info muted">
         <span>发布于 {{ preview.publishedAt || '未知日期' }}</span>
@@ -133,7 +147,7 @@ defineExpose({ busy, checkForUpdates: parse })
         <div v-if="preview.replacing || preview.duplicateTitle" class="review">
           <label v-if="preview.replacing" class="check">
             <input v-model="replace" :disabled="busy" type="checkbox" />
-            <span>官网正文有变动。确认更新后，新问答将使用 v{{ preview.revision }}，旧版仍可查阅。</span>
+            <span>网页正文有变动。确认更新后，新问答将使用 {{ displayVersion }}，旧版仍可查阅。</span>
           </label>
           <label v-if="preview.duplicateTitle" class="check">
             <input v-model="allowDuplicate" :disabled="busy" type="checkbox" />
@@ -157,6 +171,7 @@ defineExpose({ busy, checkForUpdates: parse })
 .web-policy { font-size: var(--fs-13); overflow-wrap: anywhere; }
 .web-policy p { margin: 8px 0 0; }
 .url-row, .preview-head, .info, .actions { display: flex; align-items: center; gap: 10px; }
+.url-row { margin-top: var(--s-3); }
 .url-row input { flex: 1; min-width: 0; }
 .web-policy input { min-width: 0; }
 .muted { font-size: var(--fs-12); }
@@ -164,7 +179,6 @@ defineExpose({ busy, checkForUpdates: parse })
 .preview-head h2 { margin: 0; font: 600 var(--fs-16)/1.5 var(--font-display); }
 .preview-head a { margin-left: auto; }
 .preview-head a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.meta { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin: 12px 0; }
 .info, .actions, .preview-head { flex-wrap: wrap; gap: 6px 12px; }
 .body {
   margin-top: 8px; padding: 14px 18px; border: 1px solid var(--rule); border-radius: var(--r-2);
@@ -186,7 +200,6 @@ defineExpose({ busy, checkForUpdates: parse })
 .unchanged { color: var(--ok); }
 [role="alert"] { color: var(--danger); }
 @media (max-width: 560px) {
-  .meta { grid-template-columns: 1fr; }
   .url-row { display: grid; grid-template-columns: minmax(0, 1fr); }
   .actions span { width: 100%; }
   .actions button { flex: 1; }

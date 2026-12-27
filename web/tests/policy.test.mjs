@@ -11,7 +11,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true }
 })
 after(() => vite.close())
-const { isSchoolPage, previewPolicy, confirmPolicy, webSource } = await vite.ssrLoadModule('/src/api/webPolicy.ts')
+const { isWebPage, previewPolicy, confirmPolicy, webSource } = await vite.ssrLoadModule('/src/api/webPolicy.ts')
 const { policyBlocks } = await vite.ssrLoadModule('/src/utils/policyPreview.ts')
 const address = 'https://zzzx.ncepu.edu.cn/policy/info.htm'
 const response = data => Response.json({ code: 0, data })
@@ -19,19 +19,22 @@ for (const key of ['localStorage', 'sessionStorage']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: { getItem: () => null } })
 }
 
-test('官网原文只开放华电 HTTPS 地址，拒绝混淆域名和异常端口', () => {
-  assert.equal(isSchoolPage(address), true)
-  assert.equal(isSchoolPage('HTTPS://www.ncepu.edu.cn:443/news?id=1#section'), true)
-  for (const url of ['javascript:alert(1)', 'https://ncepu.edu.cn.fake.org', 'https://fakencepu.edu.cn',
+test('支持校外 HTTP 和 HTTPS 网页，拒绝非网页协议、凭据和本地地址', () => {
+  for (const url of [address, 'HTTPS://www.ncepu.edu.cn:443/news?id=1#section', 'https://example.org',
+    'http://docs.example.org/guide?id=123', 'https://example.org?author=@student', 'https://例子.测试/政策', 'https://example.com/info.aspx']) {
+    assert.equal(isWebPage(url), true, url)
+  }
+  for (const url of ['javascript:alert(1)', 'data:text/html,test', 'file:///a.html', 'https://localhost',
     'https://ncepu.edu.cn@fake.org', 'https://user@www.ncepu.edu.cn/', 'https://www.ncepu.edu.cn:444',
-    'http://www.ncepu.edu.cn/', 'https://www.ncepu.edu.cn/ https://example.org/']) {
-    assert.equal(isSchoolPage(url), false, url)
+    'http://[::1]/', 'http://127.1/', 'http://10.0.0.1/', 'http://169.254.169.254/',
+    'http://192.168.1.1/', 'https://www.ncepu.edu.cn/ https://example.org/']) {
+    assert.equal(isWebPage(url), false, url)
   }
 })
 
 test('确认导入只发送预览凭证、元数据和管理员选择', async t => {
   const preview = { token: 'preview-1', url: address, body: '第一条 示例。' }
-  const confirm = { token: preview.token, title: '制度', publisher: '学生处', replace: true, allowDuplicate: false }
+  const confirm = { token: preview.token, title: '制度', version: '2026 修订版', publisher: '学生处', replace: true, allowDuplicate: false }
   const requests = []
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     requests.push([path, options.method, JSON.parse(options.body)])
@@ -45,14 +48,14 @@ test('确认导入只发送预览凭证、元数据和管理员选择', async t 
   ])
 })
 
-test('官网来源按文档 ID 查询，异常地址和缺失正文不允许继续', async t => {
+test('网页来源按文档 ID 查询，异常地址和缺失正文不允许继续', async t => {
   t.mock.method(globalThis, 'fetch', async path => {
     if (path === '/api/documents/web-123/web-source') return response({ url: address })
     if (path.endsWith('/preview')) return response({ url: address, token: '1', body: '' })
-    return response({ url: 'https://fake.org/' })
+    return response({ url: 'javascript:alert(1)' })
   })
   assert.equal(await webSource('web-123'), address)
-  await assert.rejects(webSource('web-error'), /官网来源不可用/)
+  await assert.rejects(webSource('web-error'), /网页来源不可用/)
   await assert.rejects(previewPolicy(address), /无法预览/)
 })
 

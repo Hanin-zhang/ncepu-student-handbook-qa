@@ -121,7 +121,7 @@ flowchart LR
 
 - **入库**：管理员上传文档（Markdown / TXT / 文本型 PDF / DOCX），Java 流式算摘要后经 gRPC 发给 Python；Python 边收边写盘、校验摘要与序号，再解析、分块、向量化并写入 Qdrant。PDF / DOCX 支持原文与解析结果对照预览，详见 [P19 实现说明](docs/P19-实现说明.md)与[入库流程图](docs/diagrams/p05-ingest-flow.svg)。
 - **问答**：Java 校验会话归属并加载历史，Python 只取最近两组完整问答参与追问改写；结合当前问题与可识别主题检索后，结果流式返回。详见 [SSE 事件](docs/api/chat-sse.md)与 [gRPC 契约](proto/rag_service.proto)。
-- **官网导入** 管理员在「文档管理 → 官网链接」粘贴华电公开政策详情页，核对正文后确认入库。支持手动检查更新、归档历史版本和从回答引用跳转原文。参阅[操作与联调说明](docs/P24-官网政策链接导入.md)和 [P24 实现说明与分块对照](docs/P24-官网政策链接导入实现说明.md)。
+- **网页导入** 管理员在「文档管理 → 网页链接」粘贴任意网站的公开 HTTP 或 HTTPS 页面，核对标题、版本和静态正文后确认入库。支持手动检查更新、归档历史版本和从回答引用跳转原文。参阅[操作与联调说明](docs/P24-官网政策链接导入.md)和 [P24 实现说明与分块对照](docs/P24-官网政策链接导入实现说明.md)。
 - **混合检索** Java 默认 `RETRIEVAL_MODE=HYBRID`。Python 并发查询向量和 BM25，按 RRF 融合并组织条文级证据。固定题集上，完整引用目标条款的问题由纯向量基线的 36/64 提升至 64/64。参阅 [P20 混合检索](docs/P20-实现说明.md)、[P0 引用优化实现说明](docs/P0-问答准确性与引用溯源优化实现说明.md)和[问答准确性与引用溯源优化测试报告](docs/问答准确性与引用溯源优化测试报告.md)。
 - **可选重排** 在混合检索后通过百炼 `qwen3.7-text-rerank` 对前 10 个候选打分，默认取前 5 个，`RERANK_ENABLED` 默认关闭；调用失败沿用融合顺序。P21 实测合计 MRR 升至 0.9226，但核心题主条款引用命中由 11/12 降至 9/12、检索 P50 由 89ms 升至 223ms，因此暂不默认启用。见 [P21 使用与评测](docs/P21-实现说明.md)。
 - **维护**：前端在 [web](web/)，业务服务在 [java-service](java-service/)，检索生成在 [python-rag](python-rag/)，模型清单见 [config/models.yaml](config/models.yaml)。
@@ -368,7 +368,6 @@ P24 启动前通过上述命令执行[官网来源迁移](java-service/src/main/
 | `AVATAR_STORAGE` | `local` | 切 `oss` 时读取 `OSS_*` 配置 |
 | `TITLE_ENABLED` | `true` | 会话标题自动生成；失败自动降级为规则截断 |
 | `RETRIEVAL_MODE` | `HYBRID` | Java 选择混合检索或纯向量 `VECTOR`，修改后重启 Java |
-| `POLICY_ALLOWED_HOSTS` | 见 [.env.example](.env.example) | 导入官网及跳转原文允许的华电主机名，逗号分隔、精确匹配。修改后重启 Java |
 | `BM25_ENABLED` | `true` | Python 后台维护内存快照，关闭时使用纯向量 |
 | `RERANK_ENABLED` | `false` | Python 重排开关，启用需配置独立的 `RERANK_API_KEY` 和对应工作空间 |
 | `RETRIEVAL_MIN_SCORE` | `0` | 仅过滤向量相似度，非正值关闭 |
@@ -531,7 +530,7 @@ P24 启动前通过上述命令执行[官网来源迁移](java-service/src/main/
 
 | 项 | 说明 |
 | --- | --- |
-| 文档格式 | 每次一份 Markdown、TXT、文本型 PDF、DOCX 或一个官网静态详情页。拒绝扫描和混合扫描件，网页附件须单独上传 |
+| 文档格式 | 每次一份 Markdown、TXT、文本型 PDF、DOCX 或一个公开 HTML 页面。拒绝扫描和混合扫描件，网页附件须单独上传 |
 | 检索策略 | BM25 快照适用于单进程、低频写入。Qwen 重排默认关闭，启用后候选分块会提交给云端重排服务；P21 实测核心题主条款引用命中未同步提升，见 [P21 使用与评测](docs/P21-实现说明.md) |
 | 权限模型 | 检索前按官网政策的发布状态过滤。尚无按用户或角色区分的文档级 ACL |
 | 网络隔离 | 未引入 WireGuard / 私有网络 |
