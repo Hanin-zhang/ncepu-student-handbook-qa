@@ -21,7 +21,8 @@ _TOPIC = re.compile("|".join(sorted(_ALIAS, key=len, reverse=True)))
 _REFERENCE = re.compile(r"^(?:那么|那|这个|这项|这件事|该事项|它|上述)[，,、\s]*")
 _OMITTED = re.compile(
     r"^(?:请问[，,\s]*)?(?:我(?:要|想)?\s*)?(?:什么时候|啥时候|何时|多久|怎么(?:申请|办理|提交)|"
-    r"如何(?:申请|办理|提交)|需要(?:什么|哪些)|有哪些(?:条件|材料)|截止到|有几周)"
+    r"如何(?:申请|办理|提交)|需要(?:什么|哪些)|有哪些(?:条件|材料)|截止到|有几周|"
+    r"(?:申请)?(?:材料|时间|条件|流程|手续|期限|要求)(?:呢|[?？]|$))"
 )
 _ARTICLE = re.compile(r"(?m)^[ \t]*\*{0,2}(第[一二三四五六七八九十百零〇\d]+条)\*{0,2}[ \t]*")
 _TIME_QUESTION = re.compile(r"什么时候|啥时候|何时|时间|多久|几周|截止|几天")
@@ -41,7 +42,25 @@ def _topics(text: str) -> set[str]:
     return {_ALIAS[match.group()] for match in _TOPIC.finditer(text)}
 
 
-def resolve_question(question: str, history: Sequence) -> QueryContext:
+def conversation_subject(questions: Sequence[str], previous: str = "") -> str:
+    """只继承用户自己明确提过的单一事项。换题或歧义会清空旧指代。"""
+    for text in reversed(questions):
+        topics = _topics(text)
+        if len(topics) > 1:
+            return ""
+        if topics:
+            subject = _TOPIC.search(text).group()
+            if "研究生" in text and "本科" not in text:
+                return "研究生" + subject
+            if "本科" in text and "研究生" not in text:
+                return "本科生" + subject
+            return subject
+        if not (_REFERENCE.match(text) or _OMITTED.match(text)):
+            return ""
+    return previous
+
+
+def resolve_question(question: str, history: Sequence, *, previous_subject: str = "") -> QueryContext:
     topics = _topics(question)
     if topics:
         return QueryContext(question, next(iter(topics)) if len(topics) == 1 else None)
@@ -51,22 +70,11 @@ def resolve_question(question: str, history: Sequence) -> QueryContext:
     tail = question[reference.end():] if reference else question
     if not _OMITTED.match(tail):
         return QueryContext(question, clarify=True)
-    for turn in reversed(history):
-        if turn.role != "user":
-            continue
-        topics = _topics(turn.content)
-        if len(topics) > 1:
-            break
-        if topics:
-            topic = next(iter(topics))
-            subject = next(match.group() for match in _TOPIC.finditer(turn.content) if _ALIAS[match.group()] == topic)
-            if "研究生" in turn.content and "本科" not in turn.content:
-                subject = "研究生" + subject
-            elif "本科" in turn.content and "研究生" not in turn.content:
-                subject = "本科生" + subject
-            return QueryContext(subject + tail, topic)
-        if not (_REFERENCE.match(turn.content) or _OMITTED.match(turn.content)):
-            break
+    subject = conversation_subject(
+        [turn.content for turn in history if turn.role == "user"], previous_subject
+    )
+    if subject and len(topics := _topics(subject)) == 1:
+        return QueryContext(subject + tail, next(iter(topics)))
     return QueryContext(question, clarify=True)
 
 

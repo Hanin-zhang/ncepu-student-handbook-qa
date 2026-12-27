@@ -17,6 +17,7 @@ import com.ncepu.rag.grpc.ErrorInfo;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
+import com.ncepu.rag.mapper.SessionSummaryMapper;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.title.TitleService;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +54,7 @@ class ChatServiceTest {
 
     private SessionService sessionService;
     private ChatMessageMapper messageMapper;
+    private final SessionSummaryMapper summaries = mock(SessionSummaryMapper.class);
     private ChatCitationMapper citationMapper;
     private BannedWordService bannedWordService;
     private AuditService auditService;
@@ -72,7 +74,7 @@ class ChatServiceTest {
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
-                titleService, mock(DailyQuotaService.class));
+                titleService, mock(DailyQuotaService.class), summaries);
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
@@ -81,7 +83,7 @@ class ChatServiceTest {
     void hybridModeIsIncludedInChatRequest() {
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
-                auditService, titleService, mock(DailyQuotaService.class));
+                auditService, titleService, mock(DailyQuotaService.class), summaries);
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
         stubInsertIds();
@@ -135,6 +137,7 @@ class ChatServiceTest {
         untitled.setTitle("新会话");
         untitled.setTitleSource("AUTO");
         untitled.setMemoryEnabled(true);
+        when(summaries.load(7L, 1L)).thenReturn(new SessionSummaryMapper.Snapshot(8L, "较早会话", "转专业"));
         when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
         var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
         var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
@@ -150,6 +153,8 @@ class ChatServiceTest {
         var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
 
         assertThat(request.getMemoryEnabled()).isTrue();
+        assertThat(request.getSessionSummary()).isEqualTo("较早会话");
+        assertThat(request.getSummarySubject()).isEqualTo("转专业");
         assertThat(request.getHistoryList())
                 .extracting(turn -> turn.getRole() + " " + turn.getContent())
                 .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",

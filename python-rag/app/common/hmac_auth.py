@@ -36,7 +36,7 @@ def payload_digest(method: str, request, file_sha256: str = "") -> str:
             ("permission", meta.permission), ("uploader_id", meta.uploader_id),
             ("mime_type", meta.mime_type),
         ])
-    if method != "rag.RagService/Chat":
+    if method not in ("rag.RagService/Chat", "rag.RagService/SummarizeSession"):
         raise ValueError("unsupported RPC")
     words = _digest(
         field for w in request.banned_words
@@ -59,6 +59,8 @@ def payload_digest(method: str, request, file_sha256: str = "") -> str:
         # Float.floatToIntBits 的 NaN 规范值，避免两端浮点转十进制的差异。
         bits = "7fc00000" if math.isnan(r.score_threshold) else struct.pack(">f", r.score_threshold).hex()
         fields.extend([("top_k", r.top_k), ("score_threshold", bits), ("mode", r.mode)])
+    if request.session_summary or request.summary_subject:
+        fields.extend([("session_summary", request.session_summary), ("summary_subject", request.summary_subject)])
     return _digest(fields)
 
 

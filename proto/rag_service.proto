@@ -18,7 +18,7 @@ option java_outer_classname = "RagServiceProto";
 option java_multiple_files = true;
 
 // ---------------------------------------------------------------------------
-// 服务定义：4 个 RPC，签名与 S2 §7.2 一致，不改名、不改流式类型
+// 服务定义
 // 【源：技术文档 §7.2】
 // ---------------------------------------------------------------------------
 service RagService {
@@ -28,6 +28,9 @@ service RagService {
   // 调用方：Java gRPC Client；被调方：Python gRPC Server
   // 【源：技术文档 §7.2、§8】【源：PRD FR-25】
   rpc Chat(ChatRequest) returns (stream ChatChunk);
+
+  // Java 在问答落库后异步调用。只使用同一会话的已完成历史，绝不读写用户长期记忆。
+  rpc SummarizeSession(ChatRequest) returns (SessionSummary);
 
   // 文档入库：Java 分块上传文件，Python 边收边写盘
   // 流式类型：Client Streaming
@@ -114,8 +117,6 @@ message RefusalInfo {
 }
 
 // 多轮对话历史项。
-// 一期是否启用取决于 Q-09；Proto 先定义以便二期不改契约。
-// 【待确认 Q-09】
 message HistoryTurn {
   string role    = 1; // "user" 或 "assistant"
   string content = 2; // 该轮内容
@@ -138,13 +139,12 @@ message ChatRequest {
   string question   = 3; // 用户问题原文
   string trace_id   = 4; // §7.3 待补：请求追踪信息，全链路同值
 
-  repeated HistoryTurn history = 5; // 多轮上下文，一期可为空【待确认 Q-09】
+  repeated HistoryTurn history = 5; // 摘要之后已完成的问答，按时间正序交替排列
   RetrievalOptions retrieval   = 6; // 检索参数，可空
 
   repeated string user_roles   = 7; // 用户角色码。**消费点**：Python 在 WARN/审计级结构化日志中
                                     // 记录"本次问答的角色快照"，用于事后排查越权风险（FR-40）；
                                     // 一期**不参与**检索过滤（UD-07），也不做任何权限判断。
-  // 注：若 Q-09 确认一期不做多轮，history 字段恒为空但仍保留（避免二期改契约）。
 
   // 违禁词表（方案 A-3-b：由 Java 随请求传入）。
   // 理由：Python 不直连 Java 业务库（02 B-04），且 FR-33 要求词表变更对后续问答即时生效。
@@ -159,6 +159,14 @@ message ChatRequest {
   string model_id = 10;
   // Java 校验会话归属后填写。缺省为 false，关闭时仅使用普通会话历史。
   bool memory_enabled = 11;
+  string session_summary = 12; // 仅当前会话的历史摘要
+  string summary_subject = 13; // 从被摘要的用户原话提取的唯一事项
+}
+
+message SessionSummary {
+  string text = 1;
+  string subject = 2;
+  int32 covered_turns = 3; // 从 history 首轮起覆盖的完整问答数；0 表示无需更新
 }
 
 // 违禁词条目。由 Java 从 MySQL banned_word 表读出后随请求下发。

@@ -19,6 +19,7 @@ import com.ncepu.rag.grpc.RetrievalMode;
 import com.ncepu.rag.grpc.RetrievalOptions;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
+import com.ncepu.rag.mapper.SessionSummaryMapper;
 import com.ncepu.rag.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +73,7 @@ public class ChatService {
     private final DailyQuotaService quotaService;
     private final SessionService sessionService;
     private final ChatMessageMapper messageMapper;
+    private final SessionSummaryMapper summaries;
     private final ChatCitationMapper citationMapper;
     private final BannedWordService bannedWordService;
     private final TransactionTemplate transactionTemplate;
@@ -88,7 +90,9 @@ public class ChatService {
             AppProperties props,
             AuditService auditService,
             com.ncepu.rag.title.TitleService titleService,
-            DailyQuotaService quotaService) {
+            DailyQuotaService quotaService,
+            SessionSummaryMapper summaries) {
+        this.summaries = summaries;
         this.quotaService = quotaService;
         this.sessionService = sessionService;
         this.messageMapper = messageMapper;
@@ -273,8 +277,13 @@ public class ChatService {
                 .setTraceId(traceId)
                 .setBannedWordsVersion(snapshot.version())
                 .setMemoryEnabled(memoryEnabled)
-                .addAllBannedWords(snapshot.words())
-                .addAllHistory(loadHistory(user.userId(), sessionId, assistantId));
+                .addAllBannedWords(snapshot.words());
+        var summary = summaries.load(sessionId, user.userId());
+        if (summary != null) {
+            builder.setSessionSummary(summary.text()).setSummarySubject(summary.subject());
+        }
+        builder.addAllHistory(loadHistory(user.userId(), sessionId, assistantId,
+                summary == null ? 0 : summary.throughId()));
         if (!user.roles().isEmpty()) {
             builder.addAllUserRoles(user.roles());
         }
@@ -284,15 +293,16 @@ public class ChatService {
         return builder.build();
     }
 
-    private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId) {
+    private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId, long throughId) {
         List<ChatMessage> answers = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
                 .eq(ChatMessage::getSessionId, sessionId)
                 .eq(ChatMessage::getUserId, userId)
                 .eq(ChatMessage::getRole, ChatRole.ASSISTANT.name())
                 .eq(ChatMessage::getStatus, ChatMessageStatus.OK.name())
                 .lt(ChatMessage::getId, assistantId)
+                .gt(ChatMessage::getId, throughId)
                 .orderByDesc(ChatMessage::getId)
-                .last("LIMIT 2"));
+                .last("LIMIT 128"));
         if (answers.isEmpty()) {
             return List.of();
         }
@@ -306,7 +316,7 @@ public class ChatService {
         for (ChatMessage question : questions) {
             questionsByTrace.put(question.getTraceId(), nullToEmpty(question.getContent()));
         }
-        List<HistoryTurn> history = new ArrayList<>(4);
+        List<HistoryTurn> history = new ArrayList<>(answers.size() * 2);
         for (int index = answers.size() - 1; index >= 0; index--) {
             ChatMessage answer = answers.get(index);
             String question = questionsByTrace.getOrDefault(answer.getTraceId(), "");
@@ -368,6 +378,8 @@ public class ChatService {
                 if (status == ChatMessageStatus.OK && !outcome.citations().isEmpty()) {
                     citationMapper.insert(toCitationRows(ctx.assistantMessageId(), outcome.citations()));
                 }
+                // 同事务登记，后台仅读取 OK 问答。失败或拒答收尾也会解除并发问答的 PENDING 屏障。
+                summaries.enqueue(ctx.sessionId(), ctx.userId());
             });
             log.info("问答收尾 status={} message_id={} latency_ms={} answer_len={} citations={} trace_id={}",
                     status, ctx.assistantMessageId(), latencyMs, content.length(),
