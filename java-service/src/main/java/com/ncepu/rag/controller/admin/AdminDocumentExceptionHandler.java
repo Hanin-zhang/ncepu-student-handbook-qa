@@ -41,6 +41,12 @@ public class AdminDocumentExceptionHandler {
                 .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), trace));
     }
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(HttpServletRequest request) {
+        return ResponseEntity.status(ErrorCodes.httpStatus(ErrorCodes.FORBIDDEN))
+                .body(ApiResponse.fail(ErrorCodes.FORBIDDEN, "无权查看该文档内容", TraceId.fromRequest(request)));
+    }
+
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException exc,
                                                             HttpServletRequest request) {

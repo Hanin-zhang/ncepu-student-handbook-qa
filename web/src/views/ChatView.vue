@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useReviewUpdates } from '@/composables/useReviewUpdates'
 import { useSessionWindow } from '@/composables/useSessionWindow'
 import { commonQuestions, relatedQuestions } from '@/components/chat/questions'
 import { useDailyQuota } from '@/composables/useDailyQuota'
@@ -101,6 +102,16 @@ async function scrollToBottom() {
   await nextTick()
   if (listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
 }
+
+useReviewUpdates(activeId, messages, (rows) => {
+  const el = listRef.value
+  const atBottom = el && el.scrollHeight - el.scrollTop - el.clientHeight < 48
+  for (const row of rows) {
+    const message = messages.value.find(m => m.id === row.messageId)
+    if (message) Object.assign(message, toUi(row), { raw: row.content ?? '' })
+  }
+  if (atBottom) void scrollToBottom()
+})
 
 async function onPin(id: string) {
   try {
@@ -358,6 +369,12 @@ function handleEvent(ev: SseEvent, placeholder: UiMessage) {
     case 'citation':
       placeholder.citations = ev.data.citations ?? []
       break
+    case 'review_pending':
+      placeholder.id = ev.data.messageId
+      placeholder.status = 'REVIEWING'
+      placeholder.raw = placeholder.content = ''
+      placeholder.citations = []
+      break
     case 'refusal':
       // 拒答要清空已流出的草稿，只显示引导语
       placeholder.raw = ev.data.message
@@ -564,9 +581,9 @@ onMounted(async () => {
       <div class="side-foot">
         <UserMenu
           :name="auth.user?.displayName || auth.user?.username || '未登录'"
-          :is-admin="auth.isAdmin"
+          :is-admin="auth.canReview"
           :compact="sideCollapsed"
-          @admin="router.push('/admin/documents')"
+          @admin="router.push(auth.isAdmin ? '/admin/documents' : '/admin/reviews')"
           @logout="auth.logout().then(() => router.replace('/login'))"
         />
       </div>

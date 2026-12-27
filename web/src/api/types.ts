@@ -111,7 +111,7 @@ export interface MessageItem {
   messageId: string
   role: 'USER' | 'ASSISTANT'
   content: string
-  status: 'PENDING' | 'OK' | 'REFUSED' | 'ERROR'
+  status: 'PENDING' | 'REVIEWING' | 'OK' | 'REFUSED' | 'ERROR'
   refusalReason: string | null
   modelId: string | null
   latencyMs: number | null

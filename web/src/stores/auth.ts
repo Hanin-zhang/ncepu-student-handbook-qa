@@ -13,6 +13,8 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthed = computed(() => !!token.value)
   const isAdmin = computed(() => (user.value?.roles ?? []).includes('ADMIN'))
 
+  const canReview = computed(() => isAdmin.value || !!user.value?.roles.includes('REVIEWER'))
+
   async function fetchMe(force = false): Promise<void> {
     if (loaded.value && !force) return
     user.value = await request<CurrentUser>('/api/auth/me')
@@ -54,5 +56,5 @@ export const useAuthStore = defineStore('auth', () => {
     setToken(null)
   }
 
-  return { token, user, loaded, isAuthed, isAdmin, fetchMe, loginWithPassword, loginWithEmail, logout, clearLogin }
+  return { token, user, loaded, isAuthed, isAdmin, canReview, fetchMe, loginWithPassword, loginWithEmail, logout, clearLogin }
 })

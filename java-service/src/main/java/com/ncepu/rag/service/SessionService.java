@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.nio.charset.StandardCharsets;
 import com.ncepu.rag.entity.ChatCitation;
 import com.ncepu.rag.entity.ChatMessage;
+import com.ncepu.rag.entity.ChatMessageStatus;
 import com.ncepu.rag.entity.ChatRole;
 import com.ncepu.rag.entity.ChatSession;
 import com.ncepu.rag.mapper.ChatCitationMapper;
@@ -319,8 +320,23 @@ public class SessionService {
         // MyBatis 返回可变列表，但测试/未来实现可能给不可变列表：先拷贝再反转
         rows = new ArrayList<>(rows);
         Collections.reverse(rows);
+        return new PageResult<>(views(rows, userId), total, page, size);
+    }
 
-        List<Long> answers = rows.stream().filter(r -> ChatRole.ASSISTANT.name().equals(r.getRole()))
+    public List<MessageView> answers(long sessionId, long userId, List<Long> ids) {
+        if (ids.isEmpty() || ids.size() > 50)
+            throw new ChatException(ErrorCodes.PARAM_INVALID, "一次只能查询 1 至 50 条消息");
+        requireOwned(sessionId, userId);
+        var rows = messageMapper.selectList(Wrappers.<ChatMessage>query()
+                .eq("session_id", sessionId).eq("user_id", userId)
+                .eq("role", "ASSISTANT").in("id", ids));
+        return views(rows, userId);
+    }
+
+    private List<MessageView> views(List<ChatMessage> rows, long userId) {
+        // 轮询待审消息时无须读取引用或反馈。只为已发布的回答加载这些内容。
+        List<Long> answers = rows.stream().filter(r -> ChatRole.ASSISTANT.name().equals(r.getRole())
+                        && ChatMessageStatus.OK.name().equals(r.getStatus()))
                 .map(ChatMessage::getId).toList();
         Map<Long, List<ChatCitationView>> citations = loadCitations(answers);
         Map<String, Feedback.State> feedback = new HashMap<>();
@@ -342,7 +358,7 @@ public class SessionService {
                     citations.getOrDefault(row.getId(), List.of()),
                     feedback.get(String.valueOf(row.getId()))));
         }
-        return new PageResult<>(items, total, page, size);
+        return items;
     }
 
     /**

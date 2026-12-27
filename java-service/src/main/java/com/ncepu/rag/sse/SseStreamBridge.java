@@ -162,7 +162,7 @@ public class SseStreamBridge {
             }
             sender.send("done", new ChatSseEvents.Done(
                     String.valueOf(ctx.assistantMessageId()),
-                    answer.length(), citations.size()));
+                    ctx.reviewRequired() ? 0 : answer.length(), ctx.reviewRequired() ? 0 : citations.size()));
         };
 
         try {
@@ -197,6 +197,13 @@ public class SseStreamBridge {
                     }
                     if (emitted > 0) {
                         lastEmitMs[0] = emitted;
+                    }
+                    // 在映射前截断正文和引用，含同一流稍后转为拒答或失败的情形。
+                    if (ctx.reviewRequired()) {
+                        switch (chunk.getEventType()) {
+                            case CHAT_EVENT_REFUSAL, CHAT_EVENT_ERROR -> { /* 仅保留系统终态 */ }
+                            default -> { return; }
+                        }
                     }
                     ChatEventMapper.map(chunk)
                             .ifPresent(frame -> sender.send(frame.event(), frame.data()));
@@ -249,7 +256,6 @@ public class SseStreamBridge {
                 }
                 call.cancel("stream wait timeout");
             }
-            emitDone.run();
         } catch (InterruptedException exc) {
             Thread.currentThread().interrupt();
             failAndDone(sender, error, emitDone, "RAG_ERROR", "SSE 处理被中断");
@@ -268,8 +274,18 @@ public class SseStreamBridge {
                         .build();
             }
             // 在 HTTP 流结束前提交退次，客户端读到 EOF 后即可查询最新额度。
-            chatService.finish(ctx, new ChatOutcome(
-                    answer.toString(), citations, refusal[0], error[0]));
+            boolean submitting = ctx.reviewRequired() && refusal[0] == null && error[0] == null;
+            try {
+                chatService.finish(ctx, new ChatOutcome(answer.toString(), citations, refusal[0], error[0]));
+                if (submitting && !closed.get()) sendPending(ctx, sender);
+            } catch (RuntimeException failure) {
+                log.error("审核提交失败 message_id={}", ctx.assistantMessageId(), failure);
+                String message = "未能提交审核，请刷新确认后重试";
+                var failed = ErrorInfo.newBuilder().setCode("REVIEW_FAILED").setMessage(message).build();
+                chatService.finish(ctx, new ChatOutcome("", List.of(), null, failed));
+                if (!closed.get()) sender.send("error", new ChatSseEvents.ErrorEvent("REVIEW_FAILED", message));
+            }
+            emitDone.run();
             sender.awaitDrainThenComplete();
             RagChatCall call = callRef.get();
             if (call != null) {
@@ -281,6 +297,10 @@ public class SseStreamBridge {
                 }
             }
         }
+    }
+
+    private static void sendPending(ChatContext ctx, SseSender sender) {
+        sender.send("review_pending", new ChatSseEvents.ReviewPending(String.valueOf(ctx.assistantMessageId())));
     }
 
     private void failAndDone(SseSender sender, ErrorInfo[] error,
@@ -305,7 +325,10 @@ public class SseStreamBridge {
                     String.valueOf(ctx.assistantMessageId()), ctx.traceId(),
                     String.valueOf(ctx.sessionId()), ctx.quota()));
 
-            if (data.status() == ChatMessageStatus.OK) {
+            if (data.status() == ChatMessageStatus.REVIEWING) {
+                sendPending(ctx, sender);
+                sender.send("done", new ChatSseEvents.Done(String.valueOf(ctx.assistantMessageId()), 0, 0));
+            } else if (data.status() == ChatMessageStatus.OK) {
                 if (!data.content().isEmpty()) {
                     sender.send("content", new ChatSseEvents.Content(data.content(), 1));
                 }

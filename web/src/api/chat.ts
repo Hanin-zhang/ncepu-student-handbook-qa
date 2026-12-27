@@ -6,6 +6,7 @@ export type SseEvent =
   | { event: 'started'; data: { messageId: string; traceId: string; sessionId: string; quota?: DailyQuota } }
   | { event: 'content'; data: { delta: string; seq: number } }
   | { event: 'citation'; data: { citations: Citation[] } }
+  | { event: 'review_pending'; data: { messageId: string } }
   | { event: 'refusal'; data: { reason: string; message: string } }
   | { event: 'error'; data: { code: string; message: string } }
   | { event: 'done'; data: { messageId: string; answerLen: number; citationCount: number } }

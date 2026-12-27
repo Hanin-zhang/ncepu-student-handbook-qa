@@ -1,6 +1,6 @@
 # 管理后台 API 契约（P10 · 自足版）
 
-回答评价、反馈筛选及处理接口见 [反馈管理](feedback.md)。
+回答评价、反馈筛选及处理接口见 [反馈管理](feedback.md)。回答草稿、审核记录与发布接口见 [回答审核](review.md)。
 
 > **这份文件可以单独看**：管理后台前端只读本文件即可完成登录、上传、文档管理、日志、健康页。
 > 与 `docs/P11-接口文档.md` 的关系：P11 是**全站总契约**（含学生端问答/SSE），本文件是管理端的
@@ -162,7 +162,7 @@
 
 #### 查看单块正文
 
-`GET /api/admin/documents/{id}/chunks/{index}` 仅限 ADMIN。使用清单里的 `chunkIndex`，例如第一块为 `/api/admin/documents/{id}/chunks/0`。Java 校验文档状态和分块范围，Python 按文档 ID 和序号从 Qdrant 读取 `payload.text`，不重新解析或调用模型。
+`GET /api/admin/documents/{id}/chunks/{index}` 允许 ADMIN 直接读取。REVIEWER 需带 `?review={messageId}`，且该回答的引用必须包含指定文档和分块。使用清单里的 `chunkIndex`，例如第一块为 `/api/admin/documents/{id}/chunks/0`。Java 校验文档状态和分块范围，Python 按文档 ID 和序号从 Qdrant 读取 `payload.text`，不重新解析或调用模型。
 
 成功返回标准响应，`data` 为 UTF-8 正文字符串，响应带 `Cache-Control: no-store`。文档或分块不存在返回 404，文档状态不是 `SUCCESS` 时返回 409。页面按纯文本显示，关闭详情后释放已读正文。
 
@@ -206,7 +206,7 @@
 | `traceId` | string? | 追踪号 |
 | `createdAt` | string | 时间 |
 
-`action` 取值（大小写不敏感）：`LOGIN`、`LOGIN_FAIL`、`PROFILE_UPDATE`、`CHAT_FINISH_FAIL`、`DOC_DELETE`。
+`action` 取值（大小写不敏感）：`LOGIN`、`LOGIN_FAIL`、`PROFILE_UPDATE`、`CHAT_FINISH_FAIL`、`ANSWER_REVIEW`、`DOC_DELETE`。
 后续新增动作不需要前端改代码——按字符串原样展示即可。
 
 ## 6. 健康检查
@@ -252,9 +252,11 @@
 | R-10 ~ R-14、R-19、R-20 | 401 | **403** | 200 |
 | R-25 模型清单 | 401 | 200 | 200 |
 
+单独的 REVIEWER 可访问 `/api/reviews` 及任务引用的具体分块。其他后台接口仍要求 ADMIN。
+
 ## 9. 前端接入顺序（建议）
 
-1. `R-01` 登录 → 存 token → `R-02` 拿 `roles`，非 `ADMIN` 直接提示；
+1. `R-01` 登录 → 存 token → `R-02` 拿 `roles`，仅有 `REVIEWER` 时进入回答审核，普通学生无法进入后台；
 2. `R-11` 文档列表（先跑通分页与空态）；
 3. `R-10` 上传（先测 `.md` 成功、`.docx` 成功、`.doc` 得 2001、超 10MB 得 1001）；
 4. `R-12` 详情抽屉核对 `chunks.length === chunkCount`，展开第 0 块查看正文，滚到底后标题与关闭按钮仍可见。

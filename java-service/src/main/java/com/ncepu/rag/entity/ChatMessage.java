@@ -34,6 +34,10 @@ public class ChatMessage {
     private Integer latencyMs;
     private LocalDateTime createdAt;
     private LocalDate quotaDate;
+    private Integer reviewMode;
+
+    public Integer getReviewMode() { return reviewMode; }
+    public void setReviewMode(Integer reviewMode) { this.reviewMode = reviewMode; }
 
     public LocalDate getQuotaDate() {
         return quotaDate;
