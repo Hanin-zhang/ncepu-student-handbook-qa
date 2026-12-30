@@ -45,6 +45,7 @@ from app.rag.guard import Guard, GuardReason
 from app.rag.hybrid_retriever import HybridRetriever
 from app.rag.memory import BULLET_POINTS, CLAUSES_FIRST, explicit_preference, format_answer, format_memories
 from app.rag.retriever import RetrievalError, VectorRetriever
+from app.rag.session_context import prepare_context
 from app.rag.skill_loader import Skill
 from app.rag.tokenizer import CharRatioCounter
 from app.store.memory_store import MemoryStore
@@ -121,22 +122,6 @@ def _roles_snapshot(request) -> str:
     return ",".join(r for r in roles if r)[:200]
 
 
-def _recent_history(request, prompt_budget: int):
-    counter = CharRatioCounter()
-    remaining = min(1200, prompt_budget // 4)
-    turns = []
-    for pair in (request.history[-2:], request.history[-4:-2]):
-        if [turn.role for turn in pair] != ["user", "assistant"]:
-            break
-        if any(not turn.content.strip() for turn in pair):
-            break
-        remaining -= counter.count(pair[0].content)
-        if remaining < 0:
-            break
-        turns[0:0] = pair
-    return turns
-
-
 def _complete_reply(trace_id, text, citations=()):
     return (
         _event(pb2.CHAT_EVENT_CONTENT, 1, trace_id, content=text),
@@ -208,7 +193,7 @@ async def run_chat(
 
     top_k = _top_k(request, settings)
     threshold = _score_threshold(request, settings)
-    history = _recent_history(request, settings.prompt_budget_tokens)
+    conversation = prepare_context(request, guard, banned_words, settings)
     preference, preference_only = explicit_preference(question)
 
     async def save_preference() -> bool:
@@ -231,7 +216,7 @@ async def run_chat(
             yield event
         return
 
-    query = resolve_question(question, history)
+    query = resolve_question(question, (), previous_subject=conversation.subject)
     if query.clarify:
         for event in _complete_reply(trace_id, "你想问的是哪项学生手册事项？请带上事项名称再问一次。"):
             yield event
@@ -314,6 +299,20 @@ async def run_chat(
     verify = sensitive(search_question, kept)
     buffer_answer = verify or follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
     messages = build_messages(skill, search_question, kept, memory_context=memory_context)
+    if conversation.turns or conversation.summary:
+        # 按实际格式计算剩余空间，包含资料标题、编号、偏好及会话边界提示。
+        counter = CharRatioCounter()
+        template = build_messages(
+            skill, search_question, kept, memory_context=memory_context, conversation_context=" ",
+        )
+        remaining = settings.prompt_budget_tokens - sum(counter.count(m["content"]) for m in template)
+        context_text = conversation.render(
+            min(settings.context_prompt_tokens, remaining), settings.context_recent_turns,
+        )
+        if context_text:
+            messages = build_messages(
+                skill, search_question, kept, memory_context=memory_context, conversation_context=context_text,
+            )
 
     stream = AnswerStream(
         llm,

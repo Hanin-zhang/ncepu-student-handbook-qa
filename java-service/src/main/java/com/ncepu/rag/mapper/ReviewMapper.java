@@ -16,6 +16,13 @@ public interface ReviewMapper {
     int markWaiting(long id, int latency);
 
     @Insert("""
+        INSERT INTO chat_session_summary(session_id,user_id,summary_text,ready_at)
+        SELECT session_id,user_id,'',NOW(3) FROM chat_message WHERE id=#{id} AND role='ASSISTANT'
+        ON DUPLICATE KEY UPDATE ready_at=NOW(3), revision=revision+1
+        """)
+    void enqueueSummary(long id);
+
+    @Insert("""
         INSERT INTO chat_review(message_id,draft_content,citations_json)
         VALUES(#{id},#{answer},#{evidence})
         """)

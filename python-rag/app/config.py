@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     memory_prompt_tokens: int = Field(300, ge=1, le=1000)
     memory_timeout_seconds: float = Field(3.0, gt=0, le=30)
 
+    # 会话内上下文独立于长期记忆开关。均按 CharRatioCounter 估算。
+    context_recent_turns: int = Field(6, ge=1, le=32)
+    context_summary_threshold_tokens: int = Field(2000, ge=1, le=32000)
+    context_summary_tokens: int = Field(400, ge=32, le=2000)
+    context_prompt_tokens: int = Field(2400, ge=1, le=32000)
+    context_summary_timeout_seconds: float = Field(20, gt=0, le=120)
+
     # ---- 文档存储 ----
     doc_storage_dir: str = "./storage/documents"
 

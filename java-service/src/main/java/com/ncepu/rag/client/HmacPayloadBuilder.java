@@ -73,6 +73,10 @@ final class HmacPayloadBuilder {
                     .put("score_threshold", HexFormat.of().toHexDigits(Float.floatToIntBits(r.getScoreThreshold())))
                     .put("mode", r.getModeValue());
         }
+        if (!request.getSessionSummary().isEmpty() || !request.getSummarySubject().isEmpty()) {
+            payload.put("session_summary", request.getSessionSummary())
+                    .put("summary_subject", request.getSummarySubject());
+        }
         return payload.digest();
     }
 }

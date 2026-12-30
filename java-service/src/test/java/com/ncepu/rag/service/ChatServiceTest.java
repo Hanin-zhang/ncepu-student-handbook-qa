@@ -18,6 +18,7 @@ import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.mapper.WebSourceMapper;
+import com.ncepu.rag.mapper.SessionSummaryMapper;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.title.TitleService;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +61,7 @@ class ChatServiceTest {
     private TitleService titleService;
     private ChatService service;
     private ReviewService reviews;
+    private final SessionSummaryMapper summaries = mock(SessionSummaryMapper.class);
 
     private final AuthUser user = new AuthUser(1L, "u1", "u1", List.of("STUDENT"));
 
@@ -75,7 +77,7 @@ class ChatServiceTest {
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
-                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class), reviews);
+                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class), reviews, summaries);
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
@@ -113,7 +115,7 @@ class ChatServiceTest {
         when(sources.activeIds()).thenReturn(List.of("web-current"));
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
-                auditService, titleService, mock(DailyQuotaService.class), sources, mock(ReviewService.class));
+                auditService, titleService, mock(DailyQuotaService.class), sources, mock(ReviewService.class), summaries);
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
         stubInsertIds();
@@ -168,6 +170,7 @@ class ChatServiceTest {
         untitled.setTitle("新会话");
         untitled.setTitleSource("AUTO");
         untitled.setMemoryEnabled(true);
+        when(summaries.load(7L, 1L)).thenReturn(new SessionSummaryMapper.Snapshot(8L, "previous", "topic"));
         when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
         when(sessionService.touch(7L, "那什么时候申请？", true)).thenReturn(true);
         var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
@@ -184,6 +187,8 @@ class ChatServiceTest {
         var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
 
         assertThat(request.getMemoryEnabled()).isTrue();
+        assertThat(request.getSessionSummary()).isEqualTo("previous");
+        assertThat(request.getSummarySubject()).isEqualTo("topic");
         assertThat(request.getHistoryList())
                 .extracting(turn -> turn.getRole() + " " + turn.getContent())
                 .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",

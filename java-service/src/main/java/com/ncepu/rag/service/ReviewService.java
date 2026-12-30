@@ -86,6 +86,7 @@ public class ReviewService {
             if (!decision.approve()) {
                 if (reviews.publish(id, "REFUSED", "本次回答未通过人工审核，请换个问法或联系相关部门。",
                         "REVIEW_REJECTED") != 1) throw conflict();
+                reviews.enqueueSummary(id);
                 return;
             }
             Draft draft = reviews.draft(id);
@@ -97,6 +98,7 @@ public class ReviewService {
             }
             if (reviews.publish(id, "OK", draft.content(), null) != 1) throw conflict();
             if (!refs.isEmpty()) citations.insert(ChatService.toCitationRows(id, refs));
+            reviews.enqueueSummary(id);
         });
         audit.record(AuditService.ANSWER_REVIEW, reviewer, "CHAT_MESSAGE", Long.toString(id),
                 "SUCCESS", Map.of("decision", result.name()), trace);

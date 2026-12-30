@@ -18,6 +18,7 @@ import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.grpc.RetrievalMode;
 import com.ncepu.rag.grpc.RetrievalOptions;
 import com.ncepu.rag.mapper.WebSourceMapper;
+import com.ncepu.rag.mapper.SessionSummaryMapper;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.security.AuthUser;
@@ -71,6 +72,7 @@ public class ChatService {
     private static final String REFUSAL_PREFIX = "REFUSAL_REASON_";
 
     private final ReviewService reviews;
+    private final SessionSummaryMapper summaries;
     private final DailyQuotaService quotaService;
     private final WebSourceMapper webSources;
     private final SessionService sessionService;
@@ -92,7 +94,8 @@ public class ChatService {
             AuditService auditService,
             com.ncepu.rag.title.TitleService titleService,
             DailyQuotaService quotaService,
-            WebSourceMapper webSources, ReviewService reviews) {
+            WebSourceMapper webSources, ReviewService reviews, SessionSummaryMapper summaries) {
+        this.summaries = summaries;
         this.reviews = reviews;
         this.webSources = webSources;
         this.quotaService = quotaService;
@@ -174,7 +177,12 @@ public class ChatService {
                 long assistantId = insertTurn(user, sessionId, question, finalTrace, modelId, review);
                 boolean first = sessionService.touch(sessionId, question, autoTitleNeeded);
                 var quota = quotaService.current(user);
-                ChatRequest grpcRequest = builder.addAllHistory(loadHistory(user.userId(), sessionId, assistantId)).build();
+                var summary = summaries.load(sessionId, user.userId());
+                if (summary != null) {
+                    builder.setSessionSummary(summary.text()).setSummarySubject(summary.subject());
+                }
+                ChatRequest grpcRequest = builder.addAllHistory(loadHistory(user.userId(), sessionId,
+                        assistantId, summary == null ? 0 : summary.throughId())).build();
                 return new Prepared(new ChatContext(user.userId(), sessionId, assistantId, finalTrace,
                         question, modelId, grpcRequest, requestStart, null, quota, review), first);
             });
@@ -302,15 +310,16 @@ public class ChatService {
         return builder;
     }
 
-    private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId) {
+    private List<HistoryTurn> loadHistory(long userId, long sessionId, long assistantId, long throughId) {
         List<ChatMessage> answers = messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
                 .eq(ChatMessage::getSessionId, sessionId)
                 .eq(ChatMessage::getUserId, userId)
                 .eq(ChatMessage::getRole, ChatRole.ASSISTANT.name())
                 .eq(ChatMessage::getStatus, ChatMessageStatus.OK.name())
                 .lt(ChatMessage::getId, assistantId)
+                .gt(ChatMessage::getId, throughId)
                 .orderByDesc(ChatMessage::getId)
-                .last("LIMIT 2"));
+                .last("LIMIT 128"));
         if (answers.isEmpty()) {
             return List.of();
         }
@@ -324,7 +333,7 @@ public class ChatService {
         for (ChatMessage question : questions) {
             questionsByTrace.put(question.getTraceId(), nullToEmpty(question.getContent()));
         }
-        List<HistoryTurn> history = new ArrayList<>(4);
+        List<HistoryTurn> history = new ArrayList<>(answers.size() * 2);
         for (int index = answers.size() - 1; index >= 0; index--) {
             ChatMessage answer = answers.get(index);
             String question = questionsByTrace.getOrDefault(answer.getTraceId(), "");
@@ -390,6 +399,7 @@ public class ChatService {
                 if (status == ChatMessageStatus.OK && !outcome.citations().isEmpty()) {
                     citationMapper.insert(toCitationRows(ctx.assistantMessageId(), ChatEventMapper.toViews(outcome.citations())));
                 }
+                summaries.enqueue(ctx.sessionId(), ctx.userId());
             });
             log.debug("问答收尾 status={} message_id={} latency_ms={} answer_len={} citations={} trace_id={}",
                     status, ctx.assistantMessageId(), latencyMs, content.length(),

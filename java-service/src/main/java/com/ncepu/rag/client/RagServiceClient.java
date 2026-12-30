@@ -141,6 +141,12 @@ public class RagServiceClient implements ChatStreamer {
                 .healthCheck(req);
     }
 
+    public com.ncepu.rag.grpc.SessionSummary summarizeSession(ChatRequest request) {
+        return withChatHeaders(blockingStub, request)
+                .withDeadlineAfter(chatTimeoutMs, TimeUnit.MILLISECONDS)
+                .summarizeSession(request);
+    }
+
     public byte[] preview(String id, boolean original, String trace) {
         var req = com.ncepu.rag.grpc.PreviewRequest.newBuilder().setDocumentId(id)
                 .setOriginal(original).setTraceId(trace).build();

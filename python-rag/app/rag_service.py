@@ -55,6 +55,8 @@ from app.rag.parser import (
     UnsupportedFormatError,
 )
 from app.rag.pipeline import run_chat
+from app.rag.session_context import compact, pending_turns, prepare_context
+from app.rag.banned_words import from_proto_words
 from app.rag.hybrid_retriever import HybridRetriever
 from app.store.bm25_store import BM25Store
 from app.rag.retriever import VectorRetriever
@@ -217,6 +219,29 @@ class RagService(pb2_grpc.RagServiceServicer):
             # 才能验证「断连后不再产生 token」；只记 trace，不记问题原文。
             logger.warning("Chat 被客户端取消 trace_id=%s", trace_id)
             raise
+
+    async def SummarizeSession(self, request, context):
+        """只处理 Java 已鉴权的同一会话快照，不执行检索，也不读写长期记忆。"""
+        if not request.user_id.strip() or not request.session_id.strip():
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "摘要缺少用户或会话标识")
+        words = from_proto_words(request.banned_words)
+        state = prepare_context(request, self._guard, words, self._settings)
+        if len(request.history) % 2:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "历史问答不完整")
+        # 被当前词表排除的历史不发给模型，游标仍按原始消息对定位。
+        skipped = len(request.history) // 2 - len(state.turns)
+        older = pending_turns(state, self._settings)
+        if not older:
+            return pb2.SessionSummary()
+        llm = self._llm
+        if llm is None:
+            try:
+                llm = self._get_llm(self._get_registry().resolve(request.model_id))
+            except LLMConfigurationError:
+                await context.abort(grpc.StatusCode.UNAVAILABLE, "摘要模型暂不可用")
+        result = await compact(state, older, llm, self._settings, self._guard, words)
+        result.covered_turns += skipped
+        return result
 
     def _get_authorized_memory(self, request, context) -> MemoryStore | None:
         secret = self._settings.memory_gateway_token
