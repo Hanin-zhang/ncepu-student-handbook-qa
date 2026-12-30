@@ -13,5 +13,6 @@ public record DocumentView(
         Integer chunkCount,
         String errorMessage,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        Boolean webActive) {
 }

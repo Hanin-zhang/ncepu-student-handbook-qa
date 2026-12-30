@@ -2,11 +2,11 @@
 
 P05 已经提供 ``ingest.retrieve_chunks()``（问题向量化 + Qdrant search），本模块只做：
 
-* 参数收敛：``top_k`` 上限、``score_threshold <= 0`` 视为关闭、``query_filter=None``；
+* 参数收敛：``top_k`` 上限、``score_threshold <= 0`` 关闭阈值，官网只召回已发布版本；
 * payload → :class:`RetrievedChunk` 的类型化映射；
 * 同步 SDK（DashScope + qdrant-client）放到线程里，避免阻塞事件循环。
 
-**一期显式不做 payload 过滤**（UD-07）：``permission`` 只落库不参与检索。
+官网版本只按 Java 传入的已发布文档 ID 过滤，``permission`` 仍只落库。
 """
 
 from __future__ import annotations
@@ -72,6 +72,7 @@ class VectorRetriever:
         top_k: int = 5,
         score_threshold: float = 0.0,
         mode: int = 0,
+        active_web_ids: Sequence[str] = (),
     ) -> list[RetrievedChunk]:
         if not isinstance(question, str) or not question.strip():
             raise ValueError("查询内容不能为空")
@@ -91,6 +92,7 @@ class VectorRetriever:
                 self._store,
                 effective_top_k,
                 effective_threshold,
+                **({"active_web_ids": active_web_ids} if active_web_ids else {}),
             )
         except Exception as exc:  # noqa: BLE001 - 统一转成检索不可用
             raise RetrievalError(f"检索失败: {type(exc).__name__}: {exc}") from exc

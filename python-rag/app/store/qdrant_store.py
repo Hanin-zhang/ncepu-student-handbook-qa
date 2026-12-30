@@ -83,6 +83,7 @@ class QdrantStore:
 
         schemas = {
             "doc_id": models.PayloadSchemaType.KEYWORD,
+            "is_web": models.PayloadSchemaType.BOOL,
             "section_path": models.PayloadSchemaType.KEYWORD,
             "clause": models.PayloadSchemaType.KEYWORD,
             "skill": models.PayloadSchemaType.KEYWORD,
@@ -142,6 +143,7 @@ class QdrantStore:
 
         return {
             "doc_id": chunk.doc_id,
+            "is_web": chunk.doc_id.startswith("web-"),
             "title": chunk.title,
             "section_path": chunk.section_path,
             "version": chunk.version,
@@ -298,6 +300,18 @@ class QdrantStore:
                 yield point.payload
             if offset is None:
                 break
+
+    @staticmethod
+    def published_filter(active_web_ids: Sequence[str]) -> models.Filter:
+        """Top-K 之前过滤未发布和归档的网页，并兼容没有 is_web 字段的存量文件。"""
+        files = models.Filter(must_not=[
+            models.FieldCondition(key="is_web", match=models.MatchValue(value=True))
+        ])
+        if not active_web_ids:
+            return files
+        return models.Filter(should=[
+            files, models.FieldCondition(key="doc_id", match=models.MatchAny(any=list(active_web_ids)))
+        ])
 
     def search(
         self,

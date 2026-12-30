@@ -52,9 +52,10 @@ class SessionSummaryMySqlIT {
         try (var sql = new MybatisSqlSessionFactoryBuilder().build(config).openSession()) {
             var db = sql.getMapper(SessionSummaryMapper.class);
             var messages = sql.getMapper(ChatMessageMapper.class);
-            var sessions = new SessionService(sql.getMapper(ChatSessionMapper.class), messages, null, null, "");
+            var sessions = new SessionService(sql.getMapper(ChatSessionMapper.class), messages, null, null, null, "");
             var chat = new ChatService(sessions, messages, null, words, TestTransactions.template(), props,
-                    mock(AuditService.class), mock(TitleService.class), mock(DailyQuotaService.class), db);
+                    mock(AuditService.class), mock(TitleService.class), mock(DailyQuotaService.class),
+                    mock(com.ncepu.rag.mapper.WebSourceMapper.class), mock(ReviewService.class), db);
             var user = new AuthUser(42L, "test", "test", List.of("STUDENT"));
             try (var stmt = sql.getConnection().createStatement()) {
                 stmt.executeUpdate("INSERT INTO chat_session(id,user_id) VALUES (" + sid + ",42)");

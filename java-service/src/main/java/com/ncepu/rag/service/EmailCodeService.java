@@ -168,14 +168,19 @@ public class EmailCodeService {
         if (!hash(email, code).equals(latest.getCodeHash())) {
             mapper.update(null, new LambdaUpdateWrapper<EmailVerificationCode>()
                     .eq(EmailVerificationCode::getId, latest.getId())
-                    .set(EmailVerificationCode::getAttempts,
-                            (latest.getAttempts() == null ? 0 : latest.getAttempts()) + 1));
+                    .eq(EmailVerificationCode::getUsed, 0)
+                    .lt(EmailVerificationCode::getAttempts, maxAttempts)
+                    .setSql("attempts = attempts + 1"));
             throw new AuthException(ErrorCodes.PARAM_INVALID, "验证码错误或已过期");
         }
 
-        mapper.update(null, new LambdaUpdateWrapper<EmailVerificationCode>()
+        int consumed = mapper.update(null, new LambdaUpdateWrapper<EmailVerificationCode>()
                 .eq(EmailVerificationCode::getId, latest.getId())
+                .eq(EmailVerificationCode::getUsed, 0)
+                .lt(EmailVerificationCode::getAttempts, maxAttempts)
+                .gt(EmailVerificationCode::getExpiresAt, LocalDateTime.now(ZoneOffset.UTC))
                 .set(EmailVerificationCode::getUsed, 1));
+        if (consumed != 1) throw new AuthException(ErrorCodes.PARAM_INVALID, "验证码错误或已过期");
     }
 
     /** 读取 classpath 模板（启动时一次），改样式只需改 resources/mail/*.html|.txt。 */

@@ -25,7 +25,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
  * <p>作用域限定在 {@link AdminDocumentController}，避免和 P08 的全局
  * {@code GlobalExceptionHandler} 抢同一批异常。
  */
-@RestControllerAdvice(assignableTypes = {AdminDocumentController.class, AdminPreviewController.class})
+@RestControllerAdvice(assignableTypes = {AdminDocumentController.class, AdminPreviewController.class, WebImportController.class})
 public class AdminDocumentExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AdminDocumentExceptionHandler.class);
@@ -39,6 +39,12 @@ public class AdminDocumentExceptionHandler {
         return ResponseEntity
                 .status(ErrorCodes.httpStatus(exc.getCode()))
                 .body(ApiResponse.fail(exc.getCode(), exc.getMessage(), trace));
+    }
+
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(HttpServletRequest request) {
+        return ResponseEntity.status(ErrorCodes.httpStatus(ErrorCodes.FORBIDDEN))
+                .body(ApiResponse.fail(ErrorCodes.FORBIDDEN, "无权查看该文档内容", TraceId.fromRequest(request)));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

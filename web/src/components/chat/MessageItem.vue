@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import CitationList from './CitationList.vue'
+import AnswerFeedback from './AnswerFeedback.vue'
+import type { FeedbackState } from '@/api/feedback'
 import { renderMarkdown } from '@/utils/markdown'
 import type { Citation } from '@/api/types'
 
 export interface UiMessage {
   id: string
+  feedback?: FeedbackState | null
   /** SSE 原文累积；界面显示 content，打字机从 raw 逐步搬到 content */
   raw?: string
   role: 'USER' | 'ASSISTANT'
   content: string
-  status: 'PENDING' | 'OK' | 'REFUSED' | 'ERROR' | 'STREAMING' | 'ABORTED'
+  status: 'PENDING' | 'REVIEWING' | 'OK' | 'REFUSED' | 'ERROR' | 'STREAMING' | 'ABORTED'
   refusalReason?: string | null
   errorCode?: string | null
   errorMessage?: string | null
@@ -20,11 +23,13 @@ export interface UiMessage {
 }
 
 const props = defineProps<{ message: UiMessage; thinkingSeconds?: number; typing?: boolean }>()
+defineEmits<{ feedback: [value: FeedbackState] }>()
 
 const html = computed(() => renderMarkdown(props.message.content))
 const isStreaming = computed(() => props.typing === true)
 
 const REFUSAL_LABEL: Record<string, string> = {
+  REVIEW_REJECTED: '审核未通过',
   OUT_OF_DOMAIN: '超出学生手册范围',
   QUESTION_BANNED: '问题含违禁词',
   ANSWER_BANNED: '答案含违禁词'
@@ -43,7 +48,13 @@ const REFUSAL_LABEL: Record<string, string> = {
 
     <div class="bubble">
       <div v-if="message.role === 'ASSISTANT'" class="byline">华电手册助手</div>
-      <template v-if="message.role === 'ASSISTANT' && message.status === 'REFUSED'">
+      <div v-if="message.status === 'REVIEWING'" class="waiting" role="status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+        </svg>
+        <div><strong>等待人工审核</strong><br>审核完成后会自动更新，也可以稍后回到本对话查看。</div>
+      </div>
+      <template v-else-if="message.role === 'ASSISTANT' && message.status === 'REFUSED'">
         <div class="refusal">
           <div class="refusal-head">
             <span class="tag warn">{{ REFUSAL_LABEL[message.refusalReason || ''] || '无法回答' }}</span>
@@ -71,6 +82,10 @@ const REFUSAL_LABEL: Record<string, string> = {
       <CitationList v-if="message.role === 'ASSISTANT' && message.status === 'OK'" :citations="message.citations" />
 
       <div v-if="message.role === 'ASSISTANT' && message.latencyMs" class="muted meta">耗时 {{ message.latencyMs }} ms</div>
+      <AnswerFeedback
+        v-if="message.role === 'ASSISTANT' && message.status === 'OK' && !isStreaming && message.content.trim()"
+        :id="message.id" :feedback="message.feedback" @saved="$emit('feedback', $event)"
+      />
     </div>
 
     <div v-if="message.role === 'USER'" class="avatar me" aria-hidden="true">我</div>
@@ -106,7 +121,7 @@ const REFUSAL_LABEL: Record<string, string> = {
 .avatar.me { color: #fff; background: var(--moss); border: 0; border-radius: 50%; }
 
 .bubble { min-width: 0; max-width: min(720px, 100%); }
-.msg.theirs .bubble { max-width: 100%; padding-top: 2px; }
+.msg.theirs .bubble { max-width: 100%; flex: 1; padding-top: 2px; }
 .msg.mine .bubble {
   max-width: min(560px, 100%);
   padding: 11px 18px;
@@ -162,6 +177,9 @@ const REFUSAL_LABEL: Record<string, string> = {
 @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes bounce { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-3px); opacity: 1; } }
 
+.waiting { display: flex; gap: 10px; color: var(--ink-2); font-size: 14px; line-height: 1.8; }
+.waiting strong, .waiting svg { color: var(--moss); }
+.waiting svg { flex: none; width: 20px; height: 20px; margin-top: 3px; }
 .refusal {
   padding: var(--s-3) var(--s-4);
   border: 1px solid color-mix(in srgb, var(--warn) 24%, var(--rule));

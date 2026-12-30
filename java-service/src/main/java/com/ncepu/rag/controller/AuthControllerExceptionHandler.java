@@ -51,6 +51,14 @@ public class AuthControllerExceptionHandler {
                 ErrorCodes.PARAM_INVALID, "请求体不是合法 JSON", traceId(request)));
     }
 
+    @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+    public ResponseEntity<ApiResponse<Void>> busy(Exception exception, HttpServletRequest request) {
+        org.slf4j.LoggerFactory.getLogger(getClass()).error("认证服务繁忙 trace={} type={}",
+                traceId(request), exception.getClass().getSimpleName());
+        return ResponseEntity.status(503).body(ApiResponse.fail(ErrorCodes.INTERNAL_ERROR,
+                "服务器繁忙，请稍后重试", traceId(request)));
+    }
+
     private String traceId(HttpServletRequest request) {
         // 与 TraceId.fromRequest 统一：X-Trace-Id 优先、兼容 X-Request-Id。
         // 只读 X-Request-Id 会让错误响应的 traceId 与链路日志不一致（P09 修正）。

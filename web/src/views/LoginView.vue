@@ -7,7 +7,7 @@ import CodeInput from '@/components/login/CodeInput.vue'
 import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/api/client'
 import { sendEmailCode } from '@/api/auth'
-import { useMascotState } from '@/composables/useMascotState'
+import { useMascotState, type FocusField } from '@/composables/useMascotState'
 import { usePointer } from '@/composables/usePointer'
 import { useCountdown } from '@/composables/useCountdown'
 import { maskIfPresent, sanitizeMessage } from '@/utils/mask'
@@ -49,13 +49,21 @@ watch(() => pointer.active.value, (v) => (mascot.pointerActive.value = v))
 const emailRegex = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 const codeComplete = computed(() => form.code.length === 6)
 
+function loginFailure(error: unknown) {
+  if (!(error instanceof ApiError) || error.status >= 500) {
+    window.alert('服务器繁忙，请稍后重试')
+    return
+  }
+  fail(error.message)
+}
+
 function clearErrors() {
   for (const k of Object.keys(errors)) errors[k] = null
   globalError.value = null
 }
 
-function setFocus(field: Parameters<typeof mascot.focus.value>[0] | null) {
-  mascot.focus.value = field as never
+function setFocus(field: FocusField) {
+  mascot.focus.value = field
 }
 
 function fail(msg: string) {
@@ -89,7 +97,7 @@ async function submitPassword() {
     await auth.loginWithPassword(form.account.trim(), form.password, form.remember)
     await goAfterLogin()
   } catch (e) {
-    fail(e instanceof ApiError ? e.message : '登录失败')
+    loginFailure(e)
   } finally {
     loading.value = false
     mascot.flags.loading = false
@@ -142,7 +150,7 @@ async function submitEmail() {
     if (!newUser) toast.value = '该邮箱已注册，已为你直接登录'
     await goAfterLogin()
   } catch (e) {
-    fail(e instanceof ApiError ? e.message : '登录失败')
+    loginFailure(e)
   } finally {
     loading.value = false
     mascot.flags.loading = false

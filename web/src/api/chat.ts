@@ -1,11 +1,12 @@
 import { type ApiResponse, type Citation, type DailyQuota, ErrorCode } from './types'
-import { ApiError, authHeaders } from './client'
+import { ApiError, authHeaders, getToken, unauthorized } from './client'
 
 /** SSE 七帧（docs/api/chat-sse.md §3）。 */
 export type SseEvent =
-  | { event: 'started'; data: { messageId: string; traceId: string; sessionId: string } }
+  | { event: 'started'; data: { messageId: string; traceId: string; sessionId: string; quota?: DailyQuota } }
   | { event: 'content'; data: { delta: string; seq: number } }
   | { event: 'citation'; data: { citations: Citation[] } }
+  | { event: 'review_pending'; data: { messageId: string } }
   | { event: 'refusal'; data: { reason: string; message: string } }
   | { event: 'error'; data: { code: string; message: string } }
   | { event: 'done'; data: { messageId: string; answerLen: number; citationCount: number } }
@@ -44,6 +45,7 @@ export async function streamChat(
   signal: AbortSignal,
   handlers: StreamHandlers
 ): Promise<void> {
+  const token = getToken()
   const resp = await fetch('/api/chat', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Trace-Id': traceId }),
@@ -64,7 +66,10 @@ export async function streamChat(
       payload?.message ?? `请求失败（HTTP ${resp.status}）`,
       payload?.traceId ?? ''
     )
-    if (payload?.code === ErrorCode.UNAUTHORIZED) throw err
+    if (payload?.code === ErrorCode.UNAUTHORIZED) {
+      unauthorized(token, payload.message)
+      throw err
+    }
     handlers.onPrepareError?.(err, payload?.code === ErrorCode.DAILY_QUOTA_EXHAUSTED
       ? payload.data as DailyQuota : undefined)
     return

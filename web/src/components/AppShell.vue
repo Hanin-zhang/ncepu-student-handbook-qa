@@ -12,10 +12,13 @@ const nav = [
   { to: '/admin/documents', label: '文档管理', icon: 'doc' },
   { to: '/admin/banned-words', label: '违禁词', icon: 'ban' },
   { to: '/admin/chat-logs', label: '问答日志', icon: 'chat' },
+  { to: '/admin/reviews', label: '回答审核', icon: 'review' },
+  { to: '/admin/feedback', label: '反馈管理', icon: 'feedback' },
   { to: '/admin/audit-logs', label: '审计日志', icon: 'list' },
   { to: '/admin/health', label: '系统健康', icon: 'pulse' }
 ]
 
+const visibleNav = computed(() => auth.isAdmin ? nav : nav.filter(item => item.icon === 'review'))
 const displayName = computed(() => auth.user?.displayName || auth.user?.username || '未登录')
 
 /** 纯视觉状态：桌面导航折叠、移动端导航抽屉。 */
@@ -58,7 +61,7 @@ async function onLogout() {
 
       <nav>
         <RouterLink
-          v-for="item in nav"
+          v-for="item in visibleNav"
           :key="item.to"
           :to="item.to"
           :class="{ active: route.path === item.to }"
@@ -76,6 +79,13 @@ async function onLogout() {
             </template>
             <template v-else-if="item.icon === 'chat'">
               <path d="M4 5h16v11H9l-5 4z" />
+            </template>
+            <template v-else-if="item.icon === 'review'">
+              <path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6zM8.5 12l2.5 2.5L16 9" />
+            </template>
+            <template v-else-if="item.icon === 'feedback'">
+              <path d="M8 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-5 3z" />
+              <path d="m8 11 3 3 5-6" />
             </template>
             <template v-else-if="item.icon === 'list'">
               <path d="M5 4h14v16H5z" />

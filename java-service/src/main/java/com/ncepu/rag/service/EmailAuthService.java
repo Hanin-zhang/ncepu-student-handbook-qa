@@ -17,8 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 
 /**
@@ -43,11 +42,17 @@ public class EmailAuthService {
     private final AppProperties properties;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
+    private final LoginActivity activity;
+    private final TransactionTemplate transactions;
+
     public EmailAuthService(EmailCodeService codeService, SysUserMapper userMapper,
                             SysUserRoleMapper userRoleMapper, SysRoleMapper roleMapper,
                             JwtService jwtService, AuditService auditService,
                             AppProperties properties,
-                            org.springframework.security.crypto.password.PasswordEncoder passwordEncoder) {
+                            org.springframework.security.crypto.password.PasswordEncoder passwordEncoder, LoginActivity activity,
+                            TransactionTemplate transactions) {
+        this.transactions = transactions;
+        this.activity = activity;
         this.codeService = codeService;
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
@@ -92,6 +97,7 @@ public class EmailAuthService {
 
         AuthUser principal = new AuthUser(user.getId(), user.getUsername(), user.getDisplayName(), roles);
         String token = jwtService.issue(principal);
+        activity.record(user.getId());
         auditService.loginSuccess(principal, traceId);
         log.info("邮箱登录成功 user_id={} created={}", user.getId(), created);
         return new EmailLoginResp(token, properties.jwt().expireSeconds(), roles,
@@ -131,7 +137,11 @@ public class EmailAuthService {
         user.setDisplayName(customUsername ? username : displayNameFrom(email));
         user.setStatus(1);
         try {
-            userMapper.insert(user);
+            // 注册用户与默认角色共同提交，BCrypt 和普通登录不占用该事务。
+            transactions.executeWithoutResult(tx -> {
+                userMapper.insert(user);
+                userRoleMapper.insertRelation(user.getId(), student.getId());
+            });
         } catch (DuplicateKeyException ex) {
             SysUser existing = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                     .eq(SysUser::getEmail, email).last("LIMIT 1"));
@@ -142,10 +152,6 @@ public class EmailAuthService {
             throw new AuthException(ErrorCodes.DUPLICATE_RESOURCE, "用户名已被占用，请换一个或留空");
         }
 
-        // Mapper 只提供 insertRelation（INSERT IGNORE），并发重复绑定不会报错
-        userRoleMapper.insertRelation(user.getId(), student.getId());
-
-        user.setLastLoginAt(LocalDateTime.now(ZoneOffset.UTC));
         return user;
     }
 

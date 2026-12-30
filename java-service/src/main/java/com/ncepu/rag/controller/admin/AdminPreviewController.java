@@ -14,6 +14,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @RestController
 @RequestMapping("/api/admin/documents")
@@ -36,6 +37,8 @@ public class AdminPreviewController {
     }
 
     @GetMapping("/{id}/chunks/{index}")
+    @PreAuthorize("hasRole('ADMIN') or (hasRole('REVIEWER') and " +
+            "@reviewService.canReadChunk(#request.getParameter('review'), #id, #index))")
     public ResponseEntity<ApiResponse<String>> chunk(@PathVariable("id") String id,
             @PathVariable("index") int index, HttpServletRequest request) {
         var doc = requireSuccess(id);

@@ -13,6 +13,7 @@ import com.ncepu.rag.entity.ChatSession;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
 import com.ncepu.rag.mapper.ChatSessionMapper;
+import com.ncepu.rag.mapper.FeedbackMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,7 @@ class SessionServiceTest {
         modelCatalog = mock(com.ncepu.rag.config.ModelCatalog.class);
         when(modelCatalog.contains(any())).thenReturn(true);
         when(modelCatalog.isEmpty()).thenReturn(false);
-        service = new SessionService(mapper, messageMapper, citationMapper, modelCatalog, "configured");
+        service = new SessionService(mapper, messageMapper, citationMapper, mock(FeedbackMapper.class), modelCatalog, "configured");
     }
 
     @Test
@@ -133,7 +134,7 @@ class SessionServiceTest {
 
     @Test
     void enableRequiresGatewayConfiguration() {
-        var unconfigured = new SessionService(mapper, messageMapper, citationMapper, modelCatalog, "");
+        var unconfigured = new SessionService(mapper, messageMapper, citationMapper, mock(FeedbackMapper.class), modelCatalog, "");
         when(mapper.selectById(5L)).thenReturn(session(5L, 7L, 0));
         assertThatThrownBy(() -> unconfigured.updateMemory(5L, 7L, true))
                 .isInstanceOf(ChatException.class)

@@ -49,7 +49,7 @@ public interface SessionSummaryMapper {
               AND a.role='ASSISTANT' AND a.status='OK'
               AND TRIM(a.content)<>'' AND TRIM(q.content)<>''
               AND NOT EXISTS (SELECT 1 FROM chat_message p WHERE p.session_id=a.session_id
-                  AND p.user_id=a.user_id AND p.role='ASSISTANT' AND p.status='PENDING'
+                  AND p.user_id=a.user_id AND p.role='ASSISTANT' AND p.status IN ('PENDING','REVIEWING')
                   AND p.id>#{after} AND p.id<a.id)
             ORDER BY a.id LIMIT 128
             """)

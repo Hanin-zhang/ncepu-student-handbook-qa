@@ -30,6 +30,7 @@ from app.grpc_gen_loader import pb2
 from app.models.llm_provider import LLMError
 from app.rag.banned_words import BannedWordMatcher, from_proto_words
 from app.rag.context import QueryContext, resolve_question, timing_evidence
+from app.rag.evidence import direct_article, exam_evidence, organize, sensitive, supported
 from app.rag.generator import (
     AnswerContent,
     AnswerRefusal,
@@ -50,6 +51,7 @@ from app.rag.tokenizer import CharRatioCounter
 from app.store.memory_store import MemoryStore
 
 logger = logging.getLogger("rag_service.pipeline")
+_blocked_counts: dict[str, int] = {}
 
 _REFUSAL_REASON = {
     GuardReason.QUESTION_BANNED: pb2.REFUSAL_REASON_QUESTION_BANNED,
@@ -164,14 +166,11 @@ async def run_chat(
     guard_result = guard.check_question(question, banned_words)
     if guard_result.blocked:
         # 只记原因/命中词长度，不记问题原文、不记词条原文（NFR-12 / Q-13）。
-        logger.warning(
-            "问题被拦截 reason=%s hit_len=%d banned_words=%d version=%d trace_id=%s",
-            guard_result.reason.value if guard_result.reason else "UNKNOWN",
-            len(guard_result.hit or ""),
-            len(banned_words),
-            request.banned_words_version,
-            trace_id,
-        )
+        reason = guard_result.reason.value if guard_result.reason else "UNKNOWN"
+        count = _blocked_counts.get(reason, 0) + 1
+        _blocked_counts[reason] = count
+        if count % 100 == 1:
+            logger.warning("问题被拦截 reason=%s total=%d trace_id=%s", reason, count, trace_id)
         yield _event(
             pb2.CHAT_EVENT_REFUSAL,
             seq,
@@ -228,17 +227,21 @@ async def run_chat(
     follow_up = search_question != question
 
     try:
+        retrieval_start = time.perf_counter()
+        active_web_ids = tuple(request.retrieval.active_web_ids)
         chunks = await retriever.retrieve(
             search_question,
             top_k=top_k,
             score_threshold=threshold,
             mode=mode,
+            **({"active_web_ids": active_web_ids} if active_web_ids else {}),
         )
 
     except RetrievalError as exc:
         logger.warning("检索不可用 trace_id=%s: %s", trace_id, exc)
         await _abort(context, grpc.StatusCode.UNAVAILABLE, "retrieval")
 
+    logger.debug("retrieval_ms=%.2f trace_id=%s", (time.perf_counter() - retrieval_start) * 1000, trace_id)
     if not chunks:
         if follow_up:
             for event in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
@@ -255,7 +258,7 @@ async def run_chat(
 
     fixed_text = skill.system_prompt + search_question
     kept = select_chunks_within_budget(
-        chunks,
+        organize(search_question, chunks),
         budget_tokens=settings.prompt_budget_tokens,
         fixed_text=fixed_text,
     )
@@ -278,7 +281,8 @@ async def run_chat(
             except Exception as exc:
                 logger.warning("长期记忆检索失败 trace_id=%s type=%s", trace_id, type(exc).__name__)
 
-    evidence = timing_evidence(query, kept)
+    evidence = (direct_article(search_question, kept) or exam_evidence(search_question, kept)
+                or timing_evidence(query, kept))
     if evidence:
         citations = build_citations(range(1, len(evidence) + 1), evidence,
                                     snippet_length=settings.citation_snippet_length)
@@ -292,7 +296,8 @@ async def run_chat(
 
     # Keep streaming for ordinary answers. A follow-up without direct evidence or an
     # explicit layout preference needs the final citations before the text can be shown.
-    buffer_answer = follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
+    verify = sensitive(search_question, kept)
+    buffer_answer = verify or follow_up or CLAUSES_FIRST in preferences or BULLET_POINTS in preferences
     messages = build_messages(skill, search_question, kept, memory_context=memory_context)
     if conversation.turns or conversation.summary:
         # 按实际格式计算剩余空间，包含资料标题、编号、偏好及会话边界提示。
@@ -320,7 +325,12 @@ async def run_chat(
 
     had_content = False
     try:
+        model_start = time.perf_counter()
+        first_event = True
         async for event in stream.events():
+            if first_event:
+                first_event = False
+                logger.debug("model_first_event_ms=%.2f trace_id=%s", (time.perf_counter() - model_start) * 1000, trace_id)
             if isinstance(event, AnswerContent):
                 if not event.text:
                     continue
@@ -346,7 +356,8 @@ async def run_chat(
                 return
             elif isinstance(event, AnswerResult):
                 if buffer_answer:
-                    if follow_up and not event.citations:
+                    if (follow_up and not event.citations) or (verify and not supported(
+                            search_question, event.content, event.citations, kept)):
                         for reply in _complete_reply(trace_id, "这次没有找到可直接引用的条文。请补充你想查询的具体事项。"):
                             yield reply
                         return

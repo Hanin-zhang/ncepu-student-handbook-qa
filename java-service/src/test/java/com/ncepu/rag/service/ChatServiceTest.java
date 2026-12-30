@@ -17,6 +17,7 @@ import com.ncepu.rag.grpc.ErrorInfo;
 import com.ncepu.rag.grpc.RefusalInfo;
 import com.ncepu.rag.mapper.ChatCitationMapper;
 import com.ncepu.rag.mapper.ChatMessageMapper;
+import com.ncepu.rag.mapper.WebSourceMapper;
 import com.ncepu.rag.mapper.SessionSummaryMapper;
 import com.ncepu.rag.security.AuthUser;
 import com.ncepu.rag.title.TitleService;
@@ -54,12 +55,13 @@ class ChatServiceTest {
 
     private SessionService sessionService;
     private ChatMessageMapper messageMapper;
-    private final SessionSummaryMapper summaries = mock(SessionSummaryMapper.class);
     private ChatCitationMapper citationMapper;
     private BannedWordService bannedWordService;
     private AuditService auditService;
     private TitleService titleService;
     private ChatService service;
+    private ReviewService reviews;
+    private final SessionSummaryMapper summaries = mock(SessionSummaryMapper.class);
 
     private final AuthUser user = new AuthUser(1L, "u1", "u1", List.of("STUDENT"));
 
@@ -71,24 +73,55 @@ class ChatServiceTest {
         bannedWordService = mock(BannedWordService.class);
         auditService = mock(AuditService.class);
         titleService = mock(TitleService.class);
+        reviews = mock(ReviewService.class);
 
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.VECTOR), auditService,
-                titleService, mock(DailyQuotaService.class), summaries);
+                titleService, mock(DailyQuotaService.class), mock(WebSourceMapper.class), reviews, summaries);
 
         when(sessionService.requireOwned(7L, 1L)).thenReturn(session());
     }
 
     @Test
+    void reviewModeIsFixedAtPreparationEvenIfDisabledDuringGeneration() {
+        when(reviews.required()).thenReturn(true);
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        stubInsertIds();
+        ChatContext ctx = service.prepare(user, new ChatReq("7", "转专业"), "manual");
+        when(reviews.required()).thenReturn(false);
+        service.finish(ctx, new ChatOutcome("未审核", List.of(), null, null));
+        verify(reviews).enqueue(eq(101L), eq("未审核"), eq(List.of()), org.mockito.ArgumentMatchers.anyInt());
+        verify(messageMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void partialManualDraftIsNotPersistedOnError() {
+        when(reviews.required()).thenReturn(true);
+        when(messageMapper.selectList(any())).thenReturn(List.of());
+        when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
+        when(messageMapper.update(any(), any())).thenReturn(1);
+        stubInsertIds();
+        ChatContext ctx = service.prepare(user, new ChatReq("7", "转专业"), "interrupted");
+        var error = ErrorInfo.newBuilder().setCode("LLM_INTERRUPTED").build();
+        service.finish(ctx, new ChatOutcome("未审核", List.of(), null, error));
+        assertThat(captureUpdate().getParamNameValuePairs().values())
+                .contains("ERROR").doesNotContain("未审核");
+    }
+
+    @Test
     void hybridModeIsIncludedInChatRequest() {
+        WebSourceMapper sources = mock(WebSourceMapper.class);
+        when(sources.activeIds()).thenReturn(List.of("web-current"));
         service = new ChatService(sessionService, messageMapper, citationMapper,
                 bannedWordService, TestTransactions.template(), props(AppProperties.SearchMode.HYBRID),
-                auditService, titleService, mock(DailyQuotaService.class), summaries);
+                auditService, titleService, mock(DailyQuotaService.class), sources, mock(ReviewService.class), summaries);
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(bannedWordService.enabledSnapshot()).thenReturn(snapshot());
         stubInsertIds();
         var request = service.prepare(user, new ChatReq("7", "转专业"), "p20").grpcRequest();
         assertThat(request.getRetrieval().getModeValue()).isEqualTo(2);
+        assertThat(request.getRetrieval().getActiveWebIdsList()).containsExactly("web-current");
     }
 
     // ---------------------------------------------------------------- prepare
@@ -137,8 +170,9 @@ class ChatServiceTest {
         untitled.setTitle("新会话");
         untitled.setTitleSource("AUTO");
         untitled.setMemoryEnabled(true);
-        when(summaries.load(7L, 1L)).thenReturn(new SessionSummaryMapper.Snapshot(8L, "较早会话", "转专业"));
+        when(summaries.load(7L, 1L)).thenReturn(new SessionSummaryMapper.Snapshot(8L, "previous", "topic"));
         when(sessionService.requireOwned(7L, 1L)).thenReturn(untitled);
+        when(sessionService.touch(7L, "那什么时候申请？", true)).thenReturn(true);
         var firstQuestion = message(10L, ChatRole.USER, ChatMessageStatus.OK, "转专业需要什么条件？");
         var firstAnswer = message(11L, ChatRole.ASSISTANT, ChatMessageStatus.OK, "请查看教务通知。");
         var lastQuestion = message(12L, ChatRole.USER, ChatMessageStatus.OK, "有哪些限制？");
@@ -153,8 +187,8 @@ class ChatServiceTest {
         var request = service.prepare(user, new ChatReq("7", "那什么时候申请？"), "trace-2").grpcRequest();
 
         assertThat(request.getMemoryEnabled()).isTrue();
-        assertThat(request.getSessionSummary()).isEqualTo("较早会话");
-        assertThat(request.getSummarySubject()).isEqualTo("转专业");
+        assertThat(request.getSessionSummary()).isEqualTo("previous");
+        assertThat(request.getSummarySubject()).isEqualTo("topic");
         assertThat(request.getHistoryList())
                 .extracting(turn -> turn.getRole() + " " + turn.getContent())
                 .containsExactly("user 转专业需要什么条件？", "assistant 请查看教务通知。",

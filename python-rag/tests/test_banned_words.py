@@ -48,7 +48,26 @@ def test_hit_scope_reflects_matcher_scope() -> None:
     assert answer_hit is not None and answer_hit.scope == "ANSWER"
 
 
-def test_holdback_covers_longest_word() -> None:
-    matcher = BannedWordMatcher([BannedWord("一二三四五")], scope="ANSWER")
-    assert matcher.holdback_chars >= len("一二三四五")
+def test_hold_only_live_overlapping_prefixes() -> None:
+    matcher = BannedWordMatcher([BannedWord("一二三四五"), BannedWord("二四五")])
+    assert matcher.feed("正常一二") is None
+    assert matcher.safe_end == 2
+    assert matcher.feed("四") is None
+    assert matcher.safe_end == 3
+    assert matcher.feed("六") is None
+    assert matcher.safe_end == 6
     assert normalize_text(" 全 角 Ａ ") == "全角a"
+
+
+def test_cached_rules_isolate_requests_and_refresh_with_content() -> None:
+    words = [BannedWord("ss词")]
+    first = BannedWordMatcher(words)
+    second = BannedWordMatcher(words)
+    assert first.feed("正常ß") is None
+    assert first.safe_end == 2
+    assert second.feed("词") is None
+    assert second.safe_end == 1
+    hit = first.feed("词")
+    assert hit and hit.raw_index == 2
+    assert BannedWordMatcher([]).check_full("ß词") is None
+    assert BannedWordMatcher([BannedWord("新词")]).check_full("新词")

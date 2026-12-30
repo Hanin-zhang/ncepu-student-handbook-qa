@@ -16,6 +16,9 @@ npm test           # 在完整仓库中校验速查摘录和出处
 开发服务器把 `/api` 代理到 `http://127.0.0.1:8080`（见 `vite.config.ts`），
 这样前端不需要处理 CORS；后端仍需 `CORS_ALLOWED_ORIGINS` 与前端地址一致（直连时才有意义）。
 
+回答下方的「你可能还想问」默认关闭。需要恢复时，在前端构建环境中设置
+`VITE_CHAT_FOLLOW_UPS=true` 并重新构建。首页常见问题和用户主动追问不受影响。
+
 ## 页面
 
 | 路由 | 说明 | 权限 |
@@ -26,6 +29,7 @@ npm test           # 在完整仓库中校验速查摘录和出处
 | `/admin/documents` | 文档上传 / 列表 / 详情+分块预览 | ADMIN |
 | `/admin/banned-words` | 违禁词 CRUD | ADMIN |
 | `/admin/chat-logs` | 问答日志（拒答筛选、时间区间） | ADMIN |
+| `/admin/feedback` | 回答反馈筛选、查看问答与引用、记录处理结果 | ADMIN |
 | `/admin/audit-logs` | 审计日志 | ADMIN |
 | `/admin/health` | 系统健康（Java / Python / 依赖） | ADMIN |
 

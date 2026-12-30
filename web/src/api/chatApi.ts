@@ -6,8 +6,23 @@ export const getDailyQuota = () => request<DailyQuota>('/api/chat/quota')
 export const listSessions = (page = 1, size = 50) =>
   request<PageResult<SessionItem>>('/api/sessions', { query: { page, size } })
 
+export interface SessionWindow {
+  pinnedItems: SessionItem[]
+  items: SessionItem[]
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+export const fetchWindow = (cursor?: string, size?: number) =>
+  request<SessionWindow>('/api/sessions/window', { query: { cursor, size } })
+
+export const sessionSummary = (id: string) => request<SessionItem>(`/api/sessions/${id}`)
+
+export const pinSession = (id: string, pinned: boolean) =>
+  request<SessionItem>(`/api/sessions/${id}/pin`, { method: 'PATCH', body: { pinned } })
+
 export const createSession = (title?: string | null, modelId?: string | null, memoryEnabled = false) =>
-  request<SessionMemoryResp>('/api/sessions', {
+  request<SessionMemoryResp & {session: SessionItem}>('/api/sessions', {
     method: 'POST',
     body: { title: title ?? null, modelId: modelId ?? null, memoryEnabled }
   })

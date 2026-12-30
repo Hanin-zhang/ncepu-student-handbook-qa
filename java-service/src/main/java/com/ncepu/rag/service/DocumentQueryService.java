@@ -11,12 +11,14 @@ import com.ncepu.rag.entity.DocDocument;
 import com.ncepu.rag.entity.DocumentStatus;
 import com.ncepu.rag.mapper.DocChunkMetaMapper;
 import com.ncepu.rag.mapper.DocDocumentMapper;
+import com.ncepu.rag.mapper.WebSourceMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 管理端文档查询（P10：R-11 列表 / R-12 详情+分块预览）。
@@ -45,9 +47,11 @@ public class DocumentQueryService {
 
     private final DocDocumentMapper documentMapper;
     private final DocChunkMetaMapper chunkMetaMapper;
+    private final WebSourceMapper webSources;
 
     public DocumentQueryService(DocDocumentMapper documentMapper,
-                                DocChunkMetaMapper chunkMetaMapper) {
+                                DocChunkMetaMapper chunkMetaMapper, WebSourceMapper webSources) {
+        this.webSources = webSources;
         this.documentMapper = documentMapper;
         this.chunkMetaMapper = chunkMetaMapper;
     }
@@ -73,11 +77,14 @@ public class DocumentQueryService {
         }
 
         List<DocumentView> items = new ArrayList<>(rows.size());
+        Set<String> active = rows.stream().anyMatch(row -> row.getId().startsWith("web-"))
+                ? Set.copyOf(webSources.activeIds()) : Set.of();
         for (DocDocument row : rows) {
             items.add(new DocumentView(
                     row.getId(), row.getFileName(), row.getTitle(), row.getVersion(),
                     row.getStatus(), row.getSizeBytes(), row.getChunkCount(),
-                    row.getErrorMessage(), row.getCreatedAt(), row.getUpdatedAt()));
+                    row.getErrorMessage(), row.getCreatedAt(), row.getUpdatedAt(),
+                    row.getId().startsWith("web-") ? active.contains(row.getId()) : null));
         }
         return new PageResult<>(items, total, page, size);
     }

@@ -120,6 +120,7 @@ def retrieve_chunks(
     store: QdrantStore,
     top_k: int = 5,
     score_threshold: float | None = None,
+    active_web_ids: Sequence[str] = (),
 ):
     """将用户问题向量化，并从 Qdrant 检索相关文本块。"""
 
@@ -129,10 +130,17 @@ def retrieve_chunks(
     if top_k <= 0:
         raise ValueError("top_k 必须大于 0")
 
+    import logging
+    import time
+    start = time.perf_counter()
     query_vector = embedder.embed_query(query)
-
-    return store.search(
+    embedded = time.perf_counter()
+    hits = store.search(
         query_vector=query_vector,
         limit=top_k,
         score_threshold=score_threshold,
+        query_filter=QdrantStore.published_filter(active_web_ids),
     )
+    logging.getLogger(__name__).debug("embedding_ms=%.2f vector_search_ms=%.2f",
+                                     (embedded - start) * 1000, (time.perf_counter() - embedded) * 1000)
+    return hits

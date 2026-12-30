@@ -71,7 +71,8 @@ export interface SessionItem {
   title: string
   modelId: string | null
   updatedAt: string
-  messageCount: number
+  messageCount?: number
+  pinnedAt?: string | null
   titleSource: 'AUTO' | 'USER' | null
   memoryEnabled: boolean
 }
@@ -106,10 +107,11 @@ export interface Citation {
 }
 
 export interface MessageItem {
+  feedback?: import('./feedback').FeedbackState | null
   messageId: string
   role: 'USER' | 'ASSISTANT'
   content: string
-  status: 'PENDING' | 'OK' | 'REFUSED' | 'ERROR'
+  status: 'PENDING' | 'REVIEWING' | 'OK' | 'REFUSED' | 'ERROR'
   refusalReason: string | null
   modelId: string | null
   latencyMs: number | null
@@ -119,6 +121,7 @@ export interface MessageItem {
 
 export interface DocumentItem {
   docId: string
+  webActive?: boolean | null
   fileName: string
   title: string
   version: string

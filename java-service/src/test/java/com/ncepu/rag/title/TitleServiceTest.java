@@ -170,4 +170,21 @@ class TitleServiceTest {
         assertThat(TitleService.endpointCandidates("http://h:11434"))
                 .containsExactly("http://h:11434/v1/chat/completions", "http://h:11434/chat/completions");
     }
+
+    @Test
+    void deduplicatesWhileGenerating() throws Exception {
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(mapper.selectById(1L)).thenAnswer(call -> {
+            started.countDown();
+            release.await(3, java.util.concurrent.TimeUnit.SECONDS);
+            return session("新会话", "AUTO");
+        });
+        service.submit(1L, "转专业需要什么条件？");
+        assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        for (int i = 0; i < 100; i++) service.submit(1L, "第二个问题");
+        release.countDown();
+        service.shutdown();
+        verify(mapper).selectById(1L);
+    }
 }

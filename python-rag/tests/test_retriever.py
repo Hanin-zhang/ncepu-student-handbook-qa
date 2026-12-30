@@ -67,13 +67,13 @@ def test_payload_to_chunk() -> None:
     assert c.chunk_index == 3 and c.score == 0.88
 
 
-def test_filter_is_none_and_threshold_off() -> None:
+def test_unpublished_web_hidden_and_threshold_off() -> None:
     store = FakeStore([])
     retriever = VectorRetriever(FakeEmbedder(), store, retrieve_fn=retrieve_chunks)
 
     asyncio.run(retriever.retrieve("问题", top_k=3, score_threshold=0.0))
 
-    assert store.calls[0]["query_filter"] is None
+    assert store.calls[0]["query_filter"].must_not[0].key == "is_web"
     assert store.calls[0]["score_threshold"] is None
 
 

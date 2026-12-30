@@ -263,6 +263,69 @@ class SseStreamBridgeTest {
         return captor.getValue();
     }
 
+    @Test
+    void manualReviewOnlySignalsPendingAfterSavingTheDraft() {
+        RecordingSseSink sink = new RecordingSseSink();
+        FakeStreamer streamer = new FakeStreamer(observer -> {
+            observer.onNext(content("未审核", 1));
+            observer.onNext(citationChunk());
+            observer.onNext(finished(3));
+            observer.onCompleted();
+        });
+        var ctx = manualContext();
+        org.mockito.Mockito.doAnswer(call -> {
+            assertThat(sink.names()).containsExactly("started");
+            return null;
+        }).when(chatService).finish(eq(ctx), any());
+        bridge(streamer, new SseBridgeSettings(5000, 1000, 3000)).start(ctx, sink);
+        assertThat(awaitComplete(sink)).isTrue();
+        assertThat(sink.names()).containsExactly("started", "review_pending", "done");
+        assertThat(sink.last().data()).isEqualTo(new ChatSseEvents.Done("9", 0, 0));
+        var draft = captureOutcome(ctx);
+        assertThat(draft.answer()).isEqualTo("未审核");
+        assertThat(draft.citations()).hasSize(1);
+    }
+
+    @Test
+    void lateRefusalInManualModeHidesPriorContentAndCitations() {
+        var sink = new RecordingSseSink();
+        var streamer = new FakeStreamer(observer -> {
+            observer.onNext(content("未审核", 1));
+            observer.onNext(citationChunk());
+            observer.onNext(refusalChunk());
+            observer.onCompleted();
+        });
+        bridge(streamer, new SseBridgeSettings(5000, 1000, 3000)).start(manualContext(), sink);
+        assertThat(awaitComplete(sink)).isTrue();
+        assertThat(sink.names()).containsExactly("started", "refusal", "done");
+        assertThat(sink.last().data()).isEqualTo(new ChatSseEvents.Done("9", 0, 0));
+    }
+
+    @Test
+    void failedSubmissionDoesNotSignalSuccessOrExposeDraft() {
+        var ctx = manualContext();
+        var sink = new RecordingSseSink();
+        var streamer = new FakeStreamer(observer -> {
+            observer.onNext(content("未审核", 1));
+            observer.onNext(finished(3));
+            observer.onCompleted();
+        });
+        org.mockito.Mockito.doThrow(new IllegalStateException("DB")).doNothing()
+                .when(chatService).finish(eq(ctx), any());
+        bridge(streamer, new SseBridgeSettings(5000, 1000, 3000)).start(ctx, sink);
+        assertThat(awaitComplete(sink)).isTrue();
+        assertThat(sink.names()).containsExactly("started", "error", "done");
+        var calls = ArgumentCaptor.forClass(ChatOutcome.class);
+        verify(chatService, org.mockito.Mockito.times(2)).finish(eq(ctx), calls.capture());
+        assertThat(calls.getValue().error().getCode()).isEqualTo("REVIEW_FAILED");
+        assertThat(calls.getValue().answer()).isEmpty();
+    }
+
+    private static ChatContext manualContext() {
+        return new ChatContext(1L, 7L, 9L, "trace-1", "q", null,
+                ChatRequest.getDefaultInstance(), System.nanoTime(), null, null, true);
+    }
+
     private static ChatContext context() {
         return new ChatContext(1L, 7L, 9L, "trace-1", "q", null,
                 ChatRequest.getDefaultInstance(), System.nanoTime(), null);

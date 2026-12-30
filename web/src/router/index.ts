@@ -17,6 +17,8 @@ const router = createRouter({
         { path: 'documents', name: 'admin-documents', component: () => import('@/views/admin/DocumentsView.vue') },
         { path: 'banned-words', name: 'admin-words', component: () => import('@/views/admin/BannedWordsView.vue') },
         { path: 'chat-logs', name: 'admin-chat-logs', component: () => import('@/views/admin/ChatLogsView.vue') },
+        { path: 'reviews', name: 'admin-reviews', component: () => import('@/views/admin/ReviewsView.vue'), meta: { review: true } },
+        { path: 'feedback', name: 'admin-feedback', component: () => import('@/views/admin/FeedbackView.vue') },
         { path: 'audit-logs', name: 'admin-audit-logs', component: () => import('@/views/admin/AuditLogsView.vue') },
         { path: 'health', name: 'admin-health', component: () => import('@/views/admin/HealthView.vue') }
       ]
@@ -35,7 +37,7 @@ router.beforeEach(async (to) => {
   } catch {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
-  if (to.meta.admin && !auth.isAdmin) return { name: 'forbidden' }
+  if (to.meta.review ? !auth.canReview : to.meta.admin && !auth.isAdmin) return { name: 'forbidden' }
   return true
 })
 

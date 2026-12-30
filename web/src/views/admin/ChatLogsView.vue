@@ -11,7 +11,7 @@ import type { ChatLogItem, PageResult } from '@/api/types'
 const paged = usePaged<ChatLogItem>()
 const filters = reactive({ refused: '', userId: '', from: '', to: '' })
 
-const STATUS_TAG: Record<string, string> = { OK: 'ok', REFUSED: 'warn', ERROR: 'err', PENDING: 'brand' }
+const STATUS_TAG: Record<string, string> = { OK: 'ok', REFUSED: 'warn', ERROR: 'err', PENDING: 'brand', REVIEWING: 'warn' }
 
 function load() {
   return paged.run(() =>

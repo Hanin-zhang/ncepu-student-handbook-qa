@@ -96,9 +96,9 @@ class BannedWordServiceTest {
     }
 
     @Test
-    @DisplayName("快照每次查库且只取 enabled=1")
+    @DisplayName("快照只查一次且只取 enabled=1")
     @SuppressWarnings("unchecked")
-    void enabledSnapshotQueriesEnabledEveryTime() {
+    void enabledSnapshotQueriesEnabledOnce() {
         when(mapper.selectList(any())).thenReturn(List.of());
 
         service.enabledSnapshot();
@@ -107,7 +107,7 @@ class BannedWordServiceTest {
         ArgumentCaptor<Wrapper<BannedWord>> captor =
                 ArgumentCaptor.forClass(Wrapper.class);
 
-        verify(mapper, times(2)).selectList(captor.capture());
+        verify(mapper, times(1)).selectList(captor.capture());
 
         // 验证 MyBatis-Plus 查询条件包含 enabled 字段
         assertThat(captor.getValue().getSqlSegment())
@@ -125,6 +125,8 @@ class BannedWordServiceTest {
         long second = service.enabledSnapshot().version();
 
         assertThat(second).isEqualTo(first);
+        when(mapper.deleteById(3L)).thenReturn(1);
+        service.delete(3L);
 
         when(mapper.selectList(any())).thenReturn(List.of(
                 row(1L, "敏感词", "QUESTION", 1, "CONTAINS"),

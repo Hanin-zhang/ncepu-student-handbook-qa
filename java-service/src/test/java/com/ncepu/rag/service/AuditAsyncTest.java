@@ -15,7 +15,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 审计异步化的两个关键行为：最终会写入、队列满不阻塞业务线程。 */
+/** 审计异步化的两个关键行为：最终会写入、满载时提供背压。 */
 class AuditAsyncTest {
 
     private final AuditLogMapper mapper = mock(AuditLogMapper.class);
@@ -39,7 +39,7 @@ class AuditAsyncTest {
         assertThat(elapsedMs).isLessThan(200);
 
         long deadline = System.currentTimeMillis() + 3000;
-        while (inserts.get() == 0 && System.currentTimeMillis() < deadline) {
+        while (service.writtenCount() == 0 && System.currentTimeMillis() < deadline) {
             Thread.sleep(20);
         }
         assertThat(inserts.get()).isEqualTo(1);
@@ -48,11 +48,22 @@ class AuditAsyncTest {
     }
 
     @Test
-    @DisplayName("队列满时丢弃并计数，调用方不阻塞")
-    void queueFullDropsWithoutBlocking() throws Exception {
+    void retriesTemporaryFailure() {
+        when(mapper.insert(any(AuditLog.class)))
+                .thenThrow(new org.springframework.dao.CannotAcquireLockException("busy")).thenReturn(1);
+        AuditService service = new AuditService(mapper, json, true, 1, 1);
+        service.record("LOGIN", 1L, "USER", "1", "SUCCESS", null, "retry");
+        service.shutdown();
+        assertThat(service.writtenCount()).isOne();
+        assertThat(service.failedCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("满载时由提交线程协助，全部写入")
+    void queueFullRunsInline() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         when(mapper.insert(any(AuditLog.class))).thenAnswer(invocation -> {
-            release.await(5, TimeUnit.SECONDS);   // 卡住唯一的写线程
+            if (Thread.currentThread().getName().startsWith("audit-writer")) release.await(5, TimeUnit.SECONDS);   // 卡住唯一的写线程
             return 1;
         });
         // 1 个写线程 + 容量 1 的队列：第 1 条在跑、第 2 条排队，其余必然被拒
@@ -62,9 +73,11 @@ class AuditAsyncTest {
             service.record("LOGIN", 1L, "USER", "1", "SUCCESS", null, "t-" + i);
         }
 
-        assertThat(service.droppedCount()).isGreaterThan(0);
+        assertThat(service.droppedCount()).isZero();
+        assertThat(service.writtenCount()).isGreaterThanOrEqualTo(3);
 
         release.countDown();
         service.shutdown();
+        assertThat(service.writtenCount()).isEqualTo(5);
     }
 }

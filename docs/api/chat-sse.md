@@ -1,4 +1,4 @@
-# `/api/chat` SSE 契约（P09 冻结）
+# `/api/chat` SSE 契约
 
 > 本文件是 P09 / P11 共用的**字段级**契约。前端只能按这里解析，不要从代码猜字段。
 > 原型：`docs/02-总体设计.md` R-08、`docs/03-详细设计技术方案.md` §3.5。
@@ -47,7 +47,7 @@
 
 超限时 `POST /api/chat` 在第一帧前返回 HTTP 429 和业务码 4002，`data` 同样携带额度快照。客户端保留草稿，按重置时间刷新。相同用户、会话、问题和 trace 的已完成请求仍可回放。详见 [P17 实现说明](../P17-实现说明.md)。
 
-## 3. 七个帧
+## 3. 事件类型
 
 每个帧：`event: <name>` + `data: <JSON>` + 空行。
 
@@ -56,6 +56,7 @@
 | `started` | `messageId` string、`traceId` string、`sessionId` string | 首帧，先于任何内容 | 建占位消息、记录 messageId |
 | `content` | `delta` string、`seq` number | 每个增量 | 追加到草稿 |
 | `citation` | `citations` array（可为空） | 生成结束 | 渲染引用区；空数组表示“未找到直接依据” |
+| `review_pending` | `messageId` string | 草稿入队成功或回放待审消息 | 保留等待状态，按消息 ID 查询结果 |
 | `refusal` | `reason` string、`message` string | 拒答 | **清空本轮草稿**，只显示 `message` |
 | `error` | `code` string、`message` string | 真异常 | 保留已输出内容并提示 |
 | `done` | `messageId` string、`answerLen` number、`citationCount` number | 末帧 | 结束 loading、刷新会话列表 |
@@ -68,6 +69,8 @@
 3. `citation` 在 `done` 之前；`ping` 绝不会出现在 `done` 之后；
 4. 拒答时不会出现 `citation`；答案层违禁词命中时可能先收到若干 `content`，以 `refusal` 为准。
 
+人工审核开启时，成功生成的回答只返回 `started → review_pending → done`，期间可能有 `ping`。待审的 `done` 表示本次连接结束，`answerLen` 和 `citationCount` 均为 0。客户端通过 `GET /api/sessions/{id}/answers?ids={messageId}` 获取结果。系统拒答和错误照常返回，草稿和引用始终留在服务端。详见[回答审核](review.md)。
+
 ## 4. 字段取值
 
 ### 4.1 `refusal.reason`
@@ -78,9 +81,10 @@ SSE 与数据库使用**同一份去前缀取值**，前端看不到 proto 枚�
 |---|---|
 | `OUT_OF_DOMAIN` | 超出学生手册范围 |
 | `QUESTION_BANNED` | 问题层违禁词命中 |
+| `REVIEW_REJECTED` | 人工审核驳回后，回放只返回统一提示 |
 | `ANSWER_BANNED` | 答案层违禁词命中（可能已流出少量正文） |
 
-`message` 一律来自 Skill 配置的 `refusal_message`，同一次部署内所有拒答文案完全一致。
+系统拒答沿用既有提示。人工驳回使用统一提示，内部意见仅审核人员可见。
 
 ### 4.2 `error.code`
 
@@ -91,6 +95,7 @@ SSE 与数据库使用**同一份去前缀取值**，前端看不到 proto 枚�
 | `RAG_UNAVAILABLE` | Java | 连不上 rag-service |
 | `RAG_TIMEOUT` | Java | gRPC deadline / 等待流终止超时 |
 | `RAG_AUTH_FAILED` | Java | 服务间认证失败（P16 启用，见 [HMAC 排障](../ops/hmac.md)） |
+| `REVIEW_FAILED` | Java | 未能保存待审任务，按系统错误退次 |
 | `RAG_ERROR` | Java | 其它 RAG 异常 |
 | `CLIENT_DISCONNECTED` | Java | 客户端中途断开，计次，不向断开的连接发送 |
 | `SSE_TIMEOUT` | Java | 服务端 SSE 超时，退次，仅用于收尾 |
@@ -116,6 +121,7 @@ SSE 与数据库使用**同一份去前缀取值**，前端看不到 proto 枚�
 - 同一条 trace 重复提交（网络重试）**不会重复调用 LLM**：
   - 已 `OK`：回放 `started → content(全文) → citation → done`；
   - 已 `REFUSED`：回放 `started → refusal → done`；
+  - 仍 `REVIEWING` 时回放 `started → review_pending → done`，不重复入队或扣次。
   - 仍 `PENDING`：409 / 1006「正在处理中」；
   - 已 `ERROR`：409 / 1006「上次失败，请更换 trace」。
 - 复用 trace 但问题不同：服务端换一个新 trace 继续，`started.traceId` 回传的是**生效后的新值**。
