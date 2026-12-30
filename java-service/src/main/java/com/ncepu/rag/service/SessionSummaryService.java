@@ -2,6 +2,7 @@ package com.ncepu.rag.service;
 
 import com.ncepu.rag.client.RagServiceClient;
 import com.ncepu.rag.common.TraceId;
+import com.ncepu.rag.config.SchedulingConfig;
 import com.ncepu.rag.grpc.ChatRequest;
 import com.ncepu.rag.grpc.HistoryTurn;
 import com.ncepu.rag.mapper.SessionSummaryMapper;
@@ -27,7 +28,8 @@ public class SessionSummaryService {
         this.bannedWords = bannedWords;
     }
 
-    @Scheduled(fixedDelayString = "${app.chat.summary-poll-ms:3000}", initialDelay = 5000)
+    @Scheduled(scheduler = SchedulingConfig.SUMMARY_SCHEDULER,
+            fixedDelayString = "${app.chat.summary-poll-ms:3000}", initialDelay = 5000)
     public void poll() {
         for (Job job : mapper.ready()) {
             try {
