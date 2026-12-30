@@ -1,6 +1,8 @@
 package com.ncepu.rag.service;
 
 import com.ncepu.rag.client.RagServiceClient;
+import com.ncepu.rag.config.SchedulingConfig;
+import com.ncepu.rag.config.SseConfig;
 import com.ncepu.rag.grpc.ChatRequest;
 import com.ncepu.rag.grpc.SessionSummary;
 import com.ncepu.rag.mapper.SessionSummaryMapper;
@@ -9,8 +11,13 @@ import com.ncepu.rag.mapper.SessionSummaryMapper.Round;
 import com.ncepu.rag.mapper.SessionSummaryMapper.Snapshot;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -29,6 +36,58 @@ class SessionSummaryServiceTest {
         when(db.batch(7, 1, 10)).thenReturn(List.of(
                 new Round(15, "材料呢？", "查阅手册"), new Round(22, "如何提交？", "提交申请")));
         when(words.enabledSnapshot()).thenReturn(new BannedWordSnapshot(List.of(), 123));
+    }
+
+    @Test
+    void blockedSummaryAllowsHeartbeatsAndDefaultScheduledTasks() throws Exception {
+        prepare();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(rag.summarizeSession(any())).thenAnswer(invocation -> {
+            started.countDown();
+            release.await();
+            return SessionSummary.getDefaultInstance();
+        });
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(SchedulingConfig.class);
+            context.registerBean("sseHeartbeatScheduler", ScheduledExecutorService.class,
+                    new SseConfig()::sseHeartbeatScheduler);
+            context.registerBean(SessionSummaryService.class, () -> service);
+            var probe = new DefaultTaskProbe(started);
+            context.registerBean(DefaultTaskProbe.class, () -> probe);
+            context.refresh();
+            try {
+                // 等实际 @Scheduled 轮询进入阻塞的 RPC 后，再开始发送周期心跳。
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                var ticks = new CountDownLatch(3);
+                var heartbeat = context.getBean("sseHeartbeatScheduler", ScheduledExecutorService.class);
+                var ping = heartbeat.scheduleAtFixedRate(ticks::countDown, 0, 50, TimeUnit.MILLISECONDS);
+                try {
+                    assertThat(ticks.await(2, TimeUnit.SECONDS)).isTrue();
+                    assertThat(probe.ran.await(2, TimeUnit.SECONDS)).isTrue();
+                } finally {
+                    ping.cancel(false);
+                }
+            } finally {
+                release.countDown();
+            }
+            verify(db, timeout(2000)).finish(job, 10, "上次摘要", "本科生转专业", false);
+        }
+    }
+
+    private static class DefaultTaskProbe {
+        private final CountDownLatch started;
+        private final CountDownLatch ran = new CountDownLatch(1);
+
+        DefaultTaskProbe(CountDownLatch started) {
+            this.started = started;
+        }
+
+        @Scheduled(fixedDelay = 50)
+        void tick() {
+            if (started.getCount() == 0) ran.countDown();
+        }
     }
 
     @Test
